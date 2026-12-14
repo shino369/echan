@@ -1,7 +1,15 @@
 #!/usr/bin/env node
 // The daemon process: `node src/daemon/main.js [--event <file>]`. The hook starts it (detached)
 // with the event that found it down; it exits after 30 min idle, on SIGTERM, or on POST /v1/exit.
-import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import {
+  appendFileSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { request } from '../shared/client.js';
@@ -10,6 +18,7 @@ import {
   daemonLogPath,
   daemonSocketPath,
   dataDir,
+  ensureAuthToken,
   settingsPath,
   socketPath as appSocketPath,
 } from '../shared/paths.js';
@@ -17,7 +26,7 @@ import { loadSwitches } from '../shared/settings.js';
 import { loadConfig } from '../voice/config.js';
 import { speakJob } from '../voice/say.js';
 import { engineUp } from '../voice/voice.js';
-import { createDaemon, startDaemonServer } from './daemon.js';
+import { createDaemon, MAX_EVENT_BYTES, startDaemonServer } from './daemon.js';
 import { appClient, startApp } from './app.js';
 import { startEngineCli } from './engine.js';
 import { appSink, playerSink } from './sinks.js';
@@ -36,11 +45,11 @@ export function takeEventFile(file, dir) {
   if (!file || path.dirname(path.resolve(file)) !== path.resolve(dir)) return null;
   if (!/^event-[\w-]+\.json$/.test(path.basename(file))) return null;
   try {
-    const stat = statSync(file);
+    const stat = lstatSync(file);
     /* c8 ignore next 2 -- Windows has no uid or mode bits */
     const own =
       process.platform === 'win32' || (stat.uid === process.getuid?.() && !(stat.mode & 0o077));
-    if (!stat.isFile() || !own) return null;
+    if (!stat.isFile() || !own || stat.size > MAX_EVENT_BYTES) return null;
     const text = readFileSync(file, 'utf8');
     unlinkSync(file);
     return JSON.parse(text);
@@ -74,9 +83,12 @@ export function fileLog(file, maxBytes = MAX_LOG_BYTES) {
 async function main() {
   const argv = process.argv.slice(2);
   const at = argv.indexOf('--event');
-  const first = takeEventFile(at >= 0 ? argv[at + 1] : undefined, dataDir());
+  const dir = dataDir();
+  const first = takeEventFile(at >= 0 ? argv[at + 1] : undefined, dir);
   const log = fileLog(daemonLogPath());
-  const socketPath = daemonSocketPath();
+  const token = ensureAuthToken(dir);
+  const socketPath = daemonSocketPath({ token });
+  const appSock = appSocketPath({ token });
   /** @type {(() => Promise<unknown>) | null} */
   let closeServer = null;
   const shutdown = async () => {
@@ -92,9 +104,9 @@ async function main() {
     speak: speakJob,
     makeSink: (config, toApp) => {
       const player = () => playerSink(config, { log });
-      return toApp ? appSink({ socketPath: appSocketPath(), log, fallback: player }) : player();
+      return toApp ? appSink({ socketPath: appSock, token, log, fallback: player }) : player();
     },
-    app: appClient({ socketPath: appSocketPath(), startApp: () => startApp(), log }),
+    app: appClient({ socketPath: appSock, token, startApp: () => startApp(), log }),
     log,
     onIdleExit: () => {
       log('idle, exiting');
@@ -102,12 +114,17 @@ async function main() {
     },
   });
   try {
-    ({ close: closeServer } = await startDaemonServer({ socketPath, daemon, onExit: shutdown }));
+    ({ close: closeServer } = await startDaemonServer({
+      socketPath,
+      daemon,
+      onExit: shutdown,
+      token,
+    }));
   } catch (error) {
     daemon.close();
     if (!(error instanceof AlreadyRunningError)) throw error;
     // Another hook started it first: hand the event over and leave.
-    if (first) await request({ socketPath, method: 'POST', path: '/v1/event', json: first });
+    if (first) await request({ socketPath, method: 'POST', path: '/v1/event', json: first, token });
     return;
   }
   process.once('SIGTERM', shutdown);

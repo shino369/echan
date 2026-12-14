@@ -166,7 +166,9 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
             ok: true,
             parameters: rig.parameters,
             expressions: rig.expressions,
-            clips: Object.keys(rig.clipAliases ?? {}),
+            clips: Object.keys(rig.clipAliases ?? {}).length
+              ? Object.keys(rig.clipAliases ?? {})
+              : rig.clips,
             hitAreas: rig.hitAreas ?? [],
             cues: cues(),
             states: Object.fromEntries(

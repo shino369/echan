@@ -9,8 +9,10 @@ import path from 'node:path';
 import { NotRunningError, request } from '../src/shared/client.js';
 import {
   daemonSocketPath,
+  dataDir,
   installPath,
   modelDir,
+  readAuthToken,
   settingsPath,
   socketPath,
 } from '../src/shared/paths.js';
@@ -191,11 +193,20 @@ export async function toCommand(name, args, readStdin) {
  * @param {Deps} deps @param {string} route @param {{ json?: unknown, daemon?: boolean }} [o]
  */
 function call(deps, route, { json, daemon = false } = {}) {
+  const custom = daemon ? deps.daemonSocket : deps.socketPath;
+  const ctx = deps.env ? { env: deps.env } : {};
+  const token = custom ? null : readAuthToken(dataDir(ctx));
+  /* c8 ignore next 5 -- Windows refuses to dial an unauthenticated pipe before auth.token exists */
+  if (!custom && !deps.request && process.platform === 'win32' && !token) {
+    return Promise.reject(
+      new NotRunningError('E-chan is not running. Fix: pnpm start (in the echan clone)')
+    );
+  }
   return (deps.request ?? request)({
-    socketPath: daemon
-      ? (deps.daemonSocket ?? daemonSocketPath())
-      : (deps.socketPath ?? socketPath()),
+    socketPath:
+      custom ?? (daemon ? daemonSocketPath({ ...ctx, token }) : socketPath({ ...ctx, token })),
     path: route,
+    ...(token && { token }),
     ...(json !== undefined && { method: /** @type {const} */ ('POST'), json }),
   });
 }
@@ -294,13 +305,17 @@ function voiceCli(args, deps) {
 async function runVoice(args, deps) {
   const [sub] = args;
   if (sub === undefined) throw new UsageError('voice takes on, off, or an engine command');
+  if (sub === 'stop') {
+    await unlessDown(call(deps, '/v1/stop', { json: {}, daemon: true }));
+    return voiceCli(args, deps);
+  }
   if (sub !== 'on' && sub !== 'off') return voiceCli(args, deps);
   const on = sub === 'on';
   setSwitch(deps.settingsFile ?? settingsPath(), 'voice', on);
   if (on) record(deps);
   else await unlessDown(call(deps, '/v1/stop', { json: {}, daemon: true }));
   deps.out(`voice ${sub}`);
-  return voiceCli([sub], deps);
+  return voiceCli(on ? args : [sub], deps);
 }
 
 /**
@@ -463,7 +478,7 @@ async function runFetch(args, deps) {
   let temp = null;
   try {
     if (!archive) {
-      mkdirSync(path.dirname(target), { recursive: true });
+      mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       temp = mkdtempSync(path.join(path.dirname(target), '.download-'));
       archive = path.join(temp, model.name);
       deps.out(`Downloading ${model.name} (${(model.bytes / 1e6).toFixed(1)} MB)`);

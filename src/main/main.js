@@ -3,7 +3,7 @@
 // renderer (where the mixer runs).
 import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -24,6 +24,7 @@ import { clampScale, gazeFromCursor, placeWindow, resizeAnchored } from '../shar
 import { MotionError } from '../shared/motions.js';
 import {
   dataDir,
+  ensureAuthToken,
   modelDir,
   settingsPath,
   socketPath,
@@ -66,6 +67,7 @@ protocol.registerSchemesAsPrivileged([
 app.setPath('userData', dataDir());
 // She needs no network: no name resolves, and only echan: URLs load (see start()).
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 /**
  * @typedef {{
@@ -194,16 +196,52 @@ ipcMain.handle('avatar:config', (event) => {
     e2e: E2E,
   };
 });
+const isRecord = (/** @type {unknown} */ v) =>
+  typeof v === 'object' && v !== null && !Array.isArray(v);
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const CUE_NAME_RE = /^[\p{L}\p{N}_.-]{1,40}$/u;
+
 ipcMain.on('avatar:changed', (event, info) => {
-  if (!fromAvatar(event) || typeof info !== 'object' || info === null) return;
-  avatar = { ...avatar, ...info };
+  if (!fromAvatar(event) || !isRecord(info)) return;
+  const next = { ...avatar };
+  if (isRecord(info.state)) {
+    next.state = Object.fromEntries(
+      Object.entries(info.state)
+        .filter(([, v]) => typeof v === 'string')
+        .slice(0, 32)
+    );
+  }
+  if (isRecord(info.options)) {
+    next.options = Object.fromEntries(
+      Object.entries(info.options)
+        .filter(([, v]) => Array.isArray(v) && v.every((x) => typeof x === 'string'))
+        .slice(0, 32)
+    );
+  }
+  if (isRecord(info.ui)) {
+    next.ui = {
+      bubble: typeof info.ui.bubble === 'boolean' ? info.ui.bubble : next.ui.bubble,
+      hooks: typeof info.ui.hooks === 'boolean' ? info.ui.hooks : next.ui.hooks,
+      mute: typeof info.ui.mute === 'boolean' ? info.ui.mute : next.ui.mute,
+    };
+  }
+  avatar = next;
   store.avatar = { state: avatar.state, ui: avatar.ui };
   persist();
   buildMenu();
 });
 ipcMain.on('avatar:define', (event, cue) => {
-  if (fromAvatar(event) && typeof cue?.name === 'string')
-    saveUserCue(userMotionsPath(), cue.name, cue.spec);
+  if (
+    !fromAvatar(event) ||
+    !isRecord(cue) ||
+    typeof cue.name !== 'string' ||
+    cue.name === 'idle' ||
+    !CUE_NAME_RE.test(cue.name) ||
+    !isRecord(cue.spec)
+  )
+    return;
+  if (JSON.stringify(cue.spec).length > 16 * 1024) return;
+  saveUserCue(userMotionsPath(), cue.name, cue.spec);
 });
 
 // ---- mouse, drag, scale ----
@@ -229,10 +267,14 @@ ipcMain.on('drag:start', (event) => {
     win?.setPosition(x + p.x - start.x, y + p.y - start.y);
   }, 16);
 });
-ipcMain.on('drag:end', (event) => {
-  if (!fromAvatar(event) || !win) return;
+function stopDrag() {
+  if (!dragTimer) return;
   clearInterval(dragTimer);
   dragTimer = undefined;
+}
+ipcMain.on('drag:end', (event) => {
+  if (!fromAvatar(event) || !win) return;
+  stopDrag();
   const [x, y] = win.getPosition();
   store.window = { x, y };
   persist();
@@ -249,7 +291,9 @@ ipcMain.on('window:menu', (event) => {
 function setScale(scale) {
   if (!win) return;
   store.scale = clampScale(scale);
+  if (process.platform === 'win32') win.setResizable(true);
   win.setBounds(resizeAnchored(win.getBounds(), store.scale));
+  if (process.platform === 'win32') win.setResizable(false);
   const [x, y] = win.getPosition();
   store.window = { x, y };
   persist();
@@ -449,11 +493,26 @@ if (E2E) {
 
 async function start() {
   const roots = { srcDir: SRC_DIR, modelDir: MODEL_DIR };
+  const [realSrc, realModel] = await Promise.all([
+    realpath(SRC_DIR).catch(() => path.resolve(SRC_DIR)),
+    realpath(MODEL_DIR).catch(() => path.resolve(MODEL_DIR)),
+  ]);
+  const within = (/** @type {string} */ root, /** @type {string} */ target) => {
+    const rel = path.relative(root, target);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  };
   protocol.handle('echan', async (request) => {
     const asset = resolveAsset(request.url, roots);
     if (!asset) return new Response('Not found', { status: 404 });
     try {
-      return new Response(await readFile(asset.file), { headers: { 'content-type': asset.type } });
+      const real = await realpath(asset.file);
+      if (!within(realSrc, real) && !within(realModel, real)) {
+        return new Response('Not found', { status: 404 });
+      }
+      if (!(await stat(real)).isFile()) return new Response('Not found', { status: 404 });
+      return new Response(await readFile(real), {
+        headers: { 'content-type': asset.type, 'x-content-type-options': 'nosniff' },
+      });
     } catch {
       return new Response('Not found', { status: 404 });
     }
@@ -506,12 +565,17 @@ async function start() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (HIDDEN) win.setOpacity(0); // the suite still reads her pixels
   win.once('ready-to-show', () => (E2E ? win?.showInactive() : win?.show()));
-  win.on('closed', () => (win = null));
+  win.on('blur', stopDrag);
+  win.on('closed', () => {
+    stopDrag();
+    win = null;
+  });
   updateMouse();
   win.loadURL('echan://app/renderer/index.html' + (E2E ? '?e2e=1' : ''));
 
   tray = new Tray(HIDDEN ? nativeImage.createEmpty() : trayIcon);
   tray.setToolTip('E-chan');
+  if (process.platform === 'win32') tray.on('click', () => tray?.popUpContextMenu());
   buildMenu();
   refreshVoices();
 
@@ -528,8 +592,10 @@ async function start() {
     }
   }, 33).unref();
 
+  const token = ensureAuthToken(dataDir());
   const server = await startControlServer({
-    socketPath: socketPath(),
+    socketPath: socketPath({ token }),
+    token,
     handlers: {
       health: async () => ({
         ok: true,
@@ -554,7 +620,18 @@ async function start() {
       },
       snapshot: async (query) => {
         const result = await answer('snapshot', { scale: Number(query.get('scale') ?? 1) });
-        return Buffer.from(String(result.png).replace(/^data:image\/png;base64,/, ''), 'base64');
+        const png = Buffer.from(
+          String(result.png).replace(/^data:image\/png;base64,/, ''),
+          'base64'
+        );
+        if (
+          png.length < 8 ||
+          !png.subarray(0, 8).equals(PNG_MAGIC) ||
+          png.length > 32 * 1024 * 1024
+        ) {
+          throw new Error('renderer returned an invalid PNG snapshot');
+        }
+        return png;
       },
       command: (body) => answer('command', body),
       chunk: (body) => answer('chunk', body),

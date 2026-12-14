@@ -13,6 +13,65 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const MAX_PROCESS_STDOUT = 1024 * 1024;
+
+/**
+ * Throws unless [raw] is an http(s) loopback URL.
+ * @param {string} raw
+ */
+export function assertLoopbackUrl(raw) {
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`invalid local tagger URL: ${raw}`);
+  }
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    !LOOPBACK_HOSTS.has(parsed.hostname)
+  ) {
+    throw new Error(`local tagger URL must point to loopback, got ${raw}`);
+  }
+}
+
+/**
+ * Quotes a single argument for `cmd.exe /d /s /c` with `windowsVerbatimArguments: true`.
+ * @param {string} arg
+ */
+function quoteCmdArg(arg) {
+  if (/[\r\n\0]/.test(arg)) throw new Error('command argument contains control characters');
+  const escaped = arg.replaceAll('%', '%%').replaceAll('"', '\\"');
+  return `"${escaped}"`;
+}
+
+/**
+ * On Windows, resolve a bare command name along PATH + PATHEXT to detect `.cmd`/`.bat` shims
+ * (which need `cmd.exe /d /s /c` with explicit quoting, while `.exe` stays shell-free).
+ * @param {string} cmd @param {NodeJS.ProcessEnv} [env]
+ */
+function resolveWindowsBinary(cmd, env = process.env) {
+  if (process.platform !== 'win32') return { bin: cmd, cmdShim: false };
+  if (/\.(cmd|bat)$/i.test(cmd)) return { bin: cmd, cmdShim: true };
+  if (path.isAbsolute(cmd) || /[\\/]/.test(cmd) || /\.exe$/i.test(cmd)) {
+    return { bin: cmd, cmdShim: false };
+  }
+  const dirs = String(env.PATH ?? env.Path ?? '')
+    .split(path.delimiter)
+    .map((d) => d.trim().replace(/^"(.*)"$/, '$1'))
+    .filter(Boolean);
+  const exts = String(env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM')
+    .split(';')
+    .filter(Boolean);
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const full = path.join(dir, cmd + ext);
+      if (fs.existsSync(full)) return { bin: full, cmdShim: /\.(cmd|bat)$/i.test(ext) };
+    }
+  }
+  return { bin: cmd, cmdShim: false };
+}
+
 /** Keychain service name of the TypeSafe key on macOS. */
 export const KEYCHAIN_SERVICE = 'typesafe-api-key';
 
@@ -248,6 +307,8 @@ export function agentCommand(harness, style) {
         'gpt-6-luna',
         '-c',
         'model_reasoning_effort="low"',
+        '-c',
+        'mcp_servers={}',
         '--ephemeral',
         '--skip-git-repo-check',
         '--sandbox',
@@ -280,22 +341,52 @@ export function agentCommand(harness, style) {
 /** @type {Run} */
 export const runProcess = (cmd, args, { input, env, cwd, timeoutMs }) =>
   new Promise((resolve) => {
-    const child = spawnChild(cmd, args, {
-      cwd,
-      env,
-      stdio: ['pipe', 'pipe', 'ignore'],
-      windowsHide: true,
-    });
-    let stdout = '';
+    const resolved = resolveWindowsBinary(cmd, env);
+    let child;
+    try {
+      if (resolved.cmdShim) {
+        const comspec = env.ComSpec ?? env.COMSPEC ?? 'cmd.exe';
+        const line = `"${[resolved.bin, ...args].map(quoteCmdArg).join(' ')}"`;
+        child = spawnChild(comspec, ['/d', '/s', '/c', line], {
+          cwd,
+          env,
+          stdio: ['pipe', 'pipe', 'ignore'],
+          windowsHide: true,
+          windowsVerbatimArguments: true,
+        });
+      } else {
+        child = spawnChild(resolved.bin, args, {
+          cwd,
+          env,
+          stdio: ['pipe', 'pipe', 'ignore'],
+          windowsHide: true,
+        });
+      }
+    } catch {
+      resolve({ code: null, stdout: '' });
+      return;
+    }
+    /** @type {Buffer[]} */
+    const chunks = [];
+    let bytes = 0;
     const timer = setTimeout(() => child.kill(), timeoutMs);
-    child.stdout.on('data', (chunk) => (stdout += chunk));
+    child.stdout.on('data', (chunk) => {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      bytes += buf.length;
+      if (bytes > MAX_PROCESS_STDOUT) {
+        child.kill();
+        return;
+      }
+      chunks.push(buf);
+    });
+    child.stdin.on('error', () => {});
     child.on('error', () => {
       clearTimeout(timer);
       resolve({ code: null, stdout: '' });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      resolve({ code, stdout });
+      resolve({ code, stdout: Buffer.concat(chunks).toString('utf8') });
     });
     child.stdin.end(input);
   });
@@ -392,6 +483,7 @@ export async function postJson(fetchImpl, url, body, headers, timeoutMs) {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: controller.signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(url).host}`);
@@ -430,7 +522,9 @@ export async function pickTags(requests, config, deps) {
   /** @param {(string | null | undefined)[]} picks */
   const merge = (picks) =>
     requests.map((line, i) =>
-      picks[i] && picks[i] in style.tags ? picks[i] : rulesTag(line, style)
+      typeof picks[i] === 'string' && Object.hasOwn(style.tags, picks[i])
+        ? picks[i]
+        : rulesTag(line, style)
     );
   try {
     if (tagger === 'jev') {
@@ -457,6 +551,7 @@ export async function pickTags(requests, config, deps) {
     }
     if (tagger === 'local') {
       const url = config.tagger?.local?.url ?? 'http://127.0.0.1:8198';
+      assertLoopbackUrl(url);
       const word = (/** @type {string} */ tag) =>
         describeTag(style.tags[tag])
           .replace(/^covers /, '')

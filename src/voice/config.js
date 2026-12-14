@@ -339,7 +339,7 @@ function isModelPath(model) {
  * @param {string} home
  */
 function resolvePath(p, dir, home) {
-  if (p === '~' || p.startsWith('~/')) return path.join(home, p.slice(1));
+  if (p === '~' || p.startsWith('~/') || p.startsWith('~\\')) return path.join(home, p.slice(1));
   return path.isAbsolute(p) ? p : path.join(dir, p);
 }
 

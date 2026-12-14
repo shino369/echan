@@ -147,7 +147,7 @@ describe('appSink', () => {
     sink.line?.('二つ目。');
     sink.play(pcm(10), 8000);
     expect(backup.line).toHaveBeenCalledWith('二つ目。');
-    expect(backup.play).toHaveBeenCalledOnce();
+    expect(backup.play).toHaveBeenCalledTimes(2);
     expect(log).toHaveBeenCalledWith('app audio: E-chan is not running; the player takes over');
     await sink.finish();
     expect(backup.finish).toHaveBeenCalledOnce();

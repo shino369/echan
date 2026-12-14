@@ -13,12 +13,24 @@ export const AGY_TOOLS =
 /** @typedef {Record<string, any>} Json */
 /** @typedef {{ event: 'stop' | 'post_tool' | 'pre_tool' | 'prompt', name: string, command: string }} Entry */
 
+const HARNESS_SET = new Set(['claude', 'codex', 'dsh', 'agy']);
+const EVENT_SET = new Set(['stop', 'post_tool', 'pre_tool', 'prompt']);
+const UNSAFE_SHELL_RE = /[\r\n\0"'`$%!]/;
+
 /**
- * The hook command for one event. The path is quoted for sh, bash, and cmd alike.
+ * The hook command for one event. Forward slashes keep the path safe across sh, Git Bash, cmd,
+ * and PowerShell; shell metacharacters in the clone path are refused.
  * @param {string} clone @param {string} harness @param {string} event
  */
-export const hookCommand = (clone, harness, event) =>
-  `node "${path.join(clone, 'hooks', 'echan', 'hook.js')}" --harness ${harness} --event ${event}`;
+export function hookCommand(clone, harness, event) {
+  if (!HARNESS_SET.has(harness)) throw new Error(`unknown harness "${harness}"`);
+  if (!EVENT_SET.has(event)) throw new Error(`unknown hook event "${event}"`);
+  const file = path.join(clone, 'hooks', 'echan', 'hook.js').replaceAll('\\', '/');
+  if (UNSAFE_SHELL_RE.test(file)) {
+    throw new Error(`clone path contains unsafe shell characters: ${file}`);
+  }
+  return `node "${file}" --harness ${harness} --event ${event}`;
+}
 
 /** @param {unknown} hook */
 const isEchan = (hook) =>
@@ -86,15 +98,23 @@ export function withoutAgy(config) {
         next[event] = list;
         continue;
       }
-      const kept = list.filter(
-        (item) =>
-          !isEchan(item) &&
-          !(isObject(item) && Array.isArray(item.hooks) && item.hooks.some(isEchan))
-      );
-      removed += list.length - kept.length;
+      const kept = list.flatMap((item) => {
+        if (isEchan(item)) {
+          removed++;
+          return [];
+        }
+        if (isObject(item) && Array.isArray(item.hooks)) {
+          const rest = item.hooks.filter((hook) => !isEchan(hook));
+          removed += item.hooks.length - rest.length;
+          if (rest.length === item.hooks.length) return [item];
+          return rest.length ? [{ ...item, hooks: rest }] : [];
+        }
+        return [item];
+      });
       if (kept.length) next[event] = kept;
     }
-    base[name] = next;
+    if (Object.keys(next).length) base[name] = next;
+    else delete base[name];
   }
   return { config: base, removed };
 }

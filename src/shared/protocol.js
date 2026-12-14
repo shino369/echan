@@ -200,12 +200,14 @@ function parseOp(ctx, c, notes) {
       onlyKeys(c, ['op', 'id']);
       if (c.id === null) return [{ kind: 'clip', id: null }];
       const aliases = ctx.rig.clipAliases ?? {};
-      const id = aliases[c.id] ?? (ctx.rig.clips.includes(c.id) ? c.id : null);
+      const id = Object.hasOwn(aliases, c.id)
+        ? aliases[c.id]
+        : ctx.rig.clips.includes(c.id)
+          ? c.id
+          : null;
       if (!id) {
-        throw new MotionError(
-          `unknown clip "${c.id}"`,
-          `Use one of: ${Object.keys(aliases).join(', ')} or null`
-        );
+        const names = Object.keys(aliases).length ? Object.keys(aliases) : ctx.rig.clips;
+        throw new MotionError(`unknown clip "${c.id}"`, `Use one of: ${names.join(', ')} or null`);
       }
       return [{ kind: 'clip', id }];
     }

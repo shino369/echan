@@ -161,10 +161,10 @@ describe('importViewer', () => {
     expect(rig.parameters[0].id).toBe('ParamAngleX');
   });
 
-  it('works without model3.json', async () => {
+  it('works without model3.json and with Windows CRLF line endings', async () => {
     const dir = fresh();
     const html = path.join(dir, 'Echan.html');
-    writeFileSync(html, viewerHtml());
+    writeFileSync(html, viewerHtml().replaceAll('\n', '\r\n'));
     const out = path.join(dir, 'model');
     await importViewer({ htmlPath: html, outDir: out, instantiate });
     expect(JSON.parse(readFileSync(path.join(out, 'rig.json'), 'utf8')).clipAliases).toEqual({});

@@ -18,7 +18,7 @@ export function loadJson(file, fallback) {
 
 /** Writes through a temporary file and a rename, so a crash never leaves half a file. */
 export function saveJson(/** @type {string} */ file, /** @type {unknown} */ data) {
-  mkdirSync(path.dirname(file), { recursive: true });
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
   renameSync(tmp, file);

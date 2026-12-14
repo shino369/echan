@@ -39,6 +39,7 @@ export function createAudio({ muted, onChunk, onEnd }) {
       gain = ctx.createGain();
       gain.connect(ctx.destination);
     }
+    if (ctx.state === 'suspended') void ctx.resume();
     return { ctx, gain: /** @type {GainNode} */ (gain) };
   }
 
@@ -110,7 +111,8 @@ export function createAudio({ muted, onChunk, onEnd }) {
     current.ended = true;
     const wait = () => {
       if (stream !== current) return;
-      const left = current.clock.end - output().ctx.currentTime;
+      const c = output().ctx;
+      const left = current.clock.end - (c.currentTime - (c.outputLatency || 0));
       if (left <= 0) stop();
       else endTimer = setTimeout(wait, Math.min(250, left * 1000 + 20));
     };

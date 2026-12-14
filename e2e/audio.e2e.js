@@ -1,22 +1,19 @@
 import { PassThrough } from 'node:stream';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
-import { socketPath } from '../src/shared/paths.js';
 import { launch } from './helpers.js';
 
 test.describe.configure({ mode: 'serial' });
 
 /** @type {Awaited<ReturnType<typeof launch>>} */
 let ctx;
-/** @type {string} */
-let sock;
 
 test.beforeAll(async () => {
   ctx = await launch();
-  sock = socketPath({ env: { ECHAN_HOME: ctx.home } });
   // Lip sync runs while muted; the suite stays quiet.
   await request({
-    socketPath: sock,
+    socketPath: ctx.sock,
+    token: ctx.token,
     method: 'POST',
     path: '/v1/command',
     json: { op: 'ui', mute: true },
@@ -70,7 +67,8 @@ function playPcm(pcm, generation = '') {
     at += step;
   }, 20);
   const exited = request({
-    socketPath: sock,
+    socketPath: ctx.sock,
+    token: ctx.token,
     method: 'POST',
     path: `/v1/audio?${query}`,
     stream,
@@ -89,7 +87,8 @@ function playPcm(pcm, generation = '') {
   };
 }
 
-const state = async () => (await request({ socketPath: sock, path: '/v1/state' })).json;
+const state = async () =>
+  (await request({ socketPath: ctx.sock, token: ctx.token, path: '/v1/state' })).json;
 
 test('lip-syncs streamed speech and closes the mouth after it', async () => {
   const started = Date.now();
@@ -144,7 +143,7 @@ const bubbleHidden = () =>
 
 test('shows each chunk line and plays its cue when that sample is heard', async () => {
   const chunk = (/** @type {object} */ json) =>
-    request({ socketPath: sock, method: 'POST', path: '/v1/chunk', json });
+    request({ socketPath: ctx.sock, token: ctx.token, method: 'POST', path: '/v1/chunk', json });
   // The daemon may announce a line before its audio stream has connected.
   expect(
     (
@@ -172,7 +171,8 @@ test('shows each chunk line and plays its cue when that sample is heard', async 
 
 test('refuses a malformed chunk with a fix', async () => {
   const res = await request({
-    socketPath: sock,
+    socketPath: ctx.sock,
+    token: ctx.token,
     method: 'POST',
     path: '/v1/chunk',
     json: { offset: -1 },

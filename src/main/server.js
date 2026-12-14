@@ -3,6 +3,7 @@
 import http from 'node:http';
 import { listenPrivate } from '../shared/listen.js';
 import { MotionError } from '../shared/motions.js';
+import { validAuthToken } from '../shared/paths.js';
 
 export const MAX_JSON_BYTES = 64 * 1024;
 
@@ -51,10 +52,15 @@ async function readBody(req) {
 
 /**
  * @param {Handlers} handlers
+ * @param {string} [token]
  * @returns {http.RequestListener}
  */
-function listener(handlers) {
+function listener(handlers, token) {
   return async (req, res) => {
+    if (token && !validAuthToken(req.headers.authorization, token)) {
+      req.resume();
+      return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+    }
     let url;
     try {
       url = new URL(req.url ?? '/', 'http://echan');
@@ -88,8 +94,10 @@ function listener(handlers) {
         return res.end(png);
       }
       const raw = await readBody(req);
-      if (raw === null)
+      if (raw === null) {
+        res.setHeader('connection', 'close');
         return sendJson(res, 413, { ok: false, error: `body over ${MAX_JSON_BYTES} bytes` });
+      }
       let body;
       try {
         body = JSON.parse(raw.toString('utf8'));
@@ -111,11 +119,11 @@ function listener(handlers) {
 }
 
 /**
- * @param {{ socketPath: string, handlers: Handlers }} options
+ * @param {{ socketPath: string, handlers: Handlers, token?: string }} options
  * @returns {Promise<{ close: () => Promise<void>, socketPath: string, server: http.Server }>}
  */
-export async function startControlServer({ socketPath, handlers }) {
-  const server = http.createServer(listener(handlers));
+export async function startControlServer({ socketPath, handlers, token }) {
+  const server = http.createServer(listener(handlers, token));
   // Audio streams may run up to 30 min; Node would cut a request off after 5.
   server.requestTimeout = 0;
   await listenPrivate(server, socketPath, 'E-chan');

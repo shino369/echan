@@ -24,7 +24,8 @@ export const MAX_RETRIES = 2;
 export const DEFAULT_ASR_MIN_COVERAGE = 0.65;
 export const SAY_NAMES = { say: ['say.js'], player: ['ffplay'] };
 
-const DIR = path.dirname(fileURLToPath(import.meta.url));
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const DIR = process.env.ECHAN_VOICE_DIR ? path.resolve(process.env.ECHAN_VOICE_DIR) : HERE;
 export const STATE_DIR = path.join(DIR, 'state');
 
 /**
@@ -792,6 +793,7 @@ export async function speakJob(job, config, { play, onLine, isAlive, log }) {
       // shouldUseSpoken only passes jobs that carry the reply text.
       const parts = spokenParts(/** @type {string} */ (job.reply), spokenConfig, {
         harness: job.harness,
+        isAlive,
         log,
       }).map((part, idx) =>
         part.then((p) =>

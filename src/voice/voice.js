@@ -80,12 +80,20 @@ export function localArgs(config) {
 }
 
 /**
+ * @typedef {{
+ *   pid?: number,
+ *   unref: () => void,
+ *   once?: (event: string, listener: (...args: any[]) => void) => unknown,
+ * }} SpawnedChild
+ */
+
+/**
  * Start the engine detached unless it already answers, then wait for it.
  *
  * @param {VoiceConfig} config
  * @param {{
  *   up: () => Promise<boolean>,
- *   spawn: (cmd: string, args: string[], options: object) => { pid?: number, unref: () => void },
+ *   spawn: (cmd: string, args: string[], options: object) => SpawnedChild,
  *   writePid: (name: string, pid: number) => void,
  *   exists: (file: string) => boolean,
  *   pollMs?: number,
@@ -105,10 +113,22 @@ export async function startEngine(config, deps) {
     stdio: 'ignore',
     windowsHide: true,
   });
+  /** @type {{ spawnError: Error | null, exited: { code: number | null, signal: string | null } | null }} */
+  const proc = { spawnError: null, exited: null };
+  child.once?.('error', (error) => {
+    proc.spawnError = error;
+  });
+  child.once?.('exit', (code, signal) => {
+    proc.exited = { code, signal };
+  });
   if (child.pid) deps.writePid('server.pid', child.pid);
   child.unref();
   const deadline = Date.now() + (deps.deadlineMs ?? 180_000);
   while (Date.now() < deadline) {
+    if (proc.spawnError) return `engine could not start (${proc.spawnError.message})${note}`;
+    if (proc.exited) {
+      return `engine exited (${proc.exited.code ?? proc.exited.signal}) before answering on port ${config.port}${note}`;
+    }
     if (await deps.up()) return `engine up on port ${config.port}${note}`;
     await new Promise((resolve) => setTimeout(resolve, deps.pollMs ?? 1000));
   }
@@ -122,7 +142,7 @@ export async function startEngine(config, deps) {
  * @param {VoiceConfig} config
  * @param {{
  *   up: () => Promise<boolean>,
- *   spawn: (cmd: string, args: string[], options: object) => { pid?: number, unref: () => void },
+ *   spawn: (cmd: string, args: string[], options: object) => SpawnedChild,
  *   writePid: (name: string, pid: number) => void,
  * }} deps
  * @returns {Promise<string>}
@@ -137,6 +157,7 @@ export async function startLocalTagger(config, deps) {
     stdio: 'ignore',
     windowsHide: true,
   });
+  child.once?.('error', () => {});
   if (child.pid) deps.writePid('tagger.pid', child.pid);
   child.unref();
   return `local tagger starting: ${cmd} on ${config.tagger.local.url}`;
@@ -829,8 +850,9 @@ export async function withEngineLock(stateDir, fn, { pollMs = 200, staleMs = 5 *
       break;
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
-      const age = Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? 0);
-      if (age > staleMs) fs.rmSync(lock, { force: true });
+      const stat = fs.statSync(lock, { throwIfNoEntry: false });
+      if (!stat) continue;
+      if (Date.now() - stat.mtimeMs > staleMs) fs.rmSync(lock, { force: true });
       else await new Promise((resolve) => setTimeout(resolve, pollMs));
     }
   }
@@ -1225,9 +1247,13 @@ async function main() {
     console.log(`listen to the takes, then: voice.js make --pick <1-${CANDIDATES}>`);
     return 0;
   }
-  console.error(
-    'usage: voice.js on [--model M] [--device D] [--steps N] | off | status | stop | model [M] [--device D] [--steps N] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]'
-  );
+  const USAGE =
+    'usage: echan voice on [--model M] [--device D] [--steps N] | off | status | stop | model [M] [--device D] [--steps N] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]';
+  if (command === 'help' || command === '--help' || command === '-h') {
+    console.log(USAGE);
+    return 0;
+  }
+  console.error(USAGE);
   return 1;
 }
 

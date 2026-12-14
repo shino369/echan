@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const MODULE_TAG = '<script type="module">';
-const WEB_UI_MARK = '\nconst WEB_UI = ';
+const WEB_UI_MARK = /\r?\nconst WEB_UI = /;
 const WASM_MARK = 'WebAssembly.instantiate(decode("';
 const RIG_MARK = /P2LPlayer\.fromBytes\([^,]+,[^,]+,decode\("/;
 
@@ -36,14 +36,17 @@ export function extractViewer(html) {
   const moduleStart = html.indexOf(MODULE_TAG);
   if (moduleStart < 0) throw new Error('No module script: is this a live2d-from-image viewer?');
   const bodyStart = moduleStart + MODULE_TAG.length;
-  const webUiAt = html.indexOf(WEB_UI_MARK, bodyStart);
-  if (webUiAt < 0) throw new Error('No WEB_UI in the viewer module');
-  const p2lSource = html.slice(bodyStart, webUiAt).replace(/^\n/, '') + '\n';
+  const webUiMatch = WEB_UI_MARK.exec(html.slice(bodyStart));
+  if (!webUiMatch) throw new Error('No WEB_UI in the viewer module');
+  const webUiAt = bodyStart + webUiMatch.index;
+  const p2lSource = html.slice(bodyStart, webUiAt).replace(/^\r?\n/, '') + '\n';
   if (!p2lSource.includes('export class P2LPlayer')) {
     throw new Error('No P2LPlayer class before WEB_UI');
   }
-  const jsonStart = webUiAt + WEB_UI_MARK.length;
-  const jsonEnd = html.indexOf(';\n', jsonStart);
+  const jsonStart = webUiAt + webUiMatch[0].length;
+  const endMatch = /;\r?\n/.exec(html.slice(jsonStart));
+  if (!endMatch) throw new Error('WEB_UI is not JSON');
+  const jsonEnd = jsonStart + endMatch.index;
   let webUi;
   try {
     webUi = JSON.parse(html.slice(jsonStart, jsonEnd));
@@ -81,6 +84,7 @@ export function inventoryRig(rt, rigBytes) {
   const str = (pointer) => {
     const view = new Uint8Array(rt.memory.buffer, pointer);
     const end = view.indexOf(0);
+    if (end < 0 || end > 4096) throw new Error('unterminated or oversized string in rig WASM');
     return new TextDecoder().decode(view.subarray(0, end));
   };
   if (!rig) {

@@ -44,7 +44,12 @@ async function load() {
   });
   const avatar = createAvatar({ player, rig, config, host, bubble, audio });
   ref = avatar;
-  attachPointer({ player, host, run: avatar.run, hasCue: (name) => name in avatar.mixer.set.cues });
+  attachPointer({
+    player,
+    host,
+    run: avatar.run,
+    hasCue: (name) => Object.hasOwn(avatar.mixer.set.cues, name),
+  });
   return { player, rig, bubble, audio, ...avatar };
 }
 

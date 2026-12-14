@@ -16,6 +16,33 @@ import { fileURLToPath } from 'node:url';
 export const MAX_INPUT = 8 * 1024 * 1024;
 const HARNESSES = ['claude', 'codex', 'dsh', 'agy'];
 const EVENTS = ['stop', 'post_tool', 'pre_tool'];
+const AUTH_TOKEN_RE = /^[0-9a-f]{64}$/;
+
+/** @param {string[]} argv @param {string} name */
+const flag = (argv, name) => {
+  const at = argv.indexOf(name);
+  return at >= 0 ? argv[at + 1] : undefined;
+};
+
+/** Best-effort OS username when USERNAME is not in the environment. */
+function osUsername() {
+  /* c8 ignore next 5 -- fallback when USERNAME is absent */
+  try {
+    return os.userInfo().username;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads the per-user 256-bit auth token from `dir/auth.token`, or null. @param {string} dir */
+export function readAuthToken(dir) {
+  try {
+    const text = readFileSync(path.join(dir, 'auth.token'), 'utf8').trim();
+    return AUTH_TOKEN_RE.test(text) ? text : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The per-user data folder; the same rule as echan src/shared/paths.js (a test keeps them equal).
@@ -36,12 +63,17 @@ export function dataDir({
 
 /**
  * The daemon's endpoint; the same rule as echan src/shared/paths.js daemonSocketPath.
- * @param {{ env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, home?: string }} [ctx]
+ * @param {{ env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, home?: string, user?: string, token?: string | null }} [ctx]
  */
 export function daemonSocket(ctx = {}) {
   const env = ctx.env ?? process.env;
   if ((ctx.platform ?? process.platform) === 'win32') {
-    const user = (env.USERNAME ?? 'user').replace(/[^A-Za-z0-9_.-]/g, '_');
+    const rawUser =
+      ctx.user ??
+      env.USERNAME ??
+      (!ctx.env || ctx.env === process.env ? osUsername() : undefined) ??
+      'user';
+    const user = rawUser.replace(/[^A-Za-z0-9_.-]/g, '_');
     let suffix = '';
     if (env.ECHAN_HOME) {
       let h = 2166136261;
@@ -49,7 +81,11 @@ export function daemonSocket(ctx = {}) {
         h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
       suffix = '-' + h.toString(16);
     }
-    return `\\\\.\\pipe\\echan-${user}${suffix}-d`;
+    const tokenSuffix =
+      typeof ctx.token === 'string' && AUTH_TOKEN_RE.test(ctx.token)
+        ? '-' + ctx.token.slice(0, 12)
+        : '';
+    return `\\\\.\\pipe\\echan-${user}${suffix}${tokenSuffix}-d`;
   }
   return path.join(dataDir(ctx), 'daemon.sock');
 }
@@ -124,12 +160,8 @@ function slimRaw(raw) {
  */
 export function envelope(payload, argv) {
   if (!isObject(payload)) return null;
-  const flag = (/** @type {string} */ name) => {
-    const at = argv.indexOf(name);
-    return at >= 0 ? argv[at + 1] : undefined;
-  };
-  const harness = flag('--harness');
-  const event = flag('--event');
+  const harness = flag(argv, '--harness');
+  const event = flag(argv, '--event');
   const kyoten = isObject(payload.raw) && typeof payload.event === 'string';
   return {
     harness: HARNESSES.includes(harness ?? '') ? harness : 'claude',
@@ -140,18 +172,22 @@ export function envelope(payload, argv) {
 
 /**
  * Posts the event: 'ok', 'down' (nobody listens), or 'failed' (slow or refused).
- * @param {string} socketPath @param {unknown} body @param {number} timeoutMs
+ * @param {string} socketPath @param {unknown} body @param {number} timeoutMs @param {string | null} [token]
  * @returns {Promise<'ok' | 'down' | 'failed'>}
  */
-export function post(socketPath, body, timeoutMs) {
+export function post(socketPath, body, timeoutMs, token = null) {
   return new Promise((resolve) => {
     const data = Buffer.from(JSON.stringify(body));
+    /** @type {Record<string, string | number>} */
+    const headers = { 'content-type': 'application/json', 'content-length': data.length };
+    if (token) headers.authorization = `Bearer ${token}`;
     const req = http.request(
       {
         socketPath,
         path: '/v1/event',
         method: 'POST',
-        headers: { 'content-type': 'application/json', 'content-length': data.length },
+        agent: false,
+        headers,
       },
       (res) => {
         res.resume();
@@ -287,7 +323,8 @@ export function promptContext(harness, payload, hookDir, dir, env) {
     if (payload.invocationNum !== 0) return null;
   }
   const cliFile = cloneFile(hookDir, dir, 'cli', 'echan.js');
-  const text = reminder(motionSet(hookDir, dir, env), cliFile ? `node "${cliFile}"` : 'echan');
+  const safeCli = cliFile && !/[\r\n\0"`$%]/.test(cliFile) ? `node "${cliFile}"` : 'echan';
+  const text = reminder(motionSet(hookDir, dir, env), safeCli);
   return harness === 'agy'
     ? { injectSteps: [{ systemMessage: { systemMessage: text } }] }
     : { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } };
@@ -352,9 +389,9 @@ export async function main({
   const dir = dataDir({ env });
   const on = switches(dir);
   // A prompt only reminds the agent what E-chan can do; the daemon never hears of it.
-  if (argv[argv.indexOf('--event') + 1] === 'prompt') {
+  if (flag(argv, '--event') === 'prompt') {
     if (!on.avatar) return 'off';
-    const harness = argv[argv.indexOf('--harness') + 1] ?? 'claude';
+    const harness = flag(argv, '--harness') ?? 'claude';
     const output = promptContext(harness, await readInput(stdin), hookDir, dir, env);
     if (!output) return 'skipped';
     write(JSON.stringify(output));
@@ -371,8 +408,12 @@ export async function main({
   }
   const body = envelope(payload, argv);
   if (!body) return 'skipped';
-  const socketPath = daemonSocket({ env });
-  const sent = await post(socketPath, body, timeoutMs);
+  const token = readAuthToken(dir);
+  // On Windows, never post unredacted events to a predictable unauthenticated pipe before auth.token exists.
+  const sent =
+    process.platform === 'win32' && !token
+      ? 'down'
+      : await post(daemonSocket({ env, token }), body, timeoutMs, token);
   if (sent !== 'down') return sent;
   const entry = daemonEntry(hookDir, dir);
   if (!entry) return 'down';
@@ -383,7 +424,7 @@ export async function main({
 /* c8 ignore start -- process entry point */
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const argv = process.argv.slice(2);
-  const agyDirect = argv[argv.indexOf('--harness') + 1] === 'agy';
+  const agyDirect = flag(argv, '--harness') === 'agy';
   main({ argv, env: process.env, stdin: process.stdin })
     .catch(() => 'failed')
     .then((status) => {

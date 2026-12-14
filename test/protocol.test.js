@@ -248,11 +248,22 @@ describe('hook events', () => {
 
 describe('names inherited from Object', () => {
   for (const name of ['constructor', 'toString', '__proto__', 'valueOf', 'hasOwnProperty']) {
-    it(`refuses "${name}" as a cue or state`, () => {
+    it(`refuses "${name}" as a cue, state, or clip`, () => {
       expect(() => parse({ cue: name })).toThrow(/unknown cue/);
       expect(() => parse({ cues: [name] })).toThrow(/unknown cue/);
       expect(() => parse({ state: { [name]: 'up' } })).toThrow(/unknown state/);
       expect(() => parse({ state: { arms: name } })).toThrow(/unknown option/);
+      expect(() => parse({ op: 'clip', id: name })).toThrow(/unknown clip/);
     });
   }
+
+  it('lists rig.clips when clipAliases is empty', () => {
+    const noAliasRig = { ...RIG, clipAliases: {} };
+    expect(() => parseCommand({ op: 'clip', id: 'nope' }, { set, rig: noAliasRig })).toThrow(
+      /unknown clip/
+    );
+    expect(parseCommand({ op: 'clip', id: RIG.clips[0] }, { set, rig: noAliasRig }).ops).toEqual([
+      { kind: 'clip', id: RIG.clips[0] },
+    ]);
+  });
 });

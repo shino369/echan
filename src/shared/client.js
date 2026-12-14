@@ -7,7 +7,7 @@ export class NotRunningError extends Error {}
 /**
  * @param {{
  *   socketPath: string, path: string, method?: 'GET' | 'POST', json?: unknown, raw?: Buffer,
- *   stream?: NodeJS.ReadableStream, timeoutMs?: number, signal?: AbortSignal
+ *   stream?: NodeJS.ReadableStream, timeoutMs?: number, signal?: AbortSignal, token?: string | null
  * }} options
  * @returns {Promise<{ status: number, json?: any, body?: Buffer }>}
  */
@@ -20,23 +20,31 @@ export function request({
   stream,
   timeoutMs = 3000,
   signal,
+  token,
 }) {
   return new Promise((resolve, reject) => {
     const body = json !== undefined ? Buffer.from(JSON.stringify(json)) : raw;
+    /** @type {Record<string, string | number>} */
     const headers = body
       ? { 'content-type': 'application/json', 'content-length': body.length }
       : stream
         ? { 'content-type': 'application/octet-stream' }
         : {};
+    if (token) headers.authorization = `Bearer ${token}`;
     const req = http.request({ socketPath, path, method, headers, signal }, (res) => {
       /** @type {Buffer[]} */
       const parts = [];
+      res.on('error', reject);
       res.on('data', (part) => parts.push(part));
       res.on('end', () => {
         const buffer = Buffer.concat(parts);
         const status = res.statusCode ?? 0;
         if (String(res.headers['content-type']).startsWith('application/json')) {
-          resolve({ status, json: JSON.parse(buffer.toString('utf8')) });
+          try {
+            resolve({ status, json: JSON.parse(buffer.toString('utf8')) });
+          } catch (error) {
+            reject(error);
+          }
         } else {
           resolve({ status, body: buffer });
         }

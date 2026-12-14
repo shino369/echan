@@ -4,7 +4,9 @@ import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NotRunningError, request } from '../src/shared/client.js';
+import { AlreadyRunningError, isLive } from '../src/shared/listen.js';
 import { MotionError } from '../src/shared/motions.js';
+import { socketPath as endpointFor } from '../src/shared/paths.js';
 import { MAX_JSON_BYTES, ROUTES, startControlServer } from '../src/main/server.js';
 import { fresh } from './support.js';
 
@@ -14,12 +16,13 @@ afterEach(async () => {
   while (cleanups.length) await /** @type {() => Promise<void>} */ (cleanups.pop())();
 });
 
-const socketIn = () => path.join(fresh(), 'control.sock');
+const socketIn = () => endpointFor({ env: { ...process.env, ECHAN_HOME: fresh() } });
 
-/** @param {Partial<import('../src/main/server.js').Handlers>} handlers */
-async function serve(handlers, socketPath = socketIn()) {
+/** @param {Partial<import('../src/main/server.js').Handlers>} handlers @param {string} [socketPath] @param {string} [token] */
+async function serve(handlers, socketPath = socketIn(), token) {
   const server = await startControlServer({
     socketPath,
+    token,
     handlers: {
       health: async () => ({ ok: true }),
       rig: async () => ({ ok: true, rig: 'r' }),
@@ -56,9 +59,19 @@ describe('control server and client', () => {
     expect(snap.body?.toString()).toBe('PNG');
   });
 
-  it('makes the socket private to the user', async () => {
+  it.skipIf(process.platform === 'win32')('makes the socket private to the user', async () => {
     const { socketPath } = await serve({});
     expect(statSync(socketPath).mode & 0o077).toBe(0);
+  });
+
+  it('enforces bearer token auth when configured', async () => {
+    const token = 'b'.repeat(64);
+    const { socketPath } = await serve({}, socketIn(), token);
+    expect((await request({ socketPath, path: '/v1/health' })).status).toBe(401);
+    expect((await request({ socketPath, path: '/v1/health', token: 'c'.repeat(64) })).status).toBe(
+      401
+    );
+    expect((await request({ socketPath, path: '/v1/health', token })).status).toBe(200);
   });
 
   it('relays commands and chunks as JSON', async () => {
@@ -161,12 +174,14 @@ describe('control server and client', () => {
 
   it('replaces a stale socket file but refuses a live server', async () => {
     const socketPath = socketIn();
-    writeFileSync(socketPath, '');
+    expect(await isLive(socketPath)).toBe(false);
+    if (process.platform !== 'win32') writeFileSync(socketPath, '');
     await serve({}, socketPath);
+    expect(await isLive(socketPath)).toBe(true);
     expect((await request({ socketPath, path: '/v1/health' })).status).toBe(200);
     await expect(
       startControlServer({ socketPath, handlers: /** @type {any} */ ({}) })
-    ).rejects.toThrow(/already running/);
+    ).rejects.toBeInstanceOf(AlreadyRunningError);
   });
 
   it('tells the client when the app is not running', async () => {
@@ -200,13 +215,16 @@ describe('control server and client', () => {
     expect(reply).toBe('HTTP/1.1 400 Bad Request');
   });
 
-  it('keeps the socket and its folder private to the user', async () => {
-    const socketPath = socketIn();
-    chmodSync(path.dirname(socketPath), 0o755);
-    await serve({}, socketPath);
-    expect(statSync(path.dirname(socketPath)).mode & 0o777).toBe(0o700);
-    expect(statSync(socketPath).mode & 0o777).toBe(0o600);
-  });
+  it.skipIf(process.platform === 'win32')(
+    'keeps the socket and its folder private to the user',
+    async () => {
+      const socketPath = socketIn();
+      chmodSync(path.dirname(socketPath), 0o755);
+      await serve({}, socketPath);
+      expect(statSync(path.dirname(socketPath)).mode & 0o777).toBe(0o700);
+      expect(statSync(socketPath).mode & 0o777).toBe(0o600);
+    }
+  );
 
   it('never cuts off a long audio stream', async () => {
     const { server } = await serve({});
@@ -225,5 +243,31 @@ describe('control server and client', () => {
     const res = await request({ socketPath, path: '/v1/snapshot' });
     expect(res.json).toBeUndefined();
     expect([...(res.body ?? [])]).toEqual([1, 2, 3]);
+  });
+
+  it('rejects cleanly when a server sends malformed JSON', async () => {
+    const http = await import('node:http');
+    const socketPath = socketIn();
+    const server = http.createServer((_req, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{broken');
+    });
+    await new Promise((r) => server.listen(socketPath, () => r(undefined)));
+    cleanups.push(
+      () =>
+        new Promise((r) => {
+          server.closeAllConnections();
+          server.close(() => r(undefined));
+        })
+    );
+    await expect(request({ socketPath, path: '/v1/health' })).rejects.toThrow(SyntaxError);
+  });
+
+  it('rethrows non-EADDRINUSE listen errors directly', async () => {
+    const http = await import('node:http');
+    const { listenPrivate } = await import('../src/shared/listen.js');
+    const bad = process.platform === 'win32' ? '\\\\.\\pipe\\' : '/nonexistent-dir-echan/a.sock';
+    const srv = http.createServer();
+    await expect(listenPrivate(srv, bad, 'Test')).rejects.toThrow();
   });
 });

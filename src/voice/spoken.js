@@ -9,7 +9,14 @@
 import os from 'node:os';
 import { redactSecrets } from '../agents/redact.js';
 import { toSpeech } from './speech.js';
-import { agentCommand, describeTag, postJson, runAgy, runProcess } from './tag.js';
+import {
+  agentCommand,
+  assertLoopbackUrl,
+  describeTag,
+  postJson,
+  runAgy,
+  runProcess,
+} from './tag.js';
 
 /**
  * @typedef {import('./tag.js').Style} Style
@@ -207,6 +214,7 @@ async function write(prompt, config, style, deps) {
   const timeoutMs = config.spoken.timeoutMs;
   if (config.spoken.writer === 'local') {
     const url = config.tagger?.local?.url ?? 'http://127.0.0.1:8198';
+    assertLoopbackUrl(url);
     const body = /** @type {import('./tag.js').ChatResponse | null} */ (
       await postJson(
         deps.fetch ?? fetch,
@@ -259,7 +267,7 @@ async function write(prompt, config, style, deps) {
  *
  * @param {string} reply the reply as the agent wrote it
  * @param {SpokenConfig & { style: Style }} config
- * @param {{ harness: string, env?: NodeJS.ProcessEnv, run?: Run, fetch?: typeof fetch, log?: (line: string) => void }} deps
+ * @param {{ harness: string, env?: NodeJS.ProcessEnv, run?: Run, fetch?: typeof fetch, log?: (line: string) => void, isAlive?: () => boolean }} deps
  * @returns {Promise<Part>[]}
  */
 export function spokenParts(reply, config, deps) {
@@ -272,6 +280,7 @@ export function spokenParts(reply, config, deps) {
   let previous = Promise.resolve();
   return chunks.map((chunk, i) => {
     const part = previous.then(async () => {
+      if (left <= 0 || deps.isAlive?.() === false) return { requests: [], tags: [] };
       /** @type {Part} */
       let out = { requests: [], tags: [] };
       try {

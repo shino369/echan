@@ -12,10 +12,22 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
  * Starts the desktop app from this clone (the electron binary in node_modules), detached, so it
  * outlives whoever started it.
  * @param {typeof spawn} [run]
+ * @param {() => string} [resolveElectron]
  */
-export function startApp(run = spawn) {
-  const electron = /** @type {string} */ (createRequire(import.meta.url)('electron'));
-  const child = run(electron, [ROOT], { cwd: ROOT, detached: true, stdio: 'ignore' });
+export function startApp(
+  run = spawn,
+  resolveElectron = () => /** @type {string} */ (createRequire(import.meta.url)('electron'))
+) {
+  const electron = resolveElectron();
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const child = run(electron, [ROOT], {
+    cwd: ROOT,
+    env,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
   child.on('error', () => {});
   child.unref();
 }
@@ -23,15 +35,24 @@ export function startApp(run = spawn) {
 /**
  * @param {{
  *   socketPath: string, startApp: () => void, log: (line: string) => void,
- *   request?: typeof clientRequest, now?: () => number,
+ *   request?: typeof clientRequest, now?: () => number, token?: string | null,
  * }} deps
  */
-export function appClient({ socketPath, startApp, log, request = clientRequest, now = Date.now }) {
+export function appClient({
+  socketPath,
+  startApp,
+  log,
+  request = clientRequest,
+  now = Date.now,
+  token,
+}) {
   let lastStart = -Infinity;
 
   async function alive() {
     try {
-      return (await request({ socketPath, path: '/v1/health', timeoutMs: 500 })).status === 200;
+      return (
+        (await request({ socketPath, path: '/v1/health', timeoutMs: 500, token })).status === 200
+      );
     } catch {
       return false;
     }
@@ -48,6 +69,7 @@ export function appClient({ socketPath, startApp, log, request = clientRequest, 
           path: '/v1/command',
           json: command,
           timeoutMs: 1000,
+          token,
         });
         if (res.status !== 200) log(`app refused ${JSON.stringify(command)}: ${res.json?.error}`);
         return res.status === 200;

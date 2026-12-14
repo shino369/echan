@@ -12,7 +12,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as hook from '../../hooks/echan/hook.js';
-import { daemonSocketPath, dataDir } from '../../src/shared/paths.js';
+import { daemonSocketPath, dataDir, ensureAuthToken } from '../../src/shared/paths.js';
 import { fresh } from '../support.js';
 
 /** @param {unknown} value */
@@ -24,6 +24,7 @@ async function* input(value) {
 async function fakeDaemon(dir, status = 200) {
   /** @type {unknown[]} */
   const events = [];
+  const token = ensureAuthToken(dir);
   const server = http.createServer(async (req, res) => {
     let text = '';
     for await (const part of req) text += part;
@@ -31,9 +32,18 @@ async function fakeDaemon(dir, status = 200) {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end('{"ok":true}');
   });
-  const socketPath = path.join(dir, 'daemon.sock');
+  const socketPath = daemonSocketPath({ env: { ...process.env, ECHAN_HOME: dir }, token });
   await new Promise((r) => server.listen(socketPath, () => r(undefined)));
-  return { events, close: () => new Promise((r) => server.close(() => r(undefined))) };
+  return {
+    events,
+    socketPath,
+    token,
+    close: () =>
+      new Promise((r) => {
+        server.closeAllConnections();
+        server.close(() => r(undefined));
+      }),
+  };
 }
 
 describe('paths', () => {
@@ -166,20 +176,20 @@ describe('readInput', () => {
 describe('post', () => {
   it('reports ok, failed, and down', async () => {
     const dir = fresh();
-    const socket = path.join(dir, 'daemon.sock');
-    expect(await hook.post(socket, {}, 500)).toBe('down');
+    const downSock = daemonSocketPath({ env: { ...process.env, ECHAN_HOME: dir } });
+    expect(await hook.post(downSock, {}, 500)).toBe('down');
     const daemon = await fakeDaemon(dir, 400);
-    expect(await hook.post(socket, { a: 1 }, 500)).toBe('failed');
+    expect(await hook.post(daemon.socketPath, { a: 1 }, 500, daemon.token)).toBe('failed');
     await daemon.close();
     const ok = await fakeDaemon(dir);
-    expect(await hook.post(socket, { a: 1 }, 500)).toBe('ok');
+    expect(await hook.post(ok.socketPath, { a: 1 }, 500, ok.token)).toBe('ok');
     expect(ok.events).toEqual([{ a: 1 }]);
     await ok.close();
   });
 
   it('gives up on a slow daemon', async () => {
     const dir = fresh();
-    const socketPath = path.join(dir, 'daemon.sock');
+    const socketPath = daemonSocketPath({ env: { ...process.env, ECHAN_HOME: dir } });
     const server = http.createServer(() => {});
     await new Promise((r) => server.listen(socketPath, () => r(undefined)));
     expect(await hook.post(socketPath, {}, 50)).toBe('failed');
@@ -226,18 +236,23 @@ describe('daemonEntry', () => {
     writeFileSync(record, '{');
     expect(hook.daemonEntry(copied, dir)).toBeNull();
     writeFileSync(record, JSON.stringify({ clone: root }));
-    chmodSync(record, 0o666);
-    expect(hook.daemonEntry(copied, dir)).toBeNull();
-    chmodSync(record, 0o600);
-    chmodSync(path.join(root, 'src', 'daemon', 'main.js'), 0o666);
-    expect(hook.daemonEntry(copied, dir)).toBeNull();
+    if (process.platform !== 'win32') {
+      chmodSync(record, 0o666);
+      expect(hook.daemonEntry(copied, dir)).toBeNull();
+      chmodSync(record, 0o600);
+      chmodSync(path.join(root, 'src', 'daemon', 'main.js'), 0o666);
+      expect(hook.daemonEntry(copied, dir)).toBeNull();
+    }
   });
 
-  it('refuses a group-writable entry, even of the own group (umask 0002)', () => {
-    const root = clone();
-    chmodSync(path.join(root, 'src', 'daemon', 'main.js'), 0o664);
-    expect(hook.daemonEntry(path.join(root, 'hooks', 'echan'), fresh())).toBeNull();
-  });
+  it.skipIf(process.platform === 'win32')(
+    'refuses a group-writable entry, even of the own group (umask 0002)',
+    () => {
+      const root = clone();
+      chmodSync(path.join(root, 'src', 'daemon', 'main.js'), 0o664);
+      expect(hook.daemonEntry(path.join(root, 'hooks', 'echan'), fresh())).toBeNull();
+    }
+  );
 
   it('refuses a directory where the entry should be', () => {
     const root = fresh();
@@ -254,8 +269,10 @@ describe('startDaemon', () => {
     hook.startDaemon('/clone/src/daemon/main.js', { payload: { a: 1 } }, dir, spawn);
     const [file] = readdirSync(dir);
     expect(file).toMatch(/^event-[\w-]+\.json$/);
-    expect(statSync(path.join(dir, file)).mode & 0o777).toBe(0o600);
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    if (process.platform !== 'win32') {
+      expect(statSync(path.join(dir, file)).mode & 0o777).toBe(0o600);
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+    }
     expect(JSON.parse(readFileSync(path.join(dir, file), 'utf8'))).toEqual({ payload: { a: 1 } });
     const [bin, args, options] = spawn.mock.calls[0];
     expect(bin).toBe(process.execPath);
@@ -287,7 +304,7 @@ describe('main', () => {
     expect(
       await hook.main({
         argv: ['--harness', 'codex'],
-        env: { ECHAN_HOME: dir },
+        env: { ...process.env, ECHAN_HOME: dir },
         stdin: input(stopPayload),
       })
     ).toBe('ok');

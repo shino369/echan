@@ -23,11 +23,11 @@ let streams = 0;
  *
  * @param {{
  *   socketPath: string, log: (line: string) => void, fallback: () => Sink,
- *   request?: typeof clientRequest,
+ *   request?: typeof clientRequest, token?: string | null,
  * }} deps
  * @returns {Sink}
  */
-export function appSink({ socketPath, log, fallback, request = clientRequest }) {
+export function appSink({ socketPath, log, fallback, request = clientRequest, token }) {
   const generation = `echan-${process.pid}-${++streams}`;
   const abort = new AbortController();
   /** @type {PassThrough | null} */
@@ -47,7 +47,23 @@ export function appSink({ socketPath, log, fallback, request = clientRequest }) 
   const lost = (error) => {
     if (stopped || dead) return;
     dead = true;
+    abort.abort();
     log(`app audio: ${error instanceof Error ? error.message : error}; the player takes over`);
+    // If /v1/audio failed before connecting, stream still holds the unread buffered PCM: replay it.
+    if (stream && rate) {
+      /** @type {Buffer[]} */
+      const unread = [];
+      let chunk = /** @type {Buffer | null} */ (stream.read());
+      while (chunk !== null) {
+        unread.push(chunk);
+        chunk = /** @type {Buffer | null} */ (stream.read());
+      }
+      if (unread.length > 0) {
+        other ??= fallback();
+        for (const buf of unread) other.play(buf, rate);
+      }
+    }
+    stream?.destroy();
   };
 
   /** @param {number} r */
@@ -61,6 +77,7 @@ export function appSink({ socketPath, log, fallback, request = clientRequest }) 
       method: 'POST',
       stream,
       signal: abort.signal,
+      token,
     }).then((res) => {
       if (res.status !== 200) lost(new Error(res.json?.error ?? `HTTP ${res.status}`));
     }, lost);
@@ -73,6 +90,11 @@ export function appSink({ socketPath, log, fallback, request = clientRequest }) 
     play: (pcm, r) => {
       if (stopped) return;
       if (dead || (rate && r !== rate)) {
+        if (!dead && stream) {
+          stream.end();
+          stream = null;
+          dead = true;
+        }
         other ??= fallback();
         if (pending !== null) other.line?.(pending);
         pending = null;
@@ -82,7 +104,14 @@ export function appSink({ socketPath, log, fallback, request = clientRequest }) 
       if (pending !== null) {
         const json = { generation, offset: samples, text: pending };
         pending = null;
-        request({ socketPath, path: '/v1/chunk', method: 'POST', json }).catch(lost);
+        request({
+          socketPath,
+          path: '/v1/chunk',
+          method: 'POST',
+          json,
+          signal: abort.signal,
+          token,
+        }).catch(lost);
       }
       /** @type {PassThrough} */ (stream).write(pcm);
       samples += pcm.length / 2;

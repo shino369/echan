@@ -78,7 +78,7 @@ describe('relayAudio', () => {
         (/** @type {any} */ e) => e
       );
       expect(error).toBeInstanceOf(MotionError);
-      expect(error.fix).toMatch(/--rate 44100/);
+      expect(error.fix).toMatch(/rate=44100/);
       expect(r.sent).toEqual([]);
     });
   }

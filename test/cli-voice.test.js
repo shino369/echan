@@ -33,15 +33,33 @@ function io(over = {}) {
 const json = (/** @type {string} */ file) => JSON.parse(readFileSync(file, 'utf8'));
 
 describe('echan voice', () => {
-  it('on: sets the switch, records the clone, and starts the engine', async () => {
+  it('on: sets the switch, records the clone, and forwards flags to the engine', async () => {
     const t = io();
-    expect(await main(['voice', 'on'], t.deps)).toBe(0);
+    expect(await main(['voice', 'on', '--model', 'irodori-tts-v5'], t.deps)).toBe(0);
     expect(json(t.deps.settingsFile)).toEqual({ voice: true });
     expect(json(t.deps.installFile)).toEqual({ schema: 1, clone: '/clone' });
     expect(t.spawned).toEqual([
-      [process.execPath, path.join('/clone', 'src', 'voice', 'voice.js'), 'on'],
+      [
+        process.execPath,
+        path.join('/clone', 'src', 'voice', 'voice.js'),
+        'on',
+        '--model',
+        'irodori-tts-v5',
+      ],
     ]);
     expect(t.out).toEqual(['voice on']);
+  });
+
+  it('stop: stops daemon playback before forwarding to the engine CLI', async () => {
+    const t = io();
+    expect(await main(['voice', 'stop'], t.deps)).toBe(0);
+    expect(t.request).toHaveBeenCalledWith({
+      socketPath: t.deps.daemonSocket,
+      path: '/v1/stop',
+      method: 'POST',
+      json: {},
+    });
+    expect(t.spawned.at(-1)?.at(-1)).toBe('stop');
   });
 
   it('off: clears the switch, stops speaking, and stops the engine', async () => {

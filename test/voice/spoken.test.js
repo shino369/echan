@@ -359,4 +359,22 @@ describe('spokenParts', () => {
       'sk-abcdefghijklmnopqrstuvwxyz123456'
     );
   });
+
+  test('should stop calling the writer once cancelled via isAlive', async () => {
+    let alive = true;
+    const run = vi.fn(async () => {
+      alive = false;
+      return { code: 0, stdout: '[甘えるように]一つ目。\n' };
+    });
+    const longReply = `${'あ'.repeat(180)}。\n\n${'い'.repeat(180)}。`;
+    const parts = spokenParts(
+      longReply,
+      { ...config, speak: 'chunks', spoken: { ...spoken, chunkChars: 150 } },
+      { harness: 'claude', run, env: {}, isAlive: () => alive }
+    );
+    expect(parts.length).toBeGreaterThan(1);
+    const results = await Promise.all(parts);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(results[1]).toEqual({ requests: [], tags: [] });
+  });
 });

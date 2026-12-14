@@ -10,7 +10,7 @@ import { saveJson } from '../src/shared/store.js';
  * @typedef {{ name: string, ok: boolean, detail: string, fix?: string, required?: boolean }} Check
  * @typedef {{
  *   root: string, installFile: string, modelDir: string, voiceConfig?: string,
- *   nodeVersion?: string, has?: (cmd: string) => boolean, resolve?: (id: string) => string,
+ *   nodeVersion?: string, has?: (cmd: string, flag?: string) => boolean, resolve?: (id: string) => string,
  *   speech?: () => string,
  * }} SetupOptions
  */
@@ -27,9 +27,9 @@ const HOOK_RUNS = [
  */
 export const recordClone = (installFile, clone) => saveJson(installFile, { schema: 1, clone });
 
-/** True when [cmd] runs. @param {string} cmd */
-const runs = (cmd) =>
-  spawnSync(cmd, ['-version'], { stdio: 'ignore', windowsHide: true }).status === 0;
+/** True when [cmd] runs. @param {string} cmd @param {string} [flag] */
+const runs = (cmd, flag = '-version') =>
+  spawnSync(cmd, [flag], { stdio: 'ignore', windowsHide: true }).status === 0;
 
 /** @param {SetupOptions} options @returns {{ checks: Check[], notes: string[] }} */
 export function setup(options) {
@@ -62,13 +62,17 @@ export function setup(options) {
 
   const major = Number((options.nodeVersion ?? process.versions.node).split('.')[0]);
   let electron = true;
+  let electronBin = true;
   try {
-    resolve('electron');
+    const resolved = resolve('electron');
+    if (!options.resolve) {
+      electronBin = existsSync(path.join(path.dirname(resolved), 'path.txt'));
+    }
   } catch {
     electron = false;
   }
   const speech = (options.speech ?? (() => 'speech'))();
-  const speechFound = path.isAbsolute(speech) ? existsSync(speech) : has(speech);
+  const speechFound = path.isAbsolute(speech) ? existsSync(speech) : has(speech, '--version');
   /** @type {Check[]} */
   const checks = [
     {
@@ -80,9 +84,9 @@ export function setup(options) {
     },
     {
       name: 'dependencies',
-      ok: electron,
-      detail: electron ? 'installed' : 'missing',
-      fix: 'pnpm install (in the clone)',
+      ok: electron && electronBin,
+      detail: !electron ? 'missing' : electronBin ? 'installed' : 'Electron binary not downloaded',
+      fix: electron ? 'pnpm exec install-electron (in the clone)' : 'pnpm install (in the clone)',
       required: true,
     },
     {
@@ -99,7 +103,7 @@ export function setup(options) {
     },
     {
       name: 'ffplay (voice without the avatar)',
-      ok: has('ffplay'),
+      ok: has('ffplay', '-version'),
       detail: 'ffmpeg',
       fix: 'brew install ffmpeg (macOS) or winget install Gyan.FFmpeg (Windows)',
     },

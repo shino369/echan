@@ -97,6 +97,8 @@ export class Mixer {
     this.gesture = null;
     /** @type {Partial<Pick<Frame, 'play' | 'expression' | 'text'>>} */
     this.events = set.idleClip ? { play: set.idleClip } : {};
+    /** @type {string | null} */
+    this.expression = set.cues.idle.expression;
   }
 
   /** The current weight of the active cue's overlay. */
@@ -114,6 +116,7 @@ export class Mixer {
       this.fading.push({ params: this.active.cue.params, weight, fade: this.active.cue.fade });
     }
     this.active = { cue, t: 0, seconds };
+    this.expression = cue.expression;
     this.events.expression = cue.expression;
     if (cue.clip) {
       this.events.play = cue.clip;
@@ -175,6 +178,7 @@ export class Mixer {
         }
         break;
       case 'expression':
+        this.expression = op.id;
         this.events.expression = op.id;
         break;
       case 'clip':
@@ -391,6 +395,7 @@ export class Mixer {
   state() {
     return {
       cue: this.active.cue.name,
+      expression: this.expression,
       queue: this.queue.map((q) => q.cue.name),
       look: this.lookMode(),
       state: { ...this.states },

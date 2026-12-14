@@ -71,7 +71,7 @@ export const isObject = (x) => typeof x === 'object' && x !== null && !Array.isA
 /** Resolves a clip name (model3 motion group) or raw runtime id. @param {Rig} rig @param {string} clip */
 function resolveClip(rig, clip) {
   const aliases = rig.clipAliases ?? {};
-  if (aliases[clip]) return aliases[clip];
+  if (Object.hasOwn(aliases, clip)) return aliases[clip];
   if (rig.clips.includes(clip)) return clip;
   return null;
 }
@@ -124,6 +124,10 @@ export function validateCue(name, spec, { rig, looks }) {
   if (typeof s.description !== 'string' || !s.description) {
     throw new MotionError(`${where}: description must be a non-empty string`);
   }
+  const description = s.description.replace(/[\r\n\t\0]+/g, ' ').trim();
+  if (!description || description.length > 200) {
+    throw new MotionError(`${where}: description must be 1..200 characters`);
+  }
   const expression = s.expression ?? null;
   if (expression !== null && !rig.expressions.includes(expression)) {
     throw new MotionError(
@@ -155,7 +159,7 @@ export function validateCue(name, spec, { rig, looks }) {
   }
   return {
     name,
-    description: s.description,
+    description,
     expression,
     clip,
     params: checkParams(s.params ?? {}, rig, where),
@@ -242,7 +246,7 @@ export function loadMotionSet(raw, rig) {
     /** @type {Record<string, string>} */
     const out = {};
     for (const [key, cue] of Object.entries(map)) {
-      if (typeof cue !== 'string' || !cues[cue]) {
+      if (typeof cue !== 'string' || !Object.hasOwn(cues, cue)) {
         throw new MotionError(
           `${kind} "${key}" maps to unknown cue "${cue}"`,
           `Use one of: ${cueNames}`
@@ -268,24 +272,35 @@ function loadStates(raw, rig) {
   /** @type {Record<string, StateGroup>} */
   const states = {};
   for (const [group, spec] of Object.entries(raw)) {
+    if (!NAME.test(group)) {
+      throw new MotionError(`state name "${group}" must be lowercase letters, digits, or _ (≤ 32)`);
+    }
     /** @type {Record<string, Record<string, number>>} */
     const options = {};
     for (const [option, params] of Object.entries(spec.options ?? {})) {
+      if (!NAME.test(option)) {
+        throw new MotionError(
+          `state ${group}: option "${option}" must be lowercase letters, digits, or _ (≤ 32)`
+        );
+      }
       options[option] = checkParams(params, rig, `state ${group}=${option}`);
     }
-    if (!options[spec.default]) {
+    if (typeof spec.default !== 'string' || !Object.hasOwn(options, spec.default)) {
       throw new MotionError(`state ${group}: default "${spec.default}" is not an option`);
     }
     states[group] = { default: spec.default, options, requires: spec.requires ?? {} };
   }
   for (const [group, spec] of Object.entries(states)) {
     for (const [option, needs] of Object.entries(spec.requires)) {
-      if (!spec.options[option])
+      if (!Object.hasOwn(spec.options, option))
         throw new MotionError(`state ${group}: requires names unknown option "${option}"`);
+      if (option === spec.default) {
+        throw new MotionError(`state ${group}: default option "${option}" cannot have requires`);
+      }
       for (const [other, value] of Object.entries(needs)) {
-        if (!states[other])
+        if (!Object.hasOwn(states, other))
           throw new MotionError(`state ${group}: requires unknown state "${other}"`);
-        if (!states[other].options[value]) {
+        if (typeof value !== 'string' || !Object.hasOwn(states[other].options, value)) {
           throw new MotionError(`state ${group}: requires unknown option ${other}=${value}`);
         }
       }
@@ -320,11 +335,15 @@ export function applyState(set, current, changes) {
   for (const [group, option] of Object.entries(changes))
     Object.assign(next, set.states[group].requires[option]);
   Object.assign(next, changes);
-  for (let changed = true; changed;) {
+  const maxPasses = Object.keys(set.states).length + 1;
+  for (let pass = 0, changed = true; changed && pass < maxPasses; pass++) {
     changed = false;
     for (const [group, spec] of Object.entries(set.states)) {
       const needs = spec.requires[next[group]] ?? {};
-      if (Object.entries(needs).some(([other, value]) => next[other] !== value)) {
+      if (
+        next[group] !== spec.default &&
+        Object.entries(needs).some(([other, value]) => next[other] !== value)
+      ) {
         next[group] = spec.default;
         changed = true;
       }

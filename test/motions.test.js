@@ -294,4 +294,32 @@ describe('motionSet', () => {
       warn.mockRestore();
     }
   });
+
+  it('rejects oversized descriptions, invalid state names, and requires on defaults', () => {
+    const base = { schema: 1, cues: { idle: { description: 'ok' } } };
+    expect(() =>
+      loadMotionSet({ ...base, cues: { idle: { description: 'x'.repeat(201) } } }, RIG)
+    ).toThrow(/1\.\.200/);
+    expect(() =>
+      loadMotionSet({ ...base, states: { BadName: { default: 'a', options: { a: {} } } } }, RIG)
+    ).toThrow(/state name/);
+    expect(() =>
+      loadMotionSet(
+        { ...base, states: { ok: { default: 'BadOpt', options: { BadOpt: {} } } } },
+        RIG
+      )
+    ).toThrow(/option/);
+    expect(() =>
+      loadMotionSet(
+        {
+          ...base,
+          states: {
+            a: { default: 'off', options: { off: {}, on: {} }, requires: { off: { b: 'on' } } },
+            b: { default: 'off', options: { off: {}, on: {} } },
+          },
+        },
+        RIG
+      )
+    ).toThrow(/default option .* cannot have requires/);
+  });
 });

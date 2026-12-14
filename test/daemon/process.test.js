@@ -6,6 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { request } from '../../src/shared/client.js';
+import { daemonSocketPath, readAuthToken } from '../../src/shared/paths.js';
 import { fresh } from '../support.js';
 
 const HOOK = path.resolve('hooks/echan/hook.js');
@@ -61,8 +62,10 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  const token = readAuthToken(home);
   await request({
-    socketPath: path.join(home, 'daemon.sock'),
+    socketPath: daemonSocketPath({ env: { ...process.env, ECHAN_HOME: home }, token }),
+    token,
     method: 'POST',
     path: '/v1/exit',
     json: {},
@@ -120,8 +123,10 @@ describe('hook → daemon → engine → player', () => {
     expect(next.ms).toBeLessThan(1500);
     await until(() => asked.length === 2, 10_000);
     expect(asked[1]).toBe('つぎもがんばろうね。');
+    const token = readAuthToken(home);
     const status = await request({
-      socketPath: path.join(home, 'daemon.sock'),
+      socketPath: daemonSocketPath({ env: { ...process.env, ECHAN_HOME: home }, token }),
+      token,
       path: '/v1/status',
     });
     expect(status.json).toMatchObject({ ok: true, switches: { voice: true, avatar: false } });

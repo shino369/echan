@@ -5,7 +5,6 @@ import http from 'node:http';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
-import { daemonSocketPath, socketPath } from '../src/shared/paths.js';
 import { launch } from './helpers.js';
 
 test.describe.configure({ mode: 'serial' });
@@ -17,7 +16,6 @@ let ctx;
 let engine;
 /** @type {string[]} */
 const asked = [];
-let sock = '';
 let voiceDir = '';
 
 /** A buzzy 1.5 s tone: loud enough to open her mouth. */
@@ -34,9 +32,9 @@ function tone() {
 
 test.beforeAll(async () => {
   ctx = await launch();
-  sock = socketPath({ env: { ECHAN_HOME: ctx.home } });
   await request({
-    socketPath: sock,
+    socketPath: ctx.sock,
+    token: ctx.token,
     method: 'POST',
     path: '/v1/command',
     json: { op: 'ui', mute: true },
@@ -64,7 +62,8 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await request({
-    socketPath: daemonSocketPath({ env: { ECHAN_HOME: ctx.home } }),
+    socketPath: ctx.daemonSock,
+    token: ctx.token,
     method: 'POST',
     path: '/v1/exit',
     json: {},
@@ -94,7 +93,8 @@ function hook(payload) {
   });
 }
 
-const state = async () => (await request({ socketPath: sock, path: '/v1/state' })).json;
+const state = async () =>
+  (await request({ socketPath: ctx.sock, token: ctx.token, path: '/v1/state' })).json;
 const bubbleText = () => ctx.page.evaluate(() => document.getElementById('bubble')?.textContent);
 const stop = (/** @type {string} */ reply, /** @type {string} */ session) => ({
   hook_event_name: 'Stop',

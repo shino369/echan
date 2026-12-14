@@ -3,25 +3,23 @@ import { inflateSync } from 'node:zlib';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
-import { socketPath } from '../src/shared/paths.js';
 import { launch } from './helpers.js';
 
 test.describe.configure({ mode: 'serial' });
 
 /** @type {Awaited<ReturnType<typeof launch>>} */
 let ctx;
-/** @type {string} */
-let sock;
 
 test.beforeAll(async () => {
   ctx = await launch();
-  sock = socketPath({ env: { ECHAN_HOME: ctx.home } });
 });
 test.afterAll(async () => ctx?.app.close());
 
 /** @param {unknown} json */
-const command = (json) => request({ socketPath: sock, method: 'POST', path: '/v1/command', json });
-const get = (/** @type {string} */ p) => request({ socketPath: sock, path: p });
+const command = (json) =>
+  request({ socketPath: ctx.sock, token: ctx.token, method: 'POST', path: '/v1/command', json });
+const get = (/** @type {string} */ p) =>
+  request({ socketPath: ctx.sock, token: ctx.token, path: p });
 const pause = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
 
 /**

@@ -16,19 +16,29 @@ import { MODEL_PRESETS, OWN_VOICE_NAME, VOICE_PRESETS } from '../voice/config.js
  */
 
 /** @param {string} p */
-const expandHome = (p) => (p.startsWith('~/') ? path.join(homedir(), p.slice(2)) : p);
+const expandHome = (p) =>
+  p.startsWith('~/') || p.startsWith('~\\') ? path.join(homedir(), p.slice(2)) : p;
+
+/** @param {string} p */
+const normPath = (p) => {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+};
 
 /** A model given as a file rather than a `speech models` name. @param {string} model */
-const isFile = (model) => model.includes('/') || model.endsWith('.gguf');
+const isFile = (model) => model.includes('/') || model.includes('\\') || /\.gguf$/i.test(model);
 
 /**
  * `speech models --json`, or null when speech.cpp is missing or prints something else.
  * @param {string} speech
- * @param {(cmd: string, args: string[]) => Promise<{ stdout: string }>} [run]
+ * @param {(cmd: string, args: string[], options?: object) => Promise<{ stdout: string }>} [run]
  */
 export async function readCatalog(speech, run = promisify(execFile)) {
   try {
-    const { stdout } = await run(speech, ['models', '--json']);
+    const { stdout } = await run(speech, ['models', '--json'], {
+      windowsHide: true,
+      timeout: 10_000,
+    });
     return JSON.parse(stdout);
   } catch {
     return null;
@@ -81,14 +91,18 @@ export function voiceCodec(file) {
   /** A GGUF string at [at], with where it ends; null past the bytes read. @param {number} at */
   const str = (at) => {
     if (at + 8 > size) return null;
-    const end = at + 8 + Number(head.readBigUInt64LE(at));
-    return end > size ? null : { text: head.toString('utf8', at + 8, end), end };
+    const len = head.readBigUInt64LE(at);
+    if (len > BigInt(size - at - 8)) return null;
+    const end = at + 8 + Number(len);
+    return { text: head.toString('utf8', at + 8, end), end };
   };
   if (size < 24 || head.toString('latin1', 0, 4) !== 'GGUF') return null;
+  if (head.readUInt32LE(4) < 2 || head.readBigUInt64LE(16) < 1n) return null;
   const key = str(24);
   if (key?.text !== 'general.architecture' || key.end + 4 > size) return null;
   if (head.readUInt32LE(key.end) !== 8) return null; // 8: string
-  return VOICE_ARCH[str(key.end + 4)?.text ?? ''] ?? null;
+  const arch = str(key.end + 4)?.text ?? '';
+  return Object.hasOwn(VOICE_ARCH, arch) ? VOICE_ARCH[arch] : null;
 }
 
 /** The `.voice.gguf` files in [dir], or none. @param {string} dir */
@@ -125,11 +139,11 @@ export function voiceChoices({
       ? exists(expandHome(preset.model))
       : fetched.has(preset.model);
     if (!installed) continue;
+    const sameModel = isFile(preset.model)
+      ? normPath(expandHome(preset.model)) === normPath(expandHome(config.model))
+      : expandHome(preset.model) === expandHome(config.model);
     /** @type {boolean} */
-    const active =
-      !activeFound &&
-      expandHome(preset.model) === expandHome(config.model) &&
-      (preset.steps === null || preset.steps === steps);
+    const active = !activeFound && sameModel && (preset.steps === null || preset.steps === steps);
     activeFound ||= active;
     models.push({ name, summary: preset.summary, active });
   }
@@ -141,14 +155,18 @@ export function voiceChoices({
   const presetFiles = new Set(
     Object.values(VOICE_PRESETS).flatMap((p) => [p.drama, p.irodori].map((f) => path.basename(f)))
   );
-  const active = config.voiceFile ? path.resolve(voiceDir, config.voiceFile) : '';
+  const active = config.voiceFile ? normPath(path.resolve(voiceDir, config.voiceFile)) : '';
   for (const file of voiceFiles().sort()) {
     if (!file.endsWith('.voice.gguf') || presetFiles.has(file)) continue;
-    const full = path.join(voiceDir, 'voices', file);
+    const full = path.resolve(voiceDir, 'voices', file);
     if (codecOf(full) !== engine) continue;
     const name = file.slice(0, -'.voice.gguf'.length);
     if (!OWN_VOICE_NAME.test(name)) continue; // `echan voice voice` could not pick it
-    voices.push({ name, summary: `your voice (voices/${file})`, active: full === active });
+    voices.push({
+      name,
+      summary: `your voice (voices/${file})`,
+      active: normPath(full) === active,
+    });
   }
   return { models, voices };
 }

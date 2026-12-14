@@ -6,7 +6,6 @@ import http from 'node:http';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
-import { daemonSocketPath, socketPath } from '../src/shared/paths.js';
 import { launch } from './helpers.js';
 
 test.describe.configure({ mode: 'serial' });
@@ -141,7 +140,8 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   await request({
-    socketPath: daemonSocketPath({ env: { ECHAN_HOME: ctx.home } }),
+    socketPath: ctx.daemonSock,
+    token: ctx.token,
     method: 'POST',
     path: '/v1/exit',
     json: {},
@@ -216,5 +216,5 @@ test('with voice on and the engine stopped, the daemon starts it, then speaks', 
   );
   await startFakeEngine();
   await expect.poll(() => asked, { timeout: 15_000 }).toEqual(['おまたせ、おじさん。']);
-  await request({ socketPath: socketPath({ env: { ECHAN_HOME: ctx.home } }), path: '/v1/state' });
+  await request({ socketPath: ctx.sock, token: ctx.token, path: '/v1/state' });
 });

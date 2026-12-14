@@ -1,12 +1,13 @@
-import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createDaemon,
   ENGINE_RETRY_MS,
   MAX_EVENT_BYTES,
+  MAX_QUEUE,
   startDaemonServer,
 } from '../../src/daemon/daemon.js';
 import { loadConfig } from '../../src/voice/config.js';
+import { daemonSocketPath } from '../../src/shared/paths.js';
 import { request } from '../../src/shared/client.js';
 import { fresh } from '../support.js';
 
@@ -328,13 +329,16 @@ describe('createDaemon', () => {
 describe('startDaemonServer', () => {
   it('answers events, status, stop, and exit on a private socket', async () => {
     const dir = fresh();
-    const socketPath = path.join(dir, 'daemon.sock');
+    const token = 'd'.repeat(64);
+    const socketPath = daemonSocketPath({ env: { ...process.env, ECHAN_HOME: dir }, token });
     const { daemon } = setup();
     const onExit = vi.fn();
-    const { close } = await startDaemonServer({ socketPath, daemon, onExit });
+    const { close } = await startDaemonServer({ socketPath, daemon, onExit, token });
     try {
+      expect((await request({ socketPath, path: '/v1/status' })).status).toBe(401);
       /** @param {string} route @param {unknown} json */
-      const post = (route, json) => request({ socketPath, method: 'POST', path: route, json });
+      const post = (route, json) =>
+        request({ socketPath, method: 'POST', path: route, json, token });
       expect((await post('/v1/event', stop('はい。'))).json).toEqual({ ok: true });
       expect((await post('/v1/event', { x: 1 })).status).toBe(400);
       const big = await request({
@@ -342,15 +346,25 @@ describe('startDaemonServer', () => {
         method: 'POST',
         path: '/v1/event',
         raw: Buffer.alloc(MAX_EVENT_BYTES + 1, 0x20),
+        token,
       });
       expect(big.status).toBe(400);
       expect(
-        (await request({ socketPath, method: 'POST', path: '/v1/event', raw: Buffer.from('{') }))
-          .status
+        (
+          await request({
+            socketPath,
+            method: 'POST',
+            path: '/v1/event',
+            raw: Buffer.from('{'),
+            token,
+          })
+        ).status
       ).toBe(400);
-      expect((await request({ socketPath, path: '/v1/status' })).json).toMatchObject({ ok: true });
+      expect((await request({ socketPath, path: '/v1/status', token })).json).toMatchObject({
+        ok: true,
+      });
       expect((await post('/v1/stop', {})).json).toEqual({ ok: true });
-      expect((await request({ socketPath, path: '/v1/nothing' })).status).toBe(404);
+      expect((await request({ socketPath, path: '/v1/nothing', token })).status).toBe(404);
       expect((await post('/v1/exit', {})).json).toEqual({ ok: true });
       await new Promise((r) => setImmediate(r));
       expect(onExit).toHaveBeenCalledOnce();
@@ -358,5 +372,22 @@ describe('startDaemonServer', () => {
       daemon.close();
       await close();
     }
+  });
+
+  it('refuses events once the queue reaches MAX_QUEUE', async () => {
+    /** @type {() => void} */
+    let release = () => {};
+    const hold = new Promise((r) => (release = () => r(undefined)));
+    const { daemon } = setup({
+      loadSwitches: () => ({ voice: false, avatar: true }),
+      app: { ensure: async () => (await hold, false), send: async () => false },
+    });
+    for (let i = 0; i < MAX_QUEUE; i++) {
+      expect(daemon.event(stop(`line ${i}`))).toEqual({ ok: true });
+    }
+    expect(daemon.event(stop('overflow'))).toEqual({ ok: false, error: 'daemon queue full' });
+    release();
+    await daemon.settled();
+    daemon.close();
   });
 });

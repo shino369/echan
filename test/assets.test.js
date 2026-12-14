@@ -7,6 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { download, installModel, packModel, pinnedModel, REQUIRED_FILES } from '../cli/assets.js';
 import { main } from '../cli/echan.js';
@@ -69,11 +70,21 @@ describe('packModel', () => {
 });
 
 describe('pinnedModel', () => {
-  it('needs a full pin', async () => {
+  it('needs a full valid pin', async () => {
     const w = world();
     expect(() => pinnedModel(w.assets)).toThrow(/no model release is pinned/);
     const { assets, pin } = await packed();
     expect(pinnedModel(assets)).toEqual(pin);
+    for (const bad of [
+      { ...pin, name: '../evil.tar.gz' },
+      { ...pin, bytes: /** @type {any} */ ('123') },
+      { ...pin, sha256: 'not-hex' },
+      { ...pin, tag: 'bad/tag' },
+    ]) {
+      const f = path.join(fresh(), 'assets.json');
+      writeFileSync(f, JSON.stringify({ schema: 1, model: bad }));
+      expect(() => pinnedModel(f)).toThrow(/invalid pinned model/);
+    }
   });
 });
 
@@ -139,6 +150,93 @@ describe('installModel', () => {
     await expect(
       installModel({ archive: junk, model: junkPin, modelDir: path.join(fresh(), 'm') })
     ).rejects.toThrow(/tar failed/);
+  });
+});
+
+/** Writes a valid unsigned tar header checksum into bytes 148..156. */
+function signTarHeader(/** @type {Buffer} */ header) {
+  header.fill(0x20, 148, 156);
+  let sum = 0;
+  for (let i = 0; i < 512; i++) sum += header[i];
+  header.write(sum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'latin1');
+}
+
+/** Builds a minimal ustar `.tar.gz` in memory for cross-platform archive security tests. */
+function makeTarGz(/** @type {{ name: string, type?: number, data?: string }[]} */ entries) {
+  /** @type {Buffer[]} */
+  const blocks = [];
+  for (const e of entries) {
+    const header = Buffer.alloc(512);
+    header.write(e.name, 0, 100, 'utf8');
+    const body = Buffer.from(e.data ?? '');
+    header.write(body.length.toString(8).padStart(11, '0') + '\0', 124, 12, 'latin1');
+    header[156] = e.type ?? 0x30;
+    header.write('ustar\0', 257, 6, 'latin1');
+    signTarHeader(header);
+    blocks.push(header);
+    if (body.length) {
+      const padded = Buffer.alloc(Math.ceil(body.length / 512) * 512);
+      body.copy(padded);
+      blocks.push(padded);
+    }
+  }
+  blocks.push(Buffer.alloc(1024));
+  return gzipSync(Buffer.concat(blocks));
+}
+
+describe('installModel archive safety', () => {
+  it('refuses tar-slip paths, symlinks, non-regular entries, and empty archives on every OS', async () => {
+    const { sha256File } = await import('../cli/assets.js');
+    const run = async (/** @type {Buffer} */ gz) => {
+      const archive = path.join(fresh(), 'test.tar.gz');
+      writeFileSync(archive, gz);
+      const pin = {
+        version: '1',
+        name: 'test.tar.gz',
+        tag: 't',
+        sha256: await sha256File(archive),
+        bytes: gz.length,
+      };
+      return installModel({ archive, model: pin, modelDir: path.join(fresh(), 'model') });
+    };
+    await expect(run(makeTarGz([{ name: '../evil.txt', data: 'x' }]))).rejects.toThrow(
+      /unsafe path/
+    );
+    await expect(run(makeTarGz([{ name: 'p2l.js', type: 0x32 }]))).rejects.toThrow(
+      /p2l\.js is not a regular file/
+    );
+    await expect(run(makeTarGz([{ name: 'extra', type: 0x32 }]))).rejects.toThrow(
+      /extra is not a regular file/
+    );
+    await expect(run(makeTarGz([]))).rejects.toThrow(/empty archive/);
+    // PAX extended header (0x78) is skipped safely before missing-file validation.
+    await expect(
+      run(
+        makeTarGz([{ name: 'PaxHeader', type: 0x78, data: '12 path=x\n' }, { name: 'other.txt' }])
+      )
+    ).rejects.toThrow(/has no p2l\.js/);
+    // Invalid octal size past buffer end fails cleanly.
+    const badHeader = Buffer.alloc(1024);
+    badHeader.write('p2l.js', 0, 100, 'utf8');
+    badHeader.write('77777777777\0', 124, 12, 'latin1');
+    badHeader[156] = 0x30;
+    badHeader.write('ustar\0', 257, 6, 'latin1');
+    signTarHeader(badHeader);
+    await expect(run(gzipSync(badHeader))).rejects.toThrow(/invalid entry size/);
+    // Corrupt tar checksum (bad octal and mismatch) and non-octal size are refused.
+    const badSum = Buffer.alloc(1024);
+    badSum.write('p2l.js', 0, 100, 'utf8');
+    badSum.write('000001\0 ', 148, 8, 'latin1');
+    await expect(run(gzipSync(badSum))).rejects.toThrow(/checksum mismatch/);
+    const nonOctalSum = Buffer.alloc(1024);
+    nonOctalSum.write('p2l.js', 0, 100, 'utf8');
+    nonOctalSum.write('zzzzzz\0 ', 148, 8, 'latin1');
+    await expect(run(gzipSync(nonOctalSum))).rejects.toThrow(/invalid header checksum/);
+    const nonOctalSize = Buffer.alloc(1024);
+    nonOctalSize.write('p2l.js', 0, 100, 'utf8');
+    nonOctalSize.write('10xyz\0', 124, 12, 'latin1');
+    signTarHeader(nonOctalSize);
+    await expect(run(gzipSync(nonOctalSize))).rejects.toThrow(/invalid entry size/);
   });
 });
 
@@ -217,6 +315,48 @@ describe('download', () => {
     expect(readFileSync(file, 'utf8')).toBe('12345');
   });
 
+  it('follows HTTPS redirects and refuses HTTP downgrade or redirect loops', async () => {
+    const file = path.join(fresh(), 'r.tgz');
+    let step = 0;
+    const okRedirect = /** @type {any} */ (
+      async (/** @type {string} */ url) => {
+        if (step++ === 0) {
+          return {
+            ok: false,
+            status: 302,
+            url,
+            headers: new Headers({ location: 'https://objects.example.com/a.tar.gz' }),
+          };
+        }
+        return fake(200, [Buffer.from('ok')])(url);
+      }
+    );
+    await download(pin, file, okRedirect);
+    expect(readFileSync(file, 'utf8')).toBe('ok');
+    const downgrade = /** @type {any} */ (
+      async (/** @type {string} */ url) => ({
+        ok: false,
+        status: 302,
+        url,
+        headers: new Headers({ location: 'http://evil.example.com/a.tar.gz' }),
+      })
+    );
+    await expect(download(pin, path.join(fresh(), 'bad'), downgrade)).rejects.toThrow(
+      /non-HTTPS redirect/
+    );
+    const loop = /** @type {any} */ (
+      async (/** @type {string} */ url) => ({
+        ok: false,
+        status: 302,
+        url,
+        headers: new Headers({ location: url }),
+      })
+    );
+    await expect(download(pin, path.join(fresh(), 'loop'), loop)).rejects.toThrow(
+      /redirect failed/
+    );
+  });
+
   it('explains a private repo and stops past the pinned size', async () => {
     await expect(download(pin, path.join(fresh(), 'a'), fake(404))).rejects.toThrow(
       /gh release download model-v2\.2/
@@ -225,6 +365,15 @@ describe('download', () => {
     await expect(
       download(pin, path.join(fresh(), 'a'), fake(200, [Buffer.alloc(11)]))
     ).rejects.toThrow(/larger than the pinned/);
+    // WriteStream error (missing folder) rejects cleanly without an unhandled stream error.
+    await expect(
+      download(pin, path.join(fresh(), 'missing', 'a.tgz'), fake(200, [Buffer.from('ok')]))
+    ).rejects.toThrow();
+    // Large streaming payload exercises WriteStream backpressure (drain) cleanly.
+    const bigFile = path.join(fresh(), 'big.tgz');
+    const bigBuf = Buffer.alloc(200 * 1024, 0x61);
+    await download({ ...pin, bytes: bigBuf.length }, bigFile, fake(200, [bigBuf]));
+    expect(readFileSync(bigFile).length).toBe(bigBuf.length);
   });
 });
 

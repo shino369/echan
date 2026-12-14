@@ -176,15 +176,23 @@ describe('appClient', () => {
 });
 
 describe('startApp', () => {
-  it('runs this clone with the electron binary, detached', () => {
-    const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
-    const run = vi.fn(() => child);
-    startApp(/** @type {any} */ (run));
-    const [bin, args, options] = /** @type {any} */ (run).mock.calls[0];
-    expect(bin).toMatch(/electron/i);
-    expect(args).toEqual([path.resolve('.') + path.sep]);
-    expect(options).toMatchObject({ detached: true, stdio: 'ignore' });
-    expect(child.unref).toHaveBeenCalled();
-    child.emit('error', new Error('ignored'));
+  it('runs this clone with the electron binary, detached, without ELECTRON_RUN_AS_NODE', () => {
+    const prev = process.env.ELECTRON_RUN_AS_NODE;
+    process.env.ELECTRON_RUN_AS_NODE = '1';
+    try {
+      const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+      const run = vi.fn(() => child);
+      startApp(/** @type {any} */ (run), () => '/fake/electron');
+      const [bin, args, options] = /** @type {any} */ (run).mock.calls[0];
+      expect(bin).toBe('/fake/electron');
+      expect(args).toEqual([path.resolve('.') + path.sep]);
+      expect(options).toMatchObject({ detached: true, stdio: 'ignore', windowsHide: true });
+      expect(options.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+      expect(child.unref).toHaveBeenCalled();
+      child.emit('error', new Error('ignored'));
+    } finally {
+      if (prev === undefined) delete process.env.ELECTRON_RUN_AS_NODE;
+      else process.env.ELECTRON_RUN_AS_NODE = prev;
+    }
   });
 });

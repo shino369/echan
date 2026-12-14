@@ -48,10 +48,14 @@ describe('findLastLine', () => {
     expect(findLastLine(file, (e) => e.ok === true)?.text).toBe(`日本語 ${big}`);
   });
 
-  test('should return null when nothing matches, or the file is missing', () => {
+  test('should return null when nothing matches, path is invalid, or file is missing', () => {
     const file = writeLines('t.jsonl', [{ n: 1 }]);
     expect(findLastLine(file, (e) => e.ok === true)).toBeNull();
     expect(findLastLine(path.join(dir, 'none.jsonl'), () => true)).toBeNull();
     expect(findLastLine(writeLines('empty.jsonl', []), () => true)).toBeNull();
+    expect(findLastLine('relative.jsonl', () => true)).toBeNull();
+    expect(findLastLine(path.join(dir, 'not-jsonl.txt'), () => true)).toBeNull();
+    fs.mkdirSync(path.join(dir, 'folder.jsonl'));
+    expect(findLastLine(path.join(dir, 'folder.jsonl'), () => true)).toBeNull();
   });
 });

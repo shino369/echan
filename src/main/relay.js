@@ -25,7 +25,7 @@ export async function relayAudio(stream, query, { send, waitEnd, maxSeconds = MA
     stream.resume();
     throw new MotionError(
       `rate must be a whole number of Hz from 8000 to 96000, got "${query.get('rate') ?? ''}"`,
-      'echan play-pcm --rate 44100'
+      'POST /v1/audio?rate=44100'
     );
   }
   const generation = query.get('generation');
@@ -33,7 +33,7 @@ export async function relayAudio(stream, query, { send, waitEnd, maxSeconds = MA
     stream.resume();
     throw new MotionError(
       'generation must be a short id (letters, digits, . _ -)',
-      'pass KYOTEN_VOICE_GENERATION from kyoten-voice unchanged'
+      'pass a short alphanumeric generation id (<= 128 chars)'
     );
   }
   const id = nextId++;
@@ -59,13 +59,14 @@ export async function relayAudio(stream, query, { send, waitEnd, maxSeconds = MA
       }
       send({ type: 'data', id, bytes: new Uint8Array(part) });
     }
+    const seconds = bytes / 2 / rate;
+    await waitEnd(id, Math.ceil(seconds * 1000) + 10000);
+    return { ok: true, seconds };
   } catch (error) {
     abort();
     throw error;
+  } finally {
+    finished = true;
+    stream.socket?.off('close', abort);
   }
-  const seconds = bytes / 2 / rate;
-  await waitEnd(id, Math.ceil(seconds * 1000) + 10000);
-  finished = true;
-  stream.socket?.off('close', abort);
-  return { ok: true, seconds };
 }

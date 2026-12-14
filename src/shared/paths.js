@@ -1,9 +1,22 @@
 // Where the app keeps its state, model folder, and control socket. Shared by the Electron main
 // process and the CLI so both agree without asking each other.
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 const APP_NAME = 'echan';
+const AUTH_TOKEN_RE = /^[0-9a-f]{64}$/;
+
+/** Best-effort OS username when USERNAME is not in the environment. */
+function osUsername() {
+  /* c8 ignore next 5 -- fallback when USERNAME is absent */
+  try {
+    return os.userInfo().username;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The per-user data folder: Electron's userData for this app name, or ECHAN_HOME when set.
@@ -24,7 +37,7 @@ export function dataDir({
 
 /**
  * The control endpoint: a Unix socket in the data folder, or a per-user named pipe on Windows.
- * @param {{ env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, home?: string, user?: string }} [ctx]
+ * @param {{ env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, home?: string, user?: string, token?: string | null }} [ctx]
  */
 export const socketPath = (ctx = {}) => endpoint(ctx, 'control.sock', '');
 
@@ -39,9 +52,18 @@ function endpoint(ctx, file, pipeSuffix) {
   const platform = ctx.platform ?? process.platform;
   if (platform === 'win32') {
     const env = ctx.env ?? process.env;
-    const user = (ctx.user ?? env.USERNAME ?? 'user').replace(/[^A-Za-z0-9_.-]/g, '_');
-    const suffix = env.ECHAN_HOME ? '-' + hash(path.resolve(env.ECHAN_HOME)) : '';
-    return `\\\\.\\pipe\\echan-${user}${suffix}${pipeSuffix}`;
+    const rawUser =
+      ctx.user ??
+      env.USERNAME ??
+      (!ctx.env || ctx.env === process.env ? osUsername() : undefined) ??
+      'user';
+    const user = rawUser.replace(/[^A-Za-z0-9_.-]/g, '_');
+    const homeSuffix = env.ECHAN_HOME ? '-' + hash(path.resolve(env.ECHAN_HOME)) : '';
+    const tokenSuffix =
+      typeof ctx.token === 'string' && AUTH_TOKEN_RE.test(ctx.token)
+        ? '-' + ctx.token.slice(0, 12)
+        : '';
+    return `\\\\.\\pipe\\echan-${user}${homeSuffix}${tokenSuffix}${pipeSuffix}`;
   }
   return path.join(dataDir(ctx), file);
 }
@@ -51,6 +73,60 @@ function hash(s) {
   let h = 2166136261;
   for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
   return h.toString(16);
+}
+
+/** @param {Parameters<typeof dataDir>[0]} [ctx] */
+export const authTokenPath = (ctx) => path.join(dataDir(ctx), 'auth.token');
+
+/**
+ * Reads the per-user 256-bit auth token from `dir/auth.token`, or null if missing/invalid.
+ * @param {string} dir
+ * @returns {string | null}
+ */
+export function readAuthToken(dir) {
+  try {
+    const text = readFileSync(path.join(dir, 'auth.token'), 'utf8').trim();
+    return AUTH_TOKEN_RE.test(text) ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads or atomically creates `dir/auth.token` (0700 folder, 0600 file).
+ * @param {string} dir
+ * @returns {string}
+ */
+export function ensureAuthToken(dir) {
+  const existing = readAuthToken(dir);
+  if (existing) return existing;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, 'auth.token');
+  const token = randomBytes(32).toString('hex');
+  try {
+    writeFileSync(file, token, { flag: 'wx', mode: 0o600 });
+    return token;
+  } catch (error) {
+    /* c8 ignore next 5 -- concurrent creation race */
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') {
+      const raced = readAuthToken(dir);
+      if (raced) return raced;
+      writeFileSync(file, token, { mode: 0o600 });
+      return token;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Constant-time check for an `Authorization: Bearer <token>` header.
+ * @param {string | undefined} header @param {string} token
+ */
+export function validAuthToken(header, token) {
+  if (typeof header !== 'string' || !header.startsWith('Bearer ')) return false;
+  const given = Buffer.from(header.slice(7));
+  const expected = Buffer.from(token);
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 /** @param {Parameters<typeof dataDir>[0]} [ctx] */

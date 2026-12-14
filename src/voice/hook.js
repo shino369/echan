@@ -100,7 +100,7 @@ export function lastProgressFromAgyTranscript(file) {
  * @returns {ProgressNote | null}
  */
 export function lastProgressFromClaudeTranscript(file) {
-  if (typeof file !== 'string' || !file) return null;
+  if (typeof file !== 'string' || !path.isAbsolute(file) || !file.endsWith('.jsonl')) return null;
   const entries = readTranscriptTail(file);
   if (!entries) return null;
   /** @type {unknown} */

@@ -110,7 +110,9 @@ export function isOurProcess(pid, names, platform = process.platform, spawn = sp
   });
   if (result.status !== 0) return false;
   const out = String(result.stdout ?? '');
-  return names.some((name) => out.includes(name));
+  return platform === 'win32'
+    ? names.some((name) => out.toLowerCase().includes(name.toLowerCase()))
+    : names.some((name) => out.includes(name));
 }
 
 /**
@@ -156,8 +158,8 @@ export function stopRecorded(file, names, deps = {}) {
       deps.spawn
     );
     ours = (pid, list) => {
-      const out = cmdlines.get(pid) ?? '';
-      return list.some((name) => out.includes(name));
+      const out = (cmdlines.get(pid) ?? '').toLowerCase();
+      return list.some((name) => out.includes(name.toLowerCase()));
     };
   }
   const check = ours ?? ((pid, n) => isOurProcess(pid, n, platform, deps.spawn));

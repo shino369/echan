@@ -2,6 +2,7 @@
 // The voice rules (dedupe, cooldown, engine check, reply shaping) are kyoten-voice's, unchanged.
 import http from 'node:http';
 import { listenPrivate } from '../shared/listen.js';
+import { validAuthToken } from '../shared/paths.js';
 import { redactSecrets } from '../agents/redact.js';
 import { handleEvent, replyOf } from '../voice/hook.js';
 import { bubbleLines, showLines, toolHook } from './avatar.js';
@@ -10,6 +11,7 @@ import { createRunner } from './runner.js';
 
 export const IDLE_MS = 30 * 60 * 1000;
 export const MAX_EVENT_BYTES = 2 * 1024 * 1024;
+export const MAX_QUEUE = 64;
 /** After a failed engine start, events wait this long before the daemon tries again. */
 export const ENGINE_RETRY_MS = 60 * 1000;
 
@@ -42,6 +44,7 @@ export function createDaemon(deps) {
   let progress = {};
   /** @type {Promise<void>} */
   let queue = Promise.resolve();
+  let queued = 0;
   const now = deps.now ?? Date.now;
   let engineFailedAt = -Infinity;
 
@@ -143,10 +146,15 @@ export function createDaemon(deps) {
     event(body) {
       const input = toHookInput(body);
       if (!input) return { ok: false, error: 'not a hook event' };
+      if (queued >= MAX_QUEUE) return { ok: false, error: 'daemon queue full' };
       armIdle();
+      queued++;
       queue = queue
         .then(() => handle(input))
-        .catch((error) => log(`event: ${error instanceof Error ? error.message : error}`));
+        .catch((error) => log(`event: ${error instanceof Error ? error.message : error}`))
+        .finally(() => {
+          queued--;
+        });
       return { ok: true };
     },
     /** Waits until every queued event is handled (tests and shutdown). */
@@ -191,10 +199,14 @@ async function readJson(req) {
 /**
  * HTTP over the daemon's private socket: POST /v1/event, GET /v1/status, POST /v1/stop (stop
  * speaking), POST /v1/exit.
- * @param {{ socketPath: string, daemon: ReturnType<typeof createDaemon>, onExit: () => void }} options
+ * @param {{ socketPath: string, daemon: ReturnType<typeof createDaemon>, onExit: () => void, token?: string }} options
  */
-export async function startDaemonServer({ socketPath, daemon, onExit }) {
+export async function startDaemonServer({ socketPath, daemon, onExit, token }) {
   const server = http.createServer(async (req, res) => {
+    if (token && !validAuthToken(req.headers.authorization, token)) {
+      req.resume();
+      return sendJson(res, 401, { ok: false, error: 'unauthorized' });
+    }
     const route = `${req.method} ${(req.url ?? '').split('?')[0]}`;
     if (route === 'POST /v1/event') {
       const body = await readJson(req);

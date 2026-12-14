@@ -19,26 +19,26 @@ describe('targets', () => {
   it('name the P0-checked files per CLI and scope', () => {
     const ctx = { project: '/p', home: '/h', env: {} };
     expect(target('claude', 'global', ctx)).toMatchObject({
-      hooksFile: '/h/.claude/settings.json',
-      skillDir: '/h/.claude/skills/echan',
+      hooksFile: path.join('/h', '.claude', 'settings.json'),
+      skillDir: path.join('/h', '.claude', 'skills', 'echan'),
     });
     expect(target('claude', 'project', ctx)).toMatchObject({
-      hooksFile: '/p/.claude/settings.local.json',
+      hooksFile: path.join('/p', '.claude', 'settings.local.json'),
     });
     expect(target('codex', 'global', ctx)).toMatchObject({
-      hooksFile: '/h/.codex/hooks.json',
-      skillDir: '/h/.codex/skills/echan',
+      hooksFile: path.join('/h', '.codex', 'hooks.json'),
+      skillDir: path.join('/h', '.codex', 'skills', 'echan'),
     });
     expect(target('codex', 'global', { ...ctx, env: { CODEX_HOME: '/c' } })).toMatchObject({
-      hooksFile: '/c/hooks.json',
+      hooksFile: path.join(path.resolve('/c'), 'hooks.json'),
     });
     expect(target('codex', 'project', ctx)).toMatchObject({
-      hooksFile: '/p/.codex/hooks.json',
-      skillDir: '/p/.agents/skills/echan',
+      hooksFile: path.join('/p', '.codex', 'hooks.json'),
+      skillDir: path.join('/p', '.agents', 'skills', 'echan'),
     });
     expect(target('agy', 'project', ctx)).toMatchObject({
       format: 'agy',
-      hooksFile: '/p/.agents/hooks.json',
+      hooksFile: path.join('/p', '.agents', 'hooks.json'),
     });
     expect(target('agy', 'global', ctx)).toHaveProperty('refused');
     expect(target('dsh', 'global', ctx)).toHaveProperty('refused', expect.stringMatching(/bridge/));
@@ -65,7 +65,7 @@ describe('install and uninstall', () => {
     expect(next.model).toBe('opus');
     expect(next.hooks.Stop).toHaveLength(2);
     expect(next.hooks.Stop[1].hooks[0].command).toBe(
-      `node "${path.join(CLONE, 'hooks', 'echan', 'hook.js')}" --harness claude --event stop`
+      `node "${path.join(CLONE, 'hooks', 'echan', 'hook.js').replaceAll('\\', '/')}" --harness claude --event stop`
     );
     expect(Object.keys(next.hooks)).toEqual([
       'Stop',
@@ -77,7 +77,7 @@ describe('install and uninstall', () => {
       /--harness claude --event prompt$/
     );
     const skill = path.join(home, '.claude', 'skills', 'echan');
-    expect(readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toMatch(/^---\nname: echan\n/);
+    expect(readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toMatch(/^---\r?\nname: echan\r?\n/);
     expect(read(path.join(skill, SKILL_MARK))).toEqual({ clone: CLONE });
   });
 

@@ -26,7 +26,7 @@ describe('echan install', () => {
     mkdirSync(path.join(t.home, '.claude'));
     mkdirSync(path.join(t.home, '.codex'));
     expect(await main(['install', '--scope', 'global'], t.deps)).toBe(0);
-    expect(t.out[0]).toMatch(/^claude: .*\.claude\/settings\.json updated; skill copied to /);
+    expect(t.out[0]).toMatch(/^claude: .*\.claude[\\/]settings\.json updated; skill copied to /);
     expect(t.out[1]).toMatch(/^codex: .*hooks\.json updated/);
     expect(t.out[2]).toMatch(/\/hooks/);
     expect(JSON.parse(readFileSync(t.deps.installFile, 'utf8')).clone).toBe(path.resolve('.'));

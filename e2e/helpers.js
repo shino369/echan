@@ -2,10 +2,11 @@ import { existsSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron as electron } from '@playwright/test';
-import { modelDir } from '../src/shared/paths.js';
+import { daemonSocketPath, modelDir, readAuthToken, socketPath } from '../src/shared/paths.js';
 
 /** The imported model the e2e suite runs against (the user's rig is not in the repository). */
-export const MODEL = process.env.ECHAN_E2E_MODEL || modelDir({ env: {} });
+export const MODEL =
+  process.env.ECHAN_E2E_MODEL || modelDir({ env: { ...process.env, ECHAN_HOME: undefined } });
 
 /** Launches the app in a fresh data folder and waits until the avatar loaded. */
 export async function launch(extraEnv = {}) {
@@ -15,10 +16,8 @@ export async function launch(extraEnv = {}) {
     );
   }
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-e2e-')));
-  const app = await electron.launch({
-    args: ['.'],
-    env: { ...process.env, ECHAN_E2E: '1', ECHAN_HOME: home, ECHAN_MODEL: MODEL, ...extraEnv },
-  });
+  const env = { ...process.env, ECHAN_E2E: '1', ECHAN_HOME: home, ECHAN_MODEL: MODEL, ...extraEnv };
+  const app = await electron.launch({ args: ['.'], env });
   const page = await app.firstWindow();
   await page.waitForFunction(() => {
     const w = /** @type {any} */ (window);
@@ -26,5 +25,19 @@ export async function launch(extraEnv = {}) {
   });
   const error = await page.evaluate(() => /** @type {any} */ (window).__echanError);
   if (error) throw new Error(`Avatar failed to load: ${error}`);
-  return { app, page, home };
+  let token = readAuthToken(home);
+  const deadline = Date.now() + 5000;
+  while (!token && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 25));
+    token = readAuthToken(home);
+  }
+  const ctx = { env: { ...process.env, ECHAN_HOME: home }, token };
+  return {
+    app,
+    page,
+    home,
+    token,
+    sock: socketPath(ctx),
+    daemonSock: daemonSocketPath(ctx),
+  };
 }

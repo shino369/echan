@@ -22,11 +22,13 @@ describe('takeEventFile', () => {
     const named = path.join(dir, 'config.json');
     writeFileSync(named, '{}', { mode: 0o600 });
     expect(takeEventFile(named, dir)).toBeNull();
-    const open = path.join(dir, 'event-b.json');
-    writeFileSync(open, '{}');
-    chmodSync(open, 0o644);
-    expect(takeEventFile(open, dir)).toBeNull();
-    expect(existsSync(open)).toBe(true);
+    if (process.platform !== 'win32') {
+      const open = path.join(dir, 'event-b.json');
+      writeFileSync(open, '{}');
+      chmodSync(open, 0o644);
+      expect(takeEventFile(open, dir)).toBeNull();
+      expect(existsSync(open)).toBe(true);
+    }
     expect(takeEventFile(undefined, dir)).toBeNull();
     expect(takeEventFile(path.join(dir, 'event-missing.json'), dir)).toBeNull();
   });

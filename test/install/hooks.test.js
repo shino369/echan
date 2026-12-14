@@ -100,7 +100,22 @@ describe('agy configs', () => {
     };
     const { config: next, removed } = withoutAgy(config);
     expect(removed).toBe(4);
-    expect(next).toEqual({ memory: { PreInvocation: [theirs], Odd: 1 }, guard: {}, flag: true });
+    expect(next).toEqual({ memory: { PreInvocation: [theirs], Odd: 1 }, flag: true });
     expect(withoutAgy(null)).toEqual({ config: {}, removed: 0 });
+  });
+
+  it('keeps sibling user hooks sharing a matcher object in agy configs', () => {
+    const config = {
+      custom: { PreToolUse: [{ matcher: 'x', hooks: [theirs, { command: ours }] }] },
+    };
+    const { config: next, removed } = withoutAgy(config);
+    expect(removed).toBe(1);
+    expect(next).toEqual({ custom: { PreToolUse: [{ matcher: 'x', hooks: [theirs] }] } });
+  });
+
+  it('refuses shell metacharacters and invalid harness/event in hookCommand', () => {
+    expect(() => hookCommand('/bad/$(id)', 'claude', 'stop')).toThrow(/unsafe shell/);
+    expect(() => hookCommand('/clone', 'unknown', 'stop')).toThrow(/unknown harness/);
+    expect(() => hookCommand('/clone', 'claude', 'bad')).toThrow(/unknown hook event/);
   });
 });

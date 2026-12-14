@@ -58,16 +58,18 @@ describe('lastReplyFromTranscript', () => {
     const d = fresh();
     mkdirSync(path.join(d, 'x.jsonl'));
     const real = transcript([assistant('m', [{ type: 'text', text: 'hi' }])]);
-    symlinkSync(real, path.join(d, 'link.jsonl'));
-    for (const bad of [
+    const bads = [
       null,
       5,
       'relative.jsonl',
       '/abs/file.txt',
       path.join(d, 'x.jsonl'),
       path.join(d, 'none.jsonl'),
-      path.join(d, 'link.jsonl'),
-    ])
-      expect(lastReplyFromTranscript(bad)).toBeNull();
+    ];
+    if (process.platform !== 'win32') {
+      symlinkSync(real, path.join(d, 'link.jsonl'));
+      bads.push(path.join(d, 'link.jsonl'));
+    }
+    for (const bad of bads) expect(lastReplyFromTranscript(bad)).toBeNull();
   });
 });
