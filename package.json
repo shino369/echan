@@ -6,8 +6,37 @@
   "type": "module",
   "license": "MIT",
   "main": "src/main/main.js",
-  "bin": { "echan": "cli/echan.js" },
-  "engines": { "node": ">=24" },
+  "bin": {
+    "echan": "cli/echan.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
   "packageManager": "pnpm@12.14.0",
-  "scripts": {}
+  "scripts": {
+    "start": "electron .",
+    "echan": "node cli/echan.js",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "playwright test",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc -p .",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test:coverage && pnpm test:e2e"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11",
+    "@vitest/coverage-v8": "^5.1.2",
+    "electron": "^45.6.1",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
 }
