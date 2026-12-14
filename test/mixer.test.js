@@ -1,0 +1,336 @@
+import { describe, expect, it } from 'vitest';
+import { BLINK, BREATH, GAZE, Mixer, compose } from '../src/shared/mixer.js';
+import { loadMotionSet } from '../src/shared/motions.js';
+import { parseCommand } from '../src/shared/protocol.js';
+import { RIG } from './motions.test.js';
+
+const RAW = {
+  schema: 1,
+  idleClip: 'Idle',
+  clipDurations: { Nod: 1 },
+  looks: { user: [0, 0], away: [0.8, -0.4] },
+  cues: {
+    idle: { description: 'rest', look: 'cursor' },
+    smile: {
+      description: 'happy',
+      expression: 'smile',
+      params: { ParamAngleZ: 6 },
+      fade: 0.5,
+      duration: 2,
+    },
+    proud: { description: 'boast', expression: 'smug', clip: 'Nod', look: 'user', duration: 3 },
+    hold: { description: 'stays', expression: 'smile' },
+  },
+  states: {
+    outfit: {
+      default: 'default',
+      options: { default: { ParamOutfit: 0 }, shirt: { ParamOutfit: 1 } },
+    },
+    arms: { default: 'down', options: { down: { ParamArmPose: 0 }, up: { ParamArmPose: 1 } } },
+    paws: {
+      default: 'off',
+      options: { off: { ParamPaws: 0 }, on: { ParamPaws: 1 } },
+      requires: { on: { arms: 'up', outfit: 'shirt' } },
+    },
+  },
+};
+
+const RIG_WITH_MOUTH = {
+  ...RIG,
+  parameters: [
+    ...RIG.parameters,
+    { id: 'ParamAngleY', min: -30, max: 30, default: 0 },
+    { id: 'ParamEyeBallX', min: -1, max: 1, default: 0 },
+    { id: 'ParamMouthOpenY', min: 0, max: 1, default: 0 },
+    { id: 'ParamA', min: 0, max: 1, default: 0 },
+    { id: 'ParamI', min: 0, max: 1, default: 0 },
+  ],
+};
+
+function setup() {
+  const set = loadMotionSet(RAW, RIG_WITH_MOUTH);
+  const mixer = new Mixer({ set, rig: RIG_WITH_MOUTH });
+  const send = (/** @type {unknown} */ command) => {
+    for (const op of parseCommand(command, { set: mixer.set, rig: RIG_WITH_MOUTH }).ops)
+      mixer.apply(op);
+  };
+  /** Runs [seconds] in 1/60 s frames and returns the last frame. */
+  const run = (/** @type {number} */ seconds, inputs = {}) => {
+    let frame = mixer.tick(0, inputs);
+    for (let t = 0; t < seconds - 1e-9; t += 1 / 60) frame = mixer.tick(1 / 60, inputs);
+    return frame;
+  };
+  return { mixer, send, run };
+}
+
+describe('compose', () => {
+  it('lays an upper value over a lower one by weight', () => {
+    expect(compose(undefined, { value: 2, weight: 0.5 })).toEqual({ value: 2, weight: 0.5 });
+    expect(compose({ value: 0, weight: 1 }, { value: 10, weight: 1 })).toEqual({
+      value: 10,
+      weight: 1,
+    });
+    const half = compose({ value: 0, weight: 1 }, { value: 10, weight: 0.5 });
+    expect(half.weight).toBe(1);
+    expect(half.value).toBeCloseTo(5);
+    expect(compose({ value: 4, weight: 0 }, { value: 9, weight: 0 })).toEqual({
+      value: 9,
+      weight: 0,
+    });
+  });
+});
+
+describe('Mixer', () => {
+  it('starts idle: state defaults, the idle clip, all behaviors, gaze at the cursor', () => {
+    const { mixer, run } = setup();
+    const first = mixer.tick(0, { cursor: [0.5, 0.5] });
+    expect(first.base).toEqual({ ParamOutfit: 0, ParamArmPose: 0, ParamPaws: 0 });
+    expect(first.play).toBe('modifier:m29:x');
+    expect(first.behaviors).toBe(BLINK | BREATH | GAZE);
+    expect(first.overrides).toEqual({});
+    const later = run(1, { cursor: [0.5, 0.5] });
+    expect(later.play).toBeUndefined();
+    expect(later.lookAt[0]).toBeCloseTo(0.5, 1);
+    expect(mixer.state().cue).toBe('idle');
+  });
+
+  it('plays a cue: expression, faded overlay, then back to idle', () => {
+    const { mixer, send, run } = setup();
+    mixer.tick(0);
+    send({ cue: 'smile' });
+    const start = mixer.tick(0);
+    expect(start.expression).toBe('smile');
+    expect(run(0.25).overrides.ParamAngleZ.weight).toBeCloseTo(0.5, 1);
+    expect(run(0.5).overrides.ParamAngleZ).toEqual({ value: 6, weight: 1 });
+    expect(mixer.state().cue).toBe('smile');
+    const end = run(1.5);
+    expect(mixer.state().cue).toBe('idle');
+    expect(end.overrides.ParamAngleZ).toBeUndefined();
+  });
+
+  it('emits the expression change when a cue ends', () => {
+    const { mixer, send } = setup();
+    mixer.tick(0);
+    send({ cue: 'smile', for: 0.5 });
+    mixer.tick(0);
+    /** @type {any[]} */
+    const expressions = [];
+    for (let i = 0; i < 60; i++) {
+      const f = mixer.tick(1 / 60);
+      if (f.expression !== undefined) expressions.push(f.expression);
+    }
+    expect(expressions).toEqual([null]);
+  });
+
+  it('plays a gesture clip and returns to the idle clip after it', () => {
+    const { mixer, send } = setup();
+    mixer.tick(0);
+    send({ cue: 'proud' });
+    expect(mixer.tick(0)).toMatchObject({ play: 'modifier:m31:x', expression: 'smug' });
+    /** @type {any[]} */
+    const plays = [];
+    for (let i = 0; i < 90; i++) {
+      const f = mixer.tick(1 / 60);
+      if (f.play !== undefined) plays.push(f.play);
+    }
+    expect(plays).toEqual(['modifier:m29:x']);
+  });
+
+  it('queues cue lists and crossfades out a replaced cue', () => {
+    const { mixer, send, run } = setup();
+    mixer.tick(0);
+    send({ cues: ['smile', 'proud'] });
+    expect(mixer.state().queue).toEqual(['proud']);
+    run(2.1);
+    expect(mixer.state().cue).toBe('proud');
+    send({ cue: 'smile' });
+    run(1);
+    send({ cue: 'hold' });
+    const f = mixer.tick(1 / 60);
+    expect(f.overrides.ParamAngleZ.weight).toBeGreaterThan(0.9);
+    expect(run(0.6).overrides.ParamAngleZ).toBeUndefined();
+    expect(run(40)).toBeTruthy();
+    expect(mixer.state().cue).toBe('hold');
+  });
+
+  it('looks where the cue or the look command says', () => {
+    const { mixer, send, run } = setup();
+    mixer.tick(0);
+    send({ look: 'away' });
+    expect(run(1, { cursor: [-1, 1] }).lookAt[0]).toBeCloseTo(0.8, 1);
+    send({ cue: 'proud' });
+    expect(run(1).lookAt[0]).toBeCloseTo(0, 1);
+    expect(mixer.state().look).toBe('user');
+    send({ look: 'cursor' });
+    run(3);
+    expect(run(1, { cursor: [0.3, 0.2] }).lookAt[1]).toBeCloseTo(0.2, 1);
+  });
+
+  it('changes states with their requirements', () => {
+    const { mixer, send } = setup();
+    mixer.tick(0);
+    send({ state: { paws: 'on' } });
+    expect(mixer.tick(0).base).toEqual({ ParamOutfit: 1, ParamArmPose: 1, ParamPaws: 1 });
+    expect(mixer.state().state).toEqual({ outfit: 'shirt', arms: 'up', paws: 'on' });
+    mixer.setState({ outfit: 'default' });
+    expect(mixer.state().state.paws).toBe('off');
+  });
+
+  it('holds direct params, fades them in, and releases them after hold', () => {
+    const { mixer, send, run } = setup();
+    mixer.tick(0);
+    send({ op: 'params', values: { ParamOutfit: 2, ParamAngleZ: 9 }, fade: 0.5, hold: 1 });
+    expect(run(0.25).overrides.ParamAngleZ.weight).toBeCloseTo(0.5, 1);
+    expect(run(0.5).overrides.ParamAngleZ).toEqual({ value: 9, weight: 1 });
+    expect(mixer.state().held).toEqual(['ParamOutfit', 'ParamAngleZ']);
+    expect(run(1).overrides.ParamAngleZ).toBeUndefined();
+    expect(mixer.state().held).toEqual([]);
+  });
+
+  it('moves a held value smoothly to a new one', () => {
+    const { mixer, send, run } = setup();
+    mixer.tick(0);
+    send({ op: 'params', values: { ParamAngleZ: 0 }, fade: 0 });
+    run(0.1);
+    send({ op: 'params', values: { ParamAngleZ: 10 }, fade: 1 });
+    const mid = run(0.5).overrides.ParamAngleZ;
+    expect(mid.weight).toBe(1);
+    expect(mid.value).toBeGreaterThan(2);
+    expect(mid.value).toBeLessThan(8);
+  });
+
+  it('turns gaze off while a direct value holds a gaze parameter', () => {
+    const { mixer, send, run } = setup();
+    mixer.tick(0);
+    send({ op: 'params', values: { ParamAngleX: 20 }, fade: 0 });
+    const f = run(0.1, { cursor: [1, 1] });
+    expect(f.behaviors & GAZE).toBe(0);
+    expect(f.lookAt).toEqual([0, 0]);
+    send({ op: 'release', params: ['ParamAngleX'], fade: 0 });
+    expect(run(0.1).behaviors & GAZE).toBe(GAZE);
+  });
+
+  it('releases all direct values with a fade', () => {
+    const { mixer, send, run } = setup();
+    mixer.tick(0);
+    send({ op: 'params', values: { ParamAngleZ: 5, ParamAngleY: 5 }, fade: 0 });
+    run(0.1);
+    send({ op: 'release', params: 'all', fade: 0.5 });
+    expect(run(0.25).overrides.ParamAngleZ.weight).toBeCloseTo(0.5, 1);
+    expect(run(0.5).overrides).toEqual({});
+  });
+
+  it('plays a timeline, loops it, and releases it at the end', () => {
+    const { mixer, send, run } = setup();
+    mixer.tick(0);
+    send({
+      op: 'timeline',
+      tracks: {
+        ParamAngleZ: [
+          [0, 0],
+          [1, 10, 'linear'],
+        ],
+      },
+    });
+    expect(run(0.5).overrides.ParamAngleZ.value).toBeCloseTo(5, 0);
+    run(1);
+    expect(run(0.5).overrides.ParamAngleZ).toBeUndefined();
+    send({
+      op: 'timeline',
+      tracks: {
+        ParamAngleZ: [
+          [0, 0],
+          [1, 10, 'linear'],
+        ],
+      },
+      loop: true,
+    });
+    expect(run(1.5).overrides.ParamAngleZ.value).toBeCloseTo(5, 0);
+    send({ op: 'params', values: { ParamAngleZ: 1 }, fade: 0 });
+    expect(run(0.1).overrides.ParamAngleZ.value).toBe(1);
+  });
+
+  it('drives the mouth from speech and fades it after speech ends', () => {
+    const { mixer, run } = setup();
+    mixer.tick(0);
+    const speaking = run(0.2, { speech: { open: 0.8, vowels: { ParamA: 0.9, ParamI: 0.1 } } });
+    expect(speaking.overrides.ParamMouthOpenY).toEqual({ value: 0.8, weight: 1 });
+    expect(speaking.overrides.ParamA.value).toBeCloseTo(0.9);
+    expect(mixer.state().speaking).toBe(true);
+    expect(run(0.08).overrides.ParamMouthOpenY.weight).toBeLessThan(1);
+    expect(run(0.3).overrides.ParamMouthOpenY).toBeUndefined();
+    expect(mixer.state().speaking).toBe(false);
+  });
+
+  it('lays direct values over cue overlays', () => {
+    const { mixer, send, run } = setup();
+    mixer.tick(0);
+    send({ cue: 'smile' });
+    send({ op: 'params', values: { ParamAngleZ: -10 }, fade: 0 });
+    expect(run(0.6).overrides.ParamAngleZ).toEqual({ value: -10, weight: 1 });
+  });
+
+  it('applies expression, clip, behaviors, text, ui, and define ops', () => {
+    const { mixer, send } = setup();
+    mixer.tick(0);
+    send({ op: 'expression', id: 'smug' });
+    send({ op: 'clip', id: 'Nod' });
+    send({ text: 'やっほー', for: 2 });
+    expect(mixer.tick(0)).toMatchObject({
+      expression: 'smug',
+      play: 'modifier:m31:x',
+      text: { text: 'やっほー', seconds: 2 },
+    });
+    send({ op: 'clip', id: null });
+    expect(mixer.tick(0).play).toBeNull();
+    send({ op: 'behaviors', blink: false, breath: false, idle: false });
+    const off = mixer.tick(0);
+    expect(off.behaviors).toBe(GAZE);
+    expect(off.play).toBeNull();
+    send({ op: 'behaviors', idle: true });
+    expect(mixer.tick(0).play).toBe('modifier:m29:x');
+    send({ op: 'ui', bubble: false });
+    expect(mixer.state().ui).toEqual({ bubble: false, hooks: true, mute: false });
+    send({ op: 'define', cue: 'wave', spec: { description: 'w', params: { ParamAngleZ: 3 } } });
+    expect(mixer.set.cues.wave.params).toEqual({ ParamAngleZ: 3 });
+    send({ cue: 'wave' });
+    expect(mixer.state().cue).toBe('wave');
+  });
+
+  it('keeps the idle clip off when idle is disabled and a gesture ends', () => {
+    const { mixer, send } = setup();
+    mixer.tick(0);
+    send({ op: 'behaviors', idle: false });
+    mixer.tick(0);
+    send({ cue: 'proud' });
+    mixer.tick(0);
+    /** @type {any[]} */
+    const plays = [];
+    for (let i = 0; i < 90; i++) {
+      const f = mixer.tick(1 / 60);
+      if (f.play !== undefined) plays.push(f.play);
+    }
+    expect(plays).toEqual([null]);
+  });
+
+  it('accepts restored ui and state', () => {
+    const set = loadMotionSet(RAW, RIG_WITH_MOUTH);
+    const mixer = new Mixer({
+      set,
+      rig: RIG_WITH_MOUTH,
+      state: { arms: 'up' },
+      ui: { bubble: false },
+    });
+    expect(mixer.state()).toMatchObject({
+      state: { arms: 'up', paws: 'off' },
+      ui: { bubble: false, hooks: true },
+    });
+    expect(mixer.state().behaviors).toEqual({ blink: true, breath: true, idle: true });
+  });
+
+  it('survives a model without an idle clip', () => {
+    const set = loadMotionSet({ ...RAW, idleClip: undefined }, RIG_WITH_MOUTH);
+    const mixer = new Mixer({ set, rig: RIG_WITH_MOUTH });
+    expect(mixer.tick(0).play).toBeUndefined();
+  });
+});
