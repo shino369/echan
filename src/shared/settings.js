@@ -1,18 +1,24 @@
 // The two switches in <data>/config.json: `voice` (speak replies) and `avatar` (the desktop app).
 // Both default to off, so a fresh install does nothing until the user turns one on.
+import { isObject } from './motions.js';
 import { loadJson, saveJson } from './store.js';
 
 export const SWITCHES = /** @type {const} */ (['voice', 'avatar']);
 
 /** @typedef {{ voice: boolean, avatar: boolean }} Switches */
 
+/** The file's object, or {} when it is missing, not JSON, or not an object. @param {string} file */
+function load(file) {
+  const data = loadJson(file, {});
+  return isObject(data) ? data : {};
+}
+
 /**
  * @param {string} file
  * @returns {Switches}
  */
 export function loadSwitches(file) {
-  const data = loadJson(file, {});
-  const object = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const object = load(file);
   return { voice: object.voice === true, avatar: object.avatar === true };
 }
 
@@ -23,8 +29,6 @@ export function loadSwitches(file) {
  */
 export function setSwitch(file, name, on) {
   if (!SWITCHES.includes(name)) throw new Error(`unknown switch "${name}"`);
-  const data = loadJson(file, {});
-  const object = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-  saveJson(file, { ...object, [name]: on });
+  saveJson(file, { ...load(file), [name]: on });
   return loadSwitches(file);
 }
