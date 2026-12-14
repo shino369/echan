@@ -63,9 +63,10 @@ artwork and is never committed.
   the renderer reads the canvas alpha under each forwarded move and asks main to take clicks
   while the cursor is over her. Clicks on empty pixels reach the windows below.
 - Gaze: polls `screen.getCursorScreenPoint()` every 33 ms and sends the cursor relative to her
-  head, so her eyes and head follow the mouse anywhere on the screen (look mode `cursor`).
-- Single instance (`requestSingleInstanceLock`). Window position, scale, outfit, and the menu
-  switches persist in `state.json` in the data folder.
+  head, so her eyes and head follow the mouse anywhere on the screen (look mode `cursor`, toggled
+  via the **Follow cursor** menu item).
+- Single instance (`requestSingleInstanceLock`). Window position, scale, outfit, look mode, and the
+  menu switches persist in `state.json` in the data folder.
 - Assets load over a custom `echan:` protocol; the control server is §4.1.
 
 ### 3.2 Renderer (`src/renderer/`)

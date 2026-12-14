@@ -266,6 +266,49 @@ describe('splitRequests', () => {
       'あいうえお（テスト）',
       'かきくけこさしすせそ',
     ]);
+    // Leading space after 、 does not drop characters or break word protection.
+    expect(splitRequests('確認した、 あいうえおかきくけこさしすせそ', 10)).toEqual([
+      '確認した、',
+      'あいうえおかきくけこ',
+      'さしすせそ',
+    ]);
+    expect(splitRequests('テスト、 あいうえおVTubeStudioです', 11)).toEqual([
+      'テスト、あいうえお',
+      'VTubeStudio',
+      'です',
+    ]);
+    // Does not glue parts back together without their dropped separator.
+    expect(
+      splitRequests(
+        'いま拡大確認シートと全体の確認作業を進めていて最終の目視チェックのために VTube Studioよね',
+        50
+      )
+    ).toEqual([
+      'いま拡大確認シートと全体の確認作業を進めていて最終の目視チェックのために VTube',
+      'Studioよね',
+    ]);
+    expect(splitRequests('テストだよ・Web・Cubism5', 16)).toEqual(['テストだよ・Web', 'Cubism5']);
+    // Leading Latin word is not orphaned and dropped by toSpeech.
+    expect(
+      toSpeech(
+        'Jev の結果がよかったからそのまま本エクスポートの仕上げまで一気に進めて確認まで終わらせておいたよね。',
+        { maxChars: 600, chunkChars: 50 }
+      )
+    ).toEqual([
+      'Jev の結果がよかったからそのまま本エクスポートの仕上げまで一気に進めて確認まで終わらせておいたよ',
+      'ね。',
+    ]);
+    // Middle dot right at limit or repeated middle dots do not leave stray dots.
+    expect(splitRequests('あいうえおかきくけこ・かきくけこ', 10)).toEqual([
+      'あいうえおかきくけこ',
+      'かきくけこ',
+    ]);
+    expect(splitRequests('あいうえお・・かきくけこ', 7)).toEqual(['あいうえお', 'かきくけこ']);
+    // Non-positive chunkChars does not loop infinitely.
+    expect(splitRequests('あいうえお', 0)).toEqual(['あいうえお']);
+    expect(splitRequests('あいうえお', -5)).toEqual(['あいうえお']);
+    // Never splits a UTF-16 surrogate pair across chunks.
+    expect(splitRequests('あい𠮟うえお', 3)).toEqual(['あい', '𠮟う', 'えお']);
   });
 });
 

@@ -154,23 +154,30 @@ const WORD_CHAR = /[A-Za-z0-9._-]/;
 
 /**
  * Splits one clause longer than `limit` without cutting inside a Latin/digit word.
- * Prefers soft punctuation/separators in the upper half, then whitespace, then a
- * non-word boundary before falling back to a hard cut.
+ * Prefers soft punctuation/separators in the upper half, then whitespace in the
+ * upper half, then a non-word boundary before falling back to a hard cut.
  *
  * @param {string} piece
  * @param {number} limit
  * @returns {string[]}
  */
 function sliceLongPiece(piece, limit) {
+  let rest = piece.trim();
+  const max = Number.isFinite(limit) ? Math.floor(limit) : Infinity;
+  if (max < 1) return rest ? [rest] : [];
   const parts = [];
-  let rest = piece;
-  while (rest.length > limit) {
-    const minSoft = Math.max(1, Math.floor(limit / 2));
+  while (rest.length > max) {
+    const minSoft = Math.max(1, Math.floor(max / 2));
     let cut = -1;
-    let skip = 0;
+    let dropSep = false;
 
     // 1. Prefer punctuation / closing brackets / middle dot in the upper half.
-    for (let k = limit; k >= minSoft; k -= 1) {
+    for (let k = max; k >= minSoft; k -= 1) {
+      if (DROP_BREAK.test(rest[k])) {
+        cut = k;
+        dropSep = true;
+        break;
+      }
       const ch = rest[k - 1];
       if (SOFT_BREAK.test(ch)) {
         cut = k;
@@ -178,44 +185,44 @@ function sliceLongPiece(piece, limit) {
       }
       if (DROP_BREAK.test(ch) && k > 1) {
         cut = k - 1;
-        skip = 1;
+        dropSep = true;
         break;
       }
     }
 
-    // 2. Otherwise prefer a whitespace boundary anywhere before `limit`.
+    // 2. Otherwise prefer a whitespace boundary in the upper half so early words are not orphaned.
     if (cut < 0) {
-      for (let k = limit; k >= 1; k -= 1) {
+      for (let k = max; k >= minSoft; k -= 1) {
         if (/\s/.test(rest[k])) {
           cut = k;
-          skip = 1;
           break;
         }
-        if (/\s/.test(rest[k - 1])) {
+        if (k > 1 && /\s/.test(rest[k - 1])) {
           cut = k - 1;
-          skip = 1;
           break;
         }
       }
     }
 
     // 3. Avoid cutting inside a Latin/digit token (e.g. "VTubeStudio" or "Echan_v2.3").
-    if (cut < 0 && WORD_CHAR.test(rest[limit - 1]) && WORD_CHAR.test(rest[limit])) {
-      let k = limit - 1;
+    if (cut < 0 && WORD_CHAR.test(rest[max - 1]) && WORD_CHAR.test(rest[max])) {
+      let k = max - 1;
       while (k > 0 && WORD_CHAR.test(rest[k - 1])) k -= 1;
       if (k > 0) cut = k;
     }
 
     // 4. Hard cut fallback (never split a UTF-16 surrogate pair).
     if (cut <= 0) {
-      cut = limit;
+      cut = max;
+      dropSep = false;
       const code = rest.charCodeAt(cut - 1);
       if (cut > 1 && code >= 0xd800 && code <= 0xdbff) cut -= 1;
     }
 
-    const head = rest.slice(0, cut).trim();
+    const head = (dropSep ? rest.slice(0, cut).replace(/[・\s]+$/, '') : rest.slice(0, cut)).trim();
     if (head) parts.push(head);
-    rest = rest.slice(cut + skip).trimStart();
+    const tail = rest.slice(cut);
+    rest = (dropSep ? tail.replace(/^[・\s]+/, '') : tail).trimStart();
   }
   if (rest) parts.push(rest);
   return parts;
@@ -242,10 +249,20 @@ export function splitRequests(text, chunkChars) {
     const pieces = sentence.match(/[^、]+(?:、|$)/g) ?? [sentence];
     const out = [];
     for (const piece of pieces) {
-      for (const part of sliceLongPiece(piece, chunkChars)) {
+      const parts = sliceLongPiece(piece, chunkChars);
+      for (let i = 0; i < parts.length; i += 1) {
+        const part = parts[i];
         const last = out.length - 1;
-        if (last >= 0 && out[last].length + part.length <= chunkChars) out[last] += part;
-        else out.push(part);
+        if (
+          i === 0 &&
+          last >= 0 &&
+          out[last].endsWith('、') &&
+          out[last].length + part.length <= chunkChars
+        ) {
+          out[last] += part;
+        } else {
+          out.push(part);
+        }
       }
     }
     return out.map((s) => s.trim()).filter(Boolean);

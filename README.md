@@ -106,8 +106,8 @@ live in `src/voice/config.json` (git-ignored); see [docs/voice.md](docs/voice.md
 - Click her head to pat her, click elsewhere and she turns shy, double-click to surprise her.
 - Right-click her, or use the tray / menu bar icon: voice on or off, Voice model and Speaking voice
   (only models already downloaded, and voices made for the current model), show or hide, dialogue
-  box, hook reactions, mute, outfit, size, lock position, always click through, reset position,
-  quit.
+  box, hook reactions, mute, follow cursor, outfit, size, lock position, always click through, reset
+  position, quit.
 - Empty pixels let clicks pass through to the windows behind her.
 - Position, size, outfit, and switches are saved in `state.json` in the data folder.
 

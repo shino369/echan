@@ -202,6 +202,8 @@ const isRecord = (/** @type {unknown} */ v) =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const CUE_NAME_RE = /^[\p{L}\p{N}_.-]{1,40}$/u;
+const LOOK_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
+const isLookName = (/** @type {unknown} */ v) => typeof v === 'string' && LOOK_NAME_RE.test(v);
 
 ipcMain.on('avatar:changed', (event, info) => {
   if (!fromAvatar(event) || !isRecord(info)) return;
@@ -227,14 +229,14 @@ ipcMain.on('avatar:changed', (event, info) => {
       mute: typeof info.ui.mute === 'boolean' ? info.ui.mute : next.ui.mute,
     };
   }
-  if (typeof info.look === 'string' && info.look.length > 0 && info.look.length <= 32) {
+  if (isLookName(info.look)) {
     next.look = info.look;
   }
-  if (
-    Array.isArray(info.looks) &&
-    info.looks.every((/** @type {unknown} */ x) => typeof x === 'string')
-  ) {
-    next.looks = info.looks.slice(0, 32);
+  if (Array.isArray(info.looks) && info.looks.length <= 32) {
+    const looks = Array.from(info.looks, (/** @type {unknown} */ x) => x);
+    if (looks.every(isLookName)) {
+      next.looks = /** @type {string[]} */ (looks);
+    }
   }
   avatar = next;
   store.avatar = { state: avatar.state, ui: avatar.ui, look: avatar.look };
@@ -331,7 +333,7 @@ function menuTemplate() {
       type: 'checkbox',
       checked: voice,
       enabled: !voiceBusy,
-      click: () => runVoice([voice ? 'off' : 'on']),
+      click: () => runVoice([loadSwitches(settingsPath()).voice ? 'off' : 'on']),
     },
     ...voiceSubmenu('Voice model', 'model', voiceMenu.models),
     ...voiceSubmenu('Speaking voice', 'voice', voiceMenu.voices),
@@ -603,6 +605,8 @@ async function start() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (HIDDEN) win.setOpacity(0); // the suite still reads her pixels
   win.once('ready-to-show', () => (E2E ? win?.showInactive() : win?.show()));
+  win.on('show', buildMenu);
+  win.on('hide', buildMenu);
   win.on('blur', stopDrag);
   win.on('closed', () => {
     stopDrag();
@@ -613,7 +617,12 @@ async function start() {
 
   tray = new Tray(HIDDEN ? nativeImage.createEmpty() : trayIcon);
   tray.setToolTip('E-chan');
-  if (process.platform === 'win32') tray.on('click', () => tray?.popUpContextMenu());
+  if (process.platform === 'win32') {
+    tray.on('click', () => {
+      buildMenu();
+      tray?.popUpContextMenu();
+    });
+  }
   buildMenu();
   refreshVoices();
 
