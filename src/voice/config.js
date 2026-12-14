@@ -267,8 +267,9 @@ export const DEFAULTS = {
   player: /** @type {string[] | null} */ (null),
   /** voice.js make: the caption that designs the voice and the neutral line it reads (no tags). */
   make: {
-    caption: '若い女の子の、甘くてかわいいアニメ声。近い距離感で、やわらかく親しげに話している。',
-    line: 'おはよう。今日もいっしょにがんばろうね。わからないところがあったら、なんでも聞いてくれていいんだよ。',
+    caption:
+      '若い女の子の、甘くてとてもかわいいアニメ声。すぐ近くで、やわらかく、ささやき気味に、親しげに話している。少しからかうように、いたずらっぽく話している。',
+    line: 'おはよう、おじさん。今日もいっしょにがんばろうね！ほらほら、そんなのもわかんないの？ちょっとくらい失敗しても、ぜんぜん大丈夫なんだから。えらいえらい。',
   },
   /** @type {typeof STYLE_DEFAULTS | null} */
   style: STYLE_DEFAULTS,

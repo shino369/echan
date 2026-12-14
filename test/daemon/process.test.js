@@ -1,0 +1,136 @@
+// Real processes: the hook starts the daemon, the daemon asks a fake engine and plays through a
+// fake player that writes what it hears to a file.
+import { spawn } from 'node:child_process';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { request } from '../../src/shared/client.js';
+
+const HOOK = path.resolve('hooks/echan/hook.js');
+const RATE = 8000;
+
+/** @type {http.Server} */
+let engine;
+/** @type {string[]} */
+const asked = [];
+let home = '';
+let voiceDir = '';
+let heard = '';
+
+beforeAll(async () => {
+  engine = http.createServer(async (req, res) => {
+    let text = '';
+    for await (const part of req) text += part;
+    if (req.url === '/v1/models') return res.end('{"data":[]}');
+    asked.push(JSON.parse(text).input);
+    res.writeHead(200, {
+      'content-type': 'application/octet-stream',
+      'x-sample-rate': String(RATE),
+    });
+    res.end(Buffer.alloc(RATE)); // 0.5 s of silence
+  });
+  await new Promise((r) => engine.listen(0, '127.0.0.1', () => r(undefined)));
+  const port = /** @type {import('node:net').AddressInfo} */ (engine.address()).port;
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-proc-')));
+  home = path.join(root, 'home');
+  voiceDir = path.join(root, 'voice');
+  heard = path.join(root, 'heard.pcm');
+  const player = path.join(root, 'player.mjs');
+  writeFileSync(
+    player,
+    "import { createWriteStream } from 'node:fs';\nprocess.stdin.pipe(createWriteStream(process.argv[2], { flags: 'a' }));\n"
+  );
+  const { mkdirSync } = await import('node:fs');
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  mkdirSync(voiceDir, { recursive: true });
+  writeFileSync(path.join(home, 'config.json'), JSON.stringify({ voice: true }));
+  writeFileSync(
+    path.join(voiceDir, 'config.json'),
+    JSON.stringify({
+      port,
+      style: null,
+      asr: null,
+      verifyTakes: false,
+      leadMs: 0,
+      gapMs: 0,
+      player: [process.execPath, player, heard],
+    })
+  );
+});
+
+afterAll(async () => {
+  await request({
+    socketPath: path.join(home, 'daemon.sock'),
+    method: 'POST',
+    path: '/v1/exit',
+    json: {},
+  }).catch(() => {});
+  await new Promise((r) => engine.close(() => r(undefined)));
+});
+
+/** Runs the hook like a CLI would; resolves with how long it took. @param {unknown} payload */
+function runHook(payload) {
+  const started = performance.now();
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [HOOK, '--harness', 'claude'], {
+      env: { ...process.env, ECHAN_HOME: home, ECHAN_VOICE_DIR: voiceDir, KYOTEN_VOICE_TAGGER: '' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let output = '';
+    child.stdout.on('data', (d) => (output += d));
+    child.once('error', reject);
+    child.once('close', (code) => resolve({ code, output, ms: performance.now() - started }));
+    child.stdin.end(JSON.stringify(payload));
+  });
+}
+
+/** @param {() => boolean} check @param {number} ms */
+async function until(check, ms) {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error('timed out');
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+const stop = (/** @type {string} */ reply, /** @type {string} */ session) => ({
+  hook_event_name: 'Stop',
+  session_id: session,
+  last_assistant_message: reply,
+});
+
+describe('hook → daemon → engine → player', () => {
+  it('starts the daemon from the hook and speaks the reply', async () => {
+    const first = /** @type {any} */ (await runHook(stop('おじさん、できたよ。', 'a')));
+    expect(first.code).toBe(0);
+    expect(first.output).toBe('');
+    await until(() => existsSync(heard) && statSync(heard).size >= RATE, 10_000);
+    expect(asked).toEqual(['おじさん、できたよ。']);
+    const log = readFileSync(path.join(home, 'daemon.log'), 'utf8');
+    expect(log).toMatch(/started \(pid \d+\)/);
+    expect(log).toMatch(/claude stop: speaking/);
+  }, 20_000);
+
+  it('hands later events to the running daemon quickly', async () => {
+    const next = /** @type {any} */ (await runHook(stop('つぎもがんばろうね。', 'b')));
+    expect(next.code).toBe(0);
+    // A node start plus one socket round trip; the daemon does the work afterwards.
+    expect(next.ms).toBeLessThan(1500);
+    await until(() => asked.length === 2, 10_000);
+    expect(asked[1]).toBe('つぎもがんばろうね。');
+    const status = await request({
+      socketPath: path.join(home, 'daemon.sock'),
+      path: '/v1/status',
+    });
+    expect(status.json).toMatchObject({ ok: true, switches: { voice: true, avatar: false } });
+  }, 20_000);
+});

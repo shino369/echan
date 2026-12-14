@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+// The daemon process: `node src/daemon/main.js [--event <file>]`. The hook starts it (detached)
+// with the event that found it down; it exits after 30 min idle, on SIGTERM, or on POST /v1/exit.
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { request } from '../shared/client.js';
+import { AlreadyRunningError } from '../shared/listen.js';
+import { daemonLogPath, daemonSocketPath, dataDir, settingsPath } from '../shared/paths.js';
+import { loadSwitches } from '../shared/settings.js';
+import { loadConfig } from '../voice/config.js';
+import { speakJob } from '../voice/say.js';
+import { engineUp } from '../voice/voice.js';
+import { createDaemon, startDaemonServer } from './daemon.js';
+import { playerSink } from './sinks.js';
+
+// ECHAN_VOICE_DIR points at another voice folder (its config.json); tests use it.
+const VOICE_DIR =
+  process.env.ECHAN_VOICE_DIR ?? fileURLToPath(new URL('../voice/', import.meta.url));
+export const MAX_LOG_BYTES = 1024 * 1024;
+
+/**
+ * Reads and removes the event file the hook left, only when it sits in the data folder, belongs
+ * to this user, and no one else can read it. Null otherwise.
+ * @param {string | undefined} file @param {string} dir the data folder
+ * @returns {unknown}
+ */
+export function takeEventFile(file, dir) {
+  if (!file || path.dirname(path.resolve(file)) !== path.resolve(dir)) return null;
+  if (!/^event-[\w-]+\.json$/.test(path.basename(file))) return null;
+  try {
+    const stat = statSync(file);
+    /* c8 ignore next 2 -- Windows has no uid or mode bits */
+    const own =
+      process.platform === 'win32' || (stat.uid === process.getuid?.() && !(stat.mode & 0o077));
+    if (!stat.isFile() || !own) return null;
+    const text = readFileSync(file, 'utf8');
+    unlinkSync(file);
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A logger that appends timestamped lines and keeps one previous file (`.1`) past the limit.
+ * @param {string} file @param {number} [maxBytes]
+ */
+export function fileLog(file, maxBytes = MAX_LOG_BYTES) {
+  /** @param {string} line */
+  return (line) => {
+    try {
+      mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+      try {
+        if (statSync(file).size > maxBytes) renameSync(file, `${file}.1`);
+      } catch {
+        // no log yet
+      }
+      appendFileSync(file, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
+    } catch {
+      // logging never stops the daemon
+    }
+  };
+}
+
+/* c8 ignore start -- process entry point; covered by test/daemon/process.test.js */
+async function main() {
+  const argv = process.argv.slice(2);
+  const at = argv.indexOf('--event');
+  const first = takeEventFile(at >= 0 ? argv[at + 1] : undefined, dataDir());
+  const log = fileLog(daemonLogPath());
+  const socketPath = daemonSocketPath();
+  /** @type {(() => Promise<unknown>) | null} */
+  let closeServer = null;
+  const shutdown = async () => {
+    daemon.close();
+    await closeServer?.();
+    process.exit(0);
+  };
+  const daemon = createDaemon({
+    loadSwitches: () => loadSwitches(settingsPath()),
+    loadVoiceConfig: () => loadConfig(VOICE_DIR),
+    engineUp,
+    speak: speakJob,
+    makeSink: (config) => playerSink(config, { log }),
+    log,
+    onIdleExit: () => {
+      log('idle, exiting');
+      void shutdown();
+    },
+  });
+  try {
+    ({ close: closeServer } = await startDaemonServer({ socketPath, daemon, onExit: shutdown }));
+  } catch (error) {
+    daemon.close();
+    if (!(error instanceof AlreadyRunningError)) throw error;
+    // Another hook started it first: hand the event over and leave.
+    if (first) await request({ socketPath, method: 'POST', path: '/v1/event', json: first });
+    return;
+  }
+  process.once('SIGTERM', shutdown);
+  process.once('SIGINT', shutdown);
+  log(`started (pid ${process.pid})`);
+  if (first) daemon.event(first);
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    fileLog(daemonLogPath())(`daemon: ${error instanceof Error ? error.message : error}`);
+    process.exit(1);
+  });
+}
+/* c8 ignore stop */

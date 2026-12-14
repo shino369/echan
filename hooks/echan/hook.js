@@ -1,0 +1,286 @@
+#!/usr/bin/env node
+// The echan hook for every CLI and for kyoten: hands the event to the echan daemon and exits.
+// `node hook.js --harness claude|codex|dsh|agy [--event stop|post_tool|pre_tool]`, or under
+// kyoten's dispatcher with its payload on stdin. Node builtins only, because kyoten copies this
+// folder alone. Silent and fail-open: it never blocks the CLI, and with the daemon down it starts
+// it (detached) with the event in a private file instead of waiting for it.
+import { spawn as nodeSpawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const MAX_INPUT = 8 * 1024 * 1024;
+const HARNESSES = ['claude', 'codex', 'dsh', 'agy'];
+const EVENTS = ['stop', 'post_tool', 'pre_tool'];
+
+/**
+ * The per-user data folder; the same rule as echan src/shared/paths.js (a test keeps them equal).
+ * @param {{ env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, home?: string }} [ctx]
+ */
+export function dataDir({
+  env = process.env,
+  platform = process.platform,
+  home = os.homedir(),
+} = {}) {
+  if (env.ECHAN_HOME) return path.resolve(env.ECHAN_HOME);
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'echan');
+  if (platform === 'win32') {
+    return path.join(env.APPDATA ?? path.join(home, 'AppData', 'Roaming'), 'echan');
+  }
+  return path.join(env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'echan');
+}
+
+/**
+ * The daemon's endpoint; the same rule as echan src/shared/paths.js daemonSocketPath.
+ * @param {{ env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, home?: string }} [ctx]
+ */
+export function daemonSocket(ctx = {}) {
+  const env = ctx.env ?? process.env;
+  if ((ctx.platform ?? process.platform) === 'win32') {
+    const user = (env.USERNAME ?? 'user').replace(/[^A-Za-z0-9_.-]/g, '_');
+    let suffix = '';
+    if (env.ECHAN_HOME) {
+      let h = 2166136261;
+      for (const c of path.resolve(env.ECHAN_HOME))
+        h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0;
+      suffix = '-' + h.toString(16);
+    }
+    return `\\\\.\\pipe\\echan-${user}${suffix}-d`;
+  }
+  return path.join(dataDir(ctx), 'daemon.sock');
+}
+
+/** @param {unknown} v @returns {v is Record<string, any>} */
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** True when voice or avatar is on in <data>/config.json. @param {string} dir */
+export function anySwitchOn(dir) {
+  try {
+    const data = JSON.parse(readFileSync(path.join(dir, 'config.json'), 'utf8'));
+    return isObject(data) && (data.voice === true || data.avatar === true);
+  } catch {
+    return false;
+  }
+}
+
+/** @param {Record<string, any>} object @param {string[]} keys @param {number} max */
+function pick(object, keys, max) {
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  for (const key of keys) {
+    const value = object[key];
+    if (typeof value === 'string') out[key] = value.slice(0, max);
+    else if (Array.isArray(value))
+      out[key] = value.slice(0, 50).map((v) => String(v).slice(0, max));
+    else if (value !== undefined && (typeof value !== 'object' || value === null)) out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Drops what the daemon never reads (file contents, command output), so a large tool result
+ * stays a small event: tool status and the command or path are kept.
+ * @param {Record<string, any>} raw
+ */
+function slimRaw(raw) {
+  const out = { ...raw };
+  if (isObject(raw.tool_response)) {
+    out.tool_response = pick(
+      raw.tool_response,
+      ['is_error', 'success', 'exit_code', 'exitCode', 'interrupted'],
+      0
+    );
+  } else if (raw.tool_response !== undefined) {
+    delete out.tool_response;
+  }
+  if (isObject(raw.tool_input)) {
+    out.tool_input = pick(raw.tool_input, ['command', 'file_path', 'notebook_path', 'path'], 1000);
+  }
+  if (isObject(raw.toolCall)) {
+    out.toolCall = {
+      name: raw.toolCall.name,
+      ...(isObject(raw.toolCall.args) && {
+        args: pick(
+          raw.toolCall.args,
+          ['CommandLine', 'command', 'Path', 'TargetFile', 'AbsolutePath'],
+          1000
+        ),
+      }),
+    };
+  }
+  if (typeof raw.error === 'string') out.error = raw.error.slice(0, 500);
+  return out;
+}
+
+/**
+ * What goes to the daemon: kyoten's payload (with its `raw` slimmed) or a CLI's own payload with
+ * the harness and event the installer put on the command line.
+ * @param {unknown} payload @param {string[]} argv
+ */
+export function envelope(payload, argv) {
+  if (!isObject(payload)) return null;
+  const flag = (/** @type {string} */ name) => {
+    const at = argv.indexOf(name);
+    return at >= 0 ? argv[at + 1] : undefined;
+  };
+  const harness = flag('--harness');
+  const event = flag('--event');
+  const kyoten = isObject(payload.raw) && typeof payload.event === 'string';
+  return {
+    harness: HARNESSES.includes(harness ?? '') ? harness : 'claude',
+    ...(EVENTS.includes(event ?? '') && { event }),
+    payload: kyoten ? { ...payload, raw: slimRaw(payload.raw) } : slimRaw(payload),
+    kyoten,
+  };
+}
+
+/**
+ * Posts the event: 'ok', 'down' (nobody listens), or 'failed' (slow or refused).
+ * @param {string} socketPath @param {unknown} body @param {number} timeoutMs
+ * @returns {Promise<'ok' | 'down' | 'failed'>}
+ */
+export function post(socketPath, body, timeoutMs) {
+  return new Promise((resolve) => {
+    const data = Buffer.from(JSON.stringify(body));
+    const req = http.request(
+      {
+        socketPath,
+        path: '/v1/event',
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'content-length': data.length },
+      },
+      (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode === 200 ? 'ok' : 'failed'));
+      }
+    );
+    req.setTimeout(timeoutMs, () => req.destroy(new Error('timeout')));
+    req.on('error', (error) => {
+      const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+      resolve(code === 'ENOENT' || code === 'ECONNREFUSED' ? 'down' : 'failed');
+    });
+    req.end(data);
+  });
+}
+
+/** A regular file owned by this user that no one else can write, as its real path; else null. @param {string} file */
+function ownFile(file) {
+  try {
+    const real = realpathSync(file);
+    const stat = statSync(real);
+    if (!stat.isFile()) return null;
+    /* c8 ignore next 2 -- Windows has no uid or mode bits */
+    if (process.platform !== 'win32' && (stat.uid !== process.getuid?.() || stat.mode & 0o022))
+      return null;
+    return real;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A file of the echan clone: the clone this hook sits in, else the clone `echan setup` recorded
+ * in <data>/install.json (the kyoten plugin copy). Only files owned by this user and writable by
+ * no one else, as real paths; null otherwise.
+ * @param {string} hookDir @param {string} dir the data folder @param {string[]} parts
+ */
+export function cloneFile(hookDir, dir, ...parts) {
+  const local = ownFile(path.resolve(hookDir, '..', '..', ...parts));
+  if (local) return local;
+  const record = ownFile(path.join(dir, 'install.json'));
+  if (!record) return null;
+  try {
+    const { clone } = JSON.parse(readFileSync(record, 'utf8'));
+    if (typeof clone !== 'string' || !path.isAbsolute(clone)) return null;
+    return ownFile(path.join(clone, ...parts));
+  } catch {
+    return null;
+  }
+}
+
+/** The daemon to start. @param {string} hookDir @param {string} dir */
+export const daemonEntry = (hookDir, dir) => cloneFile(hookDir, dir, 'src', 'daemon', 'main.js');
+
+/**
+ * Leaves the event in a private file in the data folder and starts the daemon with it.
+ * @param {string} entry @param {unknown} body @param {string} dir
+ * @param {typeof nodeSpawn} [spawn]
+ */
+export function startDaemon(entry, body, dir, spawn = nodeSpawn) {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = path.join(dir, `event-${randomUUID()}.json`);
+  writeFileSync(file, JSON.stringify(body), { mode: 0o600 });
+  const child = spawn(process.execPath, [entry, '--event', file], {
+    cwd: dir,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  child.on('error', () => {});
+  child.unref();
+}
+
+/** The payload JSON, or null when it is missing, too large, or not JSON. @param {AsyncIterable<Buffer | string>} stdin */
+export async function readInput(stdin) {
+  /** @type {Buffer[]} */
+  const parts = [];
+  let size = 0;
+  for await (const part of stdin) {
+    const buffer = Buffer.isBuffer(part) ? part : Buffer.from(part);
+    size += buffer.length;
+    if (size > MAX_INPUT) return null;
+    parts.push(buffer);
+  }
+  try {
+    return JSON.parse(Buffer.concat(parts).toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * @param {{
+ *   argv: string[], env: NodeJS.ProcessEnv, stdin: AsyncIterable<Buffer | string>,
+ *   hookDir?: string, spawn?: typeof nodeSpawn, timeoutMs?: number,
+ * }} io
+ * @returns {Promise<'off' | 'skipped' | 'ok' | 'started' | 'failed' | 'down'>}
+ */
+export async function main({
+  argv,
+  env,
+  stdin,
+  hookDir = path.dirname(fileURLToPath(import.meta.url)),
+  spawn,
+  timeoutMs = 800,
+}) {
+  // The writer and tagger run a nested agent CLI with this set; its own hooks must stay quiet.
+  if (env.KYOTEN_VOICE_TAGGER === '1') return 'skipped';
+  const dir = dataDir({ env });
+  if (!anySwitchOn(dir)) return 'off';
+  const body = envelope(await readInput(stdin), argv);
+  if (!body) return 'skipped';
+  const socketPath = daemonSocket({ env });
+  const sent = await post(socketPath, body, timeoutMs);
+  if (sent !== 'down') return sent;
+  const entry = daemonEntry(hookDir, dir);
+  if (!entry) return 'down';
+  startDaemon(entry, body, dir, spawn);
+  return 'started';
+}
+
+/* c8 ignore start -- process entry point */
+if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+  const argv = process.argv.slice(2);
+  const agyDirect = argv[argv.indexOf('--harness') + 1] === 'agy';
+  main({ argv, env: process.env, stdin: process.stdin })
+    .catch(() => 'failed')
+    .finally(() => {
+      // agy reads a JSON answer from every hook it runs itself (kyoten's dispatcher answers for it).
+      if (agyDirect) process.stdout.write('{}');
+      process.exit(0);
+    });
+}
+/* c8 ignore stop */

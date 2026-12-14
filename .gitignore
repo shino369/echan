@@ -8,3 +8,4 @@ playwright-report/
 *.wasm
 .DS_Store
 /src/voice/state/
+/src/voice/config.json

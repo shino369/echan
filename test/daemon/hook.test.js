@@ -1,0 +1,357 @@
+import { EventEmitter } from 'node:events';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import * as hook from '../../hooks/echan/hook.js';
+import { daemonSocketPath, dataDir } from '../../src/shared/paths.js';
+
+const fresh = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-hook-')));
+
+/** @param {unknown} value */
+async function* input(value) {
+  yield typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+/** A daemon stand-in on a socket in `dir`; records each event. @param {string} dir @param {number} [status] */
+async function fakeDaemon(dir, status = 200) {
+  /** @type {unknown[]} */
+  const events = [];
+  const server = http.createServer(async (req, res) => {
+    let text = '';
+    for await (const part of req) text += part;
+    events.push(JSON.parse(text));
+    res.writeHead(status, { 'content-type': 'application/json' });
+    res.end('{"ok":true}');
+  });
+  const socketPath = path.join(dir, 'daemon.sock');
+  await new Promise((r) => server.listen(socketPath, () => r(undefined)));
+  return { events, close: () => new Promise((r) => server.close(() => r(undefined))) };
+}
+
+describe('paths', () => {
+  it('match src/shared/paths.js', () => {
+    for (const ctx of [
+      { env: {}, platform: /** @type {const} */ ('darwin'), home: '/h' },
+      { env: { XDG_CONFIG_HOME: '/x' }, platform: /** @type {const} */ ('linux'), home: '/h' },
+      { env: { APPDATA: 'C:\\A' }, platform: /** @type {const} */ ('win32'), home: 'C:\\h' },
+      { env: {}, platform: /** @type {const} */ ('win32'), home: '/h' },
+      {
+        env: { ECHAN_HOME: '/e', USERNAME: 'o b' },
+        platform: /** @type {const} */ ('win32'),
+        home: '/h',
+      },
+      { env: { ECHAN_HOME: '/e' }, platform: /** @type {const} */ ('linux'), home: '/h' },
+      { env: {}, platform: /** @type {const} */ ('linux'), home: '/h' },
+    ]) {
+      expect(hook.dataDir(ctx)).toBe(dataDir(ctx));
+      expect(hook.daemonSocket(ctx)).toBe(daemonSocketPath(ctx));
+    }
+    expect(hook.dataDir()).toBe(dataDir());
+  });
+});
+
+describe('anySwitchOn', () => {
+  it('is true only when voice or avatar is true', () => {
+    const dir = fresh();
+    expect(hook.anySwitchOn(dir)).toBe(false);
+    const write = (/** @type {unknown} */ v) =>
+      writeFileSync(path.join(dir, 'config.json'), JSON.stringify(v));
+    write({ voice: true });
+    expect(hook.anySwitchOn(dir)).toBe(true);
+    write({ avatar: true });
+    expect(hook.anySwitchOn(dir)).toBe(true);
+    write({ voice: 1, avatar: 'on' });
+    expect(hook.anySwitchOn(dir)).toBe(false);
+    write([true]);
+    expect(hook.anySwitchOn(dir)).toBe(false);
+  });
+});
+
+describe('envelope', () => {
+  it('carries the harness and event from the command line', () => {
+    expect(
+      hook.envelope({ hook_event_name: 'Stop' }, ['--harness', 'codex', '--event', 'stop'])
+    ).toEqual({
+      harness: 'codex',
+      event: 'stop',
+      payload: { hook_event_name: 'Stop' },
+      kyoten: false,
+    });
+    expect(hook.envelope({}, ['--harness', 'vim', '--event', 'boom'])).toEqual({
+      harness: 'claude',
+      payload: {},
+      kyoten: false,
+    });
+    expect(hook.envelope({}, ['--harness'])?.harness).toBe('claude');
+    expect(hook.envelope(null, [])).toBeNull();
+    expect(hook.envelope([1], [])).toBeNull();
+  });
+
+  it('drops tool output and keeps the status and the command', () => {
+    const raw = {
+      tool_name: 'Bash',
+      tool_input: {
+        command: 'x'.repeat(5000),
+        description: 'long',
+        files: ['a', 'b'],
+        nested: { a: 1 },
+      },
+      tool_response: { stdout: 'y'.repeat(100000), is_error: false, exit_code: 2 },
+      error: 'e'.repeat(1000),
+      transcript_path: '/t.jsonl',
+    };
+    const slim = /** @type {any} */ (hook.envelope(raw, [])).payload;
+    expect(slim.tool_input.command).toHaveLength(1000);
+    expect(slim.tool_input).not.toHaveProperty('description');
+    expect(slim.tool_input).not.toHaveProperty('nested');
+    expect(slim.tool_response).toEqual({ is_error: false, exit_code: 2 });
+    expect(slim.error).toHaveLength(500);
+    expect(slim.transcript_path).toBe('/t.jsonl');
+    expect(/** @type {any} */ (hook.envelope({ tool_response: 'text out' }, [])).payload).toEqual(
+      {}
+    );
+  });
+
+  it('slims agy tool calls and kyoten payloads', () => {
+    const agy = /** @type {any} */ (
+      hook.envelope(
+        {
+          toolCall: {
+            name: 'run',
+            args: { CommandLine: 'ls', Output: 'z'.repeat(9999), Paths: ['a', 1] },
+          },
+        },
+        []
+      )
+    ).payload;
+    expect(agy.toolCall).toEqual({ name: 'run', args: { CommandLine: 'ls' } });
+    expect(
+      /** @type {any} */ (hook.envelope({ toolCall: { name: 'x' } }, [])).payload.toolCall
+    ).toEqual({ name: 'x' });
+    const kyoten = hook.envelope(
+      {
+        event: 'post_tool',
+        harness: 'codex',
+        raw: { tool_response: { output: 'big', success: true } },
+      },
+      []
+    );
+    expect(kyoten).toMatchObject({
+      kyoten: true,
+      payload: { event: 'post_tool', raw: { tool_response: { success: true } } },
+    });
+  });
+});
+
+describe('readInput', () => {
+  it('parses JSON and refuses too much or not JSON', async () => {
+    expect(await hook.readInput(input({ a: 1 }))).toEqual({ a: 1 });
+    expect(await hook.readInput(input('not json'))).toBeNull();
+    async function* big() {
+      yield Buffer.alloc(hook.MAX_INPUT + 1);
+    }
+    expect(await hook.readInput(big())).toBeNull();
+  });
+});
+
+describe('post', () => {
+  it('reports ok, failed, and down', async () => {
+    const dir = fresh();
+    const socket = path.join(dir, 'daemon.sock');
+    expect(await hook.post(socket, {}, 500)).toBe('down');
+    const daemon = await fakeDaemon(dir, 400);
+    expect(await hook.post(socket, { a: 1 }, 500)).toBe('failed');
+    await daemon.close();
+    const ok = await fakeDaemon(dir);
+    expect(await hook.post(socket, { a: 1 }, 500)).toBe('ok');
+    expect(ok.events).toEqual([{ a: 1 }]);
+    await ok.close();
+  });
+
+  it('gives up on a slow daemon', async () => {
+    const dir = fresh();
+    const socketPath = path.join(dir, 'daemon.sock');
+    const server = http.createServer(() => {});
+    await new Promise((r) => server.listen(socketPath, () => r(undefined)));
+    expect(await hook.post(socketPath, {}, 50)).toBe('failed');
+    server.closeAllConnections();
+    await new Promise((r) => server.close(() => r(undefined)));
+  });
+});
+
+describe('daemonEntry', () => {
+  /** A fake clone with src/daemon/main.js; returns its root. */
+  function clone() {
+    const root = fresh();
+    mkdirSync(path.join(root, 'src', 'daemon'), { recursive: true });
+    mkdirSync(path.join(root, 'hooks', 'echan'), { recursive: true });
+    writeFileSync(path.join(root, 'src', 'daemon', 'main.js'), '');
+    return root;
+  }
+
+  it('finds the clone the hook sits in', () => {
+    const root = clone();
+    expect(hook.daemonEntry(path.join(root, 'hooks', 'echan'), fresh())).toBe(
+      path.join(root, 'src', 'daemon', 'main.js')
+    );
+  });
+
+  it('falls back to the clone recorded in install.json', () => {
+    const root = clone();
+    const dir = fresh();
+    const copied = fresh();
+    expect(hook.daemonEntry(copied, dir)).toBeNull();
+    writeFileSync(path.join(dir, 'install.json'), JSON.stringify({ clone: root }));
+    expect(hook.daemonEntry(copied, dir)).toBe(path.join(root, 'src', 'daemon', 'main.js'));
+  });
+
+  it('refuses relative, missing, foreign-writable, or broken records', () => {
+    const root = clone();
+    const dir = fresh();
+    const copied = fresh();
+    const record = path.join(dir, 'install.json');
+    writeFileSync(record, JSON.stringify({ clone: 'relative/clone' }));
+    expect(hook.daemonEntry(copied, dir)).toBeNull();
+    writeFileSync(record, JSON.stringify({ clone: fresh() }));
+    expect(hook.daemonEntry(copied, dir)).toBeNull();
+    writeFileSync(record, '{');
+    expect(hook.daemonEntry(copied, dir)).toBeNull();
+    writeFileSync(record, JSON.stringify({ clone: root }));
+    chmodSync(record, 0o666);
+    expect(hook.daemonEntry(copied, dir)).toBeNull();
+    chmodSync(record, 0o600);
+    chmodSync(path.join(root, 'src', 'daemon', 'main.js'), 0o666);
+    expect(hook.daemonEntry(copied, dir)).toBeNull();
+  });
+
+  it('refuses a directory where the entry should be', () => {
+    const root = fresh();
+    mkdirSync(path.join(root, 'src', 'daemon', 'main.js'), { recursive: true });
+    expect(hook.daemonEntry(path.join(root, 'hooks', 'echan'), fresh())).toBeNull();
+  });
+});
+
+describe('startDaemon', () => {
+  it('leaves a private event file and starts the daemon detached', () => {
+    const dir = path.join(fresh(), 'data');
+    const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+    const spawn = /** @type {any} */ (vi.fn(() => child));
+    hook.startDaemon('/clone/src/daemon/main.js', { payload: { a: 1 } }, dir, spawn);
+    const [file] = readdirSync(dir);
+    expect(file).toMatch(/^event-[\w-]+\.json$/);
+    expect(statSync(path.join(dir, file)).mode & 0o777).toBe(0o600);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(JSON.parse(readFileSync(path.join(dir, file), 'utf8'))).toEqual({ payload: { a: 1 } });
+    const [bin, args, options] = spawn.mock.calls[0];
+    expect(bin).toBe(process.execPath);
+    expect(args).toEqual(['/clone/src/daemon/main.js', '--event', path.join(dir, file)]);
+    expect(options).toMatchObject({ cwd: dir, detached: true, stdio: 'ignore' });
+    expect(child.unref).toHaveBeenCalled();
+    child.emit('error', new Error('ignored'));
+  });
+});
+
+describe('main', () => {
+  const stopPayload = { hook_event_name: 'Stop', last_assistant_message: 'はい' };
+
+  it('does nothing inside the writer, with both switches off, or without JSON', async () => {
+    const dir = fresh();
+    const env = { ECHAN_HOME: dir };
+    expect(
+      await hook.main({ argv: [], env: { ...env, KYOTEN_VOICE_TAGGER: '1' }, stdin: input({}) })
+    ).toBe('skipped');
+    expect(await hook.main({ argv: [], env, stdin: input(stopPayload) })).toBe('off');
+    writeFileSync(path.join(dir, 'config.json'), '{"voice":true}');
+    expect(await hook.main({ argv: [], env, stdin: input('nope') })).toBe('skipped');
+  });
+
+  it('posts to a running daemon', async () => {
+    const dir = fresh();
+    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true}');
+    const daemon = await fakeDaemon(dir);
+    expect(
+      await hook.main({
+        argv: ['--harness', 'codex'],
+        env: { ECHAN_HOME: dir },
+        stdin: input(stopPayload),
+      })
+    ).toBe('ok');
+    expect(daemon.events).toEqual([{ harness: 'codex', payload: stopPayload, kyoten: false }]);
+    await daemon.close();
+  });
+
+  it('starts the daemon when it is down, if it can find one', async () => {
+    const dir = fresh();
+    writeFileSync(path.join(dir, 'config.json'), '{"voice":true}');
+    const spawn = /** @type {any} */ (
+      vi.fn(() => Object.assign(new EventEmitter(), { unref() {} }))
+    );
+    const env = { ECHAN_HOME: dir };
+    const nowhere = fresh();
+    expect(
+      await hook.main({ argv: [], env, stdin: input(stopPayload), hookDir: nowhere, spawn })
+    ).toBe('down');
+    const repoHook = path.resolve('hooks/echan');
+    expect(
+      await hook.main({ argv: [], env, stdin: input(stopPayload), hookDir: repoHook, spawn })
+    ).toBe('started');
+    expect(spawn.mock.calls[0][1][0]).toBe(realpathSync(path.resolve('src/daemon/main.js')));
+  });
+});
+
+describe('cli forward', () => {
+  it('runs the clone CLI with the arguments', async () => {
+    const { forward } = await import('../../hooks/echan/cli.js');
+    const child = new EventEmitter();
+    const spawn = /** @type {any} */ (vi.fn(() => child));
+    const done = forward(['voice', 'status'], {
+      hookDir: path.resolve('hooks/echan'),
+      dir: fresh(),
+      spawn,
+    });
+    await Promise.resolve();
+    child.emit('close', 0);
+    expect(await done).toBe(0);
+    expect(spawn.mock.calls[0][1]).toEqual([
+      realpathSync(path.resolve('cli/echan.js')),
+      'voice',
+      'status',
+    ]);
+    const failing = new EventEmitter();
+    const again = forward([], {
+      hookDir: path.resolve('hooks/echan'),
+      dir: fresh(),
+      spawn: /** @type {any} */ (() => failing),
+    });
+    await Promise.resolve();
+    failing.emit('error', new Error('x'));
+    expect(await again).toBe(1);
+    const nulled = new EventEmitter();
+    const third = forward([], {
+      hookDir: path.resolve('hooks/echan'),
+      dir: fresh(),
+      spawn: /** @type {any} */ (() => nulled),
+    });
+    await Promise.resolve();
+    nulled.emit('close', null);
+    expect(await third).toBe(1);
+  });
+
+  it('says how to fix a missing clone', async () => {
+    const { forward } = await import('../../hooks/echan/cli.js');
+    const err = vi.fn();
+    expect(await forward([], { hookDir: fresh(), dir: fresh(), err })).toBe(1);
+    expect(err.mock.calls[0][0]).toMatch(/Fix: clone shino369\/echan/);
+  });
+});

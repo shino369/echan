@@ -198,8 +198,9 @@ pnpm plugin run echan setup        # clones (or adopts) the full repo, pnpm inst
 
 ## 9. Configuration and migration
 
-- One `<data>/config.json`: `voice` (today's kyoten-voice config, unchanged keys), `avatar`
-  (scale, position, bubble, hooks, mute), and the two switches.
+- `<data>/config.json` holds the two switches (`voice`, `avatar`) and avatar settings. Voice tuning
+  stays in `src/voice/config.json` (git-ignored, today's kyoten-voice keys) so `voice.js` and its
+  relative voice paths work unchanged (P2 decision).
 - `echan setup` imports an existing kyoten-voice `config.json` and voice files when it finds them.
 - kyoten-voice in kyoten-skills is frozen at its current release until echan reaches parity, then
   gets a README pointer to echan. The `feat/voice-on-chunk` branch is dropped, not merged.

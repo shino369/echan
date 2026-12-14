@@ -735,6 +735,91 @@ async function transcribeTake(port, pcm, rate, timeoutMs) {
   }
 }
 
+/**
+ * Speak one job (a reply or a progress note) to `play`: the spoken rewrite when the config asks
+ * for it, else the tagged sentences. Stops as soon as `isAlive` turns false. Never throws.
+ *
+ * @param {{ requests: string[], reply?: string, harness: string, progress?: boolean }} job
+ * @param {import('./config.js').VoiceConfig} config
+ * @param {{ play: (pcm: Buffer, rate: number) => void, isAlive: () => boolean, log: (line: string) => void }} deps
+ */
+/* c8 ignore start -- talks to the engine and the writer; covered by daemon e2e and live runs */
+export async function speakJob(job, config, { play, isAlive, log }) {
+  const requests = job.requests;
+  const style = config.style;
+  const synth = (/** @type {string} */ input, /** @type {number | undefined} */ seed) =>
+    synthesize(config.port, config.voice, input, seed, config.synthTimeoutMs, fetch, config);
+  const transcribe = config.asr
+    ? (/** @type {Buffer} */ pcm, /** @type {number} */ rate) =>
+        transcribeTake(config.port, pcm, rate, config.asrTimeoutMs)
+    : undefined;
+  const common = {
+    synth,
+    play,
+    transcribe,
+    gapMs: config.gapMs,
+    fadeMs: config.fadeMs,
+    verifyTakes: config.verifyTakes,
+    tailCheck: config.engine === 'irodori',
+    asrMinCoverage: config.asrMinCoverage,
+    isAlive,
+    log,
+  };
+  const noPackTags = scopedTags(config);
+  try {
+    if (shouldUseSpoken(job, requests, config)) {
+      const spokenConfig = job.progress
+        ? {
+            ...config,
+            style: /** @type {import('./tag.js').Style} */ (config.style),
+            speak: 'progress',
+            spoken: {
+              ...config.spoken,
+              maxChars: config.progress.maxChars,
+            },
+          }
+        : {
+            ...config,
+            style: /** @type {import('./tag.js').Style} */ (config.style),
+          };
+      // shouldUseSpoken only passes jobs that carry the reply text.
+      const parts = spokenParts(/** @type {string} */ (job.reply), spokenConfig, {
+        harness: job.harness,
+        log,
+      }).map((part, idx) =>
+        part.then((p) =>
+          packPart(
+            p,
+            config.packChars,
+            config.chunkChars,
+            idx === 0 ? config.firstChunkChars : 0,
+            noPackTags
+          )
+        )
+      );
+      log(`spoken ${spokenConfig.speak} (${config.spoken.writer}): ${parts.length} part(s)`);
+      await speakParts(parts, {
+        ...common,
+        fallback: (text) => rulesTag(text, spokenConfig.style),
+      });
+    } else {
+      await speakAll(requests, {
+        ...common,
+        tags: pickTags(requests, config, { harness: job.harness }),
+        fallback: (i) => (style ? rulesTag(requests[i], style) : null),
+        firstWaitMs: style?.firstWaitMs ?? 0,
+        packChars: config.packChars,
+        chunkChars: config.chunkChars,
+        firstChunkChars: config.firstChunkChars,
+        noPackTags,
+      });
+    }
+  } catch (error) {
+    log(`say: ${error instanceof Error ? error.message : error}`);
+  }
+}
+/* c8 ignore stop */
+
 /** @param {string} line */
 function logLine(line) {
   fs.mkdirSync(STATE_DIR, { recursive: true });
@@ -773,8 +858,6 @@ async function main() {
   };
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
-  const requests = job.requests;
-  const style = config.style;
   const playback = lazyPlayer((rate) => {
     if (!isAlive()) return { write: () => {} };
     const [cmd, args] = playerArgs(config.player, rate);
@@ -798,75 +881,7 @@ async function main() {
     }
     return { write: (/** @type {Buffer} */ pcm) => child.stdin.write(pcm) };
   }, config.leadMs);
-  const synth = (/** @type {string} */ input, /** @type {number | undefined} */ seed) =>
-    synthesize(config.port, config.voice, input, seed, config.synthTimeoutMs, fetch, config);
-  const transcribe = config.asr
-    ? (/** @type {Buffer} */ pcm, /** @type {number} */ rate) =>
-        transcribeTake(config.port, pcm, rate, config.asrTimeoutMs)
-    : undefined;
-  const common = {
-    synth,
-    play: playback.play,
-    transcribe,
-    gapMs: config.gapMs,
-    fadeMs: config.fadeMs,
-    verifyTakes: config.verifyTakes,
-    tailCheck: config.engine === 'irodori',
-    asrMinCoverage: config.asrMinCoverage,
-    isAlive,
-    log: logLine,
-  };
-  const noPackTags = scopedTags(config);
-  try {
-    if (shouldUseSpoken(job, requests, config)) {
-      const spokenConfig = job.progress
-        ? {
-            ...config,
-            style: /** @type {import('./tag.js').Style} */ (config.style),
-            speak: 'progress',
-            spoken: {
-              ...config.spoken,
-              maxChars: config.progress.maxChars,
-            },
-          }
-        : {
-            ...config,
-            style: /** @type {import('./tag.js').Style} */ (config.style),
-          };
-      const parts = spokenParts(job.reply, spokenConfig, {
-        harness: job.harness,
-        log: logLine,
-      }).map((part, idx) =>
-        part.then((p) =>
-          packPart(
-            p,
-            config.packChars,
-            config.chunkChars,
-            idx === 0 ? config.firstChunkChars : 0,
-            noPackTags
-          )
-        )
-      );
-      logLine(`spoken ${spokenConfig.speak} (${config.spoken.writer}): ${parts.length} part(s)`);
-      await speakParts(parts, {
-        ...common,
-        fallback: (text) => rulesTag(text, spokenConfig.style),
-      });
-    } else {
-      await speakAll(requests, {
-        ...common,
-        tags: pickTags(requests, config, { harness: job.harness }),
-        fallback: (i) => (style ? rulesTag(requests[i], style) : null),
-        firstWaitMs: style?.firstWaitMs ?? 0,
-        packChars: config.packChars,
-        chunkChars: config.chunkChars,
-        firstChunkChars: config.firstChunkChars,
-        noPackTags,
-      });
-    }
-  } catch (error) {
-    logLine(`say: ${error instanceof Error ? error.message : error}`);
-  }
+  await speakJob(job, config, { play: playback.play, isAlive, log: logLine });
   if (!isAlive()) {
     playback.stop();
     /** @type {import('node:child_process').ChildProcess | null} */ (player)?.kill();

@@ -1,9 +1,7 @@
 // The control endpoint: HTTP over a Unix socket (mode 0600) or a per-user named pipe. Browsers
 // cannot reach either, so there is no TCP port, token, or CORS to get wrong.
-import { chmodSync, existsSync, mkdirSync, unlinkSync } from 'node:fs';
 import http from 'node:http';
-import net from 'node:net';
-import path from 'node:path';
+import { listenPrivate } from '../shared/listen.js';
 import { MotionError } from '../shared/motions.js';
 
 export const MAX_JSON_BYTES = 64 * 1024;
@@ -110,48 +108,15 @@ function listener(handlers) {
   };
 }
 
-/** @param {string} socketPath */
-function isLive(socketPath) {
-  return new Promise((resolve) => {
-    const socket = net.connect(socketPath);
-    socket.once('connect', () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once('error', () => resolve(false));
-  });
-}
-
 /**
  * @param {{ socketPath: string, handlers: Handlers }} options
  * @returns {Promise<{ close: () => Promise<void>, socketPath: string, server: http.Server }>}
  */
 export async function startControlServer({ socketPath, handlers }) {
-  const pipe = socketPath.startsWith('\\\\.\\pipe\\');
-  /* c8 ignore next 8 -- named pipes are Windows only */
-  if (!pipe) {
-    mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 });
-    chmodSync(path.dirname(socketPath), 0o700);
-    if (existsSync(socketPath)) {
-      if (await isLive(socketPath)) throw new Error(`E-chan is already running on ${socketPath}`);
-      unlinkSync(socketPath);
-    }
-  }
   const server = http.createServer(listener(handlers));
   // Audio streams may run up to 30 min; Node would cut a request off after 5.
   server.requestTimeout = 0;
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    // The socket is created inside listen(): a tight umask keeps it private from the first moment.
-    const umask = pipe ? null : process.umask(0o177);
-    try {
-      server.listen(socketPath, () => resolve(undefined));
-    } finally {
-      if (umask !== null) process.umask(umask);
-    }
-  });
-  /* c8 ignore next */
-  if (!pipe) chmodSync(socketPath, 0o600);
+  await listenPrivate(server, socketPath, 'E-chan');
   return {
     socketPath,
     server,

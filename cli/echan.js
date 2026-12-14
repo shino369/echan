@@ -4,8 +4,17 @@ import { spawn as nodeSpawn } from 'node:child_process';
 import { realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import path from 'node:path';
 import { NotRunningError, request } from '../src/shared/client.js';
-import { modelDir, socketPath } from '../src/shared/paths.js';
+import {
+  daemonSocketPath,
+  installPath,
+  modelDir,
+  settingsPath,
+  socketPath,
+} from '../src/shared/paths.js';
+import { setSwitch } from '../src/shared/settings.js';
+import { saveJson } from '../src/shared/store.js';
 import { importViewer } from '../src/tools/import-viewer.js';
 
 export const USAGE = `Usage: echan <command> [options]
@@ -38,15 +47,26 @@ Voice
   chunk                           Forward one kyoten-voice chunk event (JSON on stdin): the
                                   dialogue box line and the tag's cue, timed to the audio
 
+Voice (spoken replies; the engine runs locally)
+  voice on                        Turn voice on and start the engine (also records this clone
+                                  for hooks copied out of it, such as the kyoten plugin)
+  voice off                       Turn voice off, stop speaking, and stop the engine
+  voice <command…>                Any engine command: status, setup, model, voice, import, asr,
+                                  say, … (node src/voice/voice.js help lists them)
+  daemon status|stop              The background process that speaks: show it, or stop it
+
 Setup
   import <viewer.html> [--model3 <model3.json>] [--out <dir>] [--force]
       Extract a live2d-from-image single-file viewer into the app's model folder
 
 Exit codes: 0 done, 1 refused or failed (with a Fix line), 2 usage error, 3 app not running.`;
 
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
 /**
  * @typedef {{
  *   out: (s: string) => void, err: (s: string) => void,
+ *   settingsFile?: string, installFile?: string, daemonSocket?: string, root?: string,
  *   importViewer?: typeof importViewer, request?: typeof request, socketPath?: string,
  *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void,
  *   stdin?: NodeJS.ReadableStream, spawn?: typeof nodeSpawn, env?: NodeJS.ProcessEnv,
@@ -305,6 +325,70 @@ function ffplay(rate, deps) {
   });
 }
 
+/**
+ * Runs src/voice/voice.js (kyoten-voice's engine CLI) with the arguments, in this terminal.
+ * @param {string[]} args @param {Deps} deps @returns {Promise<number>}
+ */
+function voiceCli(args, deps) {
+  /* c8 ignore next -- the real spawn */
+  const spawn = deps.spawn ?? nodeSpawn;
+  const script = path.join(deps.root ?? ROOT, 'src', 'voice', 'voice.js');
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [script, ...args], { stdio: 'inherit' });
+    child.once('error', () => resolve(1));
+    child.once('close', (code) => resolve(code ?? 1));
+  });
+}
+
+/** @param {string[]} args @param {Deps} deps */
+async function runVoice(args, deps) {
+  const [sub] = args;
+  if (sub === undefined) throw new UsageError('voice takes on, off, or an engine command');
+  if (sub !== 'on' && sub !== 'off') return voiceCli(args, deps);
+  const on = sub === 'on';
+  setSwitch(deps.settingsFile ?? settingsPath(), 'voice', on);
+  if (on) {
+    saveJson(deps.installFile ?? installPath(), { schema: 1, clone: deps.root ?? ROOT });
+  } else {
+    await daemonCall('/v1/stop', 'POST', deps).catch((error) => {
+      if (!(error instanceof NotRunningError)) throw error;
+    });
+  }
+  deps.out(`voice ${sub}`);
+  return voiceCli([sub], deps);
+}
+
+/** @param {string} route @param {'GET' | 'POST'} method @param {Deps} deps */
+function daemonCall(route, method, deps) {
+  const call = deps.request ?? request;
+  return call({
+    socketPath: deps.daemonSocket ?? daemonSocketPath(),
+    path: route,
+    method,
+    ...(method === 'POST' && { json: {} }),
+  });
+}
+
+/** @param {string[]} args @param {Deps} deps */
+async function runDaemon(args, deps) {
+  const [sub] = args;
+  if (sub !== 'status' && sub !== 'stop') throw new UsageError('daemon takes status or stop');
+  try {
+    const res = await daemonCall(
+      sub === 'status' ? '/v1/status' : '/v1/exit',
+      sub === 'status' ? 'GET' : 'POST',
+      deps
+    );
+    if (res.status !== 200) return failed(deps, res);
+    deps.out(sub === 'status' ? JSON.stringify(res.json, null, 2) : 'daemon stopped');
+    return 0;
+  } catch (error) {
+    if (!(error instanceof NotRunningError)) throw error;
+    deps.out('daemon is not running (a hook starts it when voice or avatar is on)');
+    return sub === 'status' ? 3 : 0;
+  }
+}
+
 /** @param {string[]} args @param {Deps} deps */
 async function runImport(args, deps) {
   const { values, positionals } = parseArgs({
@@ -362,20 +446,21 @@ async function readStdin() {
 export async function main(argv, deps = { out: console.log, err: console.error }) {
   const [name, ...rest] = argv;
   const command = name === undefined || name === '--help' || name === '-h' ? 'help' : name;
-  /** @type {((args: string[], deps: Deps) => Promise<number>) | undefined} */
+  /** @type {Record<string, (args: string[], deps: Deps) => Promise<number>>} */
+  const commands = {
+    ...QUERIES,
+    import: runImport,
+    'play-pcm': runPlayPcm,
+    chunk: runChunk,
+    voice: runVoice,
+    daemon: runDaemon,
+    help: async (_args, d) => (d.out(USAGE), 0),
+  };
   const run = CONTROL.includes(command)
-    ? (args, d) => runControl(command, args, d)
-    : command === 'import'
-      ? runImport
-      : command === 'play-pcm'
-        ? runPlayPcm
-        : command === 'chunk'
-          ? runChunk
-          : command === 'help'
-            ? async (_args, d) => (d.out(USAGE), 0)
-            : Object.hasOwn(QUERIES, command)
-              ? QUERIES[command]
-              : undefined;
+    ? (/** @type {string[]} */ args, /** @type {Deps} */ d) => runControl(command, args, d)
+    : Object.hasOwn(commands, command)
+      ? commands[command]
+      : undefined;
   if (!run) {
     deps.err(`Unknown command: ${command}\nFix: echan help`);
     return 2;

@@ -1,27 +1,15 @@
-#!/usr/bin/env node
 /**
- * The Stop / PostToolUse / PostInvocation hook: shape the agent's final reply
- * (or optional intermediate progress notes), start say.js detached with it,
- * and exit at once. Silent and fail-open: it never prints (except `{}` when
- * invoked directly by agy with `--agy`), never starts the engine, and does
- * nothing while the engine is down.
+ * kyoten-voice's reply rules, run by the echan daemon on each hook event: find the agent's final
+ * reply (or an intermediate progress note) and turn it into a speech job. Never starts the
+ * engine, and does nothing while the engine is down.
  */
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { findLastLine } from '../agents/input.js';
 import { lastReplyFromTranscript } from '../agents/transcript.js';
 import { redactSecrets } from '../agents/redact.js';
-import { loadConfig } from './config.js';
 import { toSpeech } from './speech.js';
-import { engineUp } from './voice.js';
-
-const DIR = path.dirname(fileURLToPath(import.meta.url));
-const STATE_DIR = path.join(DIR, 'state');
-const PROGRESS_STATE_FILE = 'progress.json';
 
 /**
  * @typedef {{
@@ -248,50 +236,6 @@ export function progressOf(input, readers = {}) {
   return null;
 }
 
-const MAX_PLAY_MS = 10 * 60 * 1000;
-
-/**
- * Fast, non-blocking check for whether say.js is currently running (pid alive),
- * capped by pid-file age so an OS-reused PID after a crash never mutes progress.
- *
- * @param {string} stateDir
- * @param {number} [now]
- * @returns {boolean}
- */
-export function isSayRunning(stateDir, now = Date.now()) {
-  try {
-    const file = path.join(stateDir, 'say.pid');
-    if (now - fs.statSync(file).mtimeMs > MAX_PLAY_MS) return false;
-    const rec = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (!Number.isInteger(rec?.pid) || rec.pid <= 0) return false;
-    process.kill(rec.pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * @param {string} stateDir
- * @returns {ProgressState}
- */
-function readProgressState(stateDir) {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(stateDir, PROGRESS_STATE_FILE), 'utf8'));
-  } catch {
-    return {};
-  }
-}
-
-/**
- * @param {string} stateDir
- * @param {ProgressState} state
- */
-function writeProgressState(stateDir, state) {
-  fs.mkdirSync(stateDir, { recursive: true });
-  fs.writeFileSync(path.join(stateDir, PROGRESS_STATE_FILE), JSON.stringify(state));
-}
-
 /**
  * @param {HookInput} input the plugin's stop event
  * @param {{ maxChars: number, chunkChars: number, port: number }} config
@@ -345,9 +289,9 @@ export async function handleStop(input, config, deps) {
  *   start: (job: Job) => void,
  *   env: NodeJS.ProcessEnv,
  *   now?: () => number,
- *   isPlaying?: () => boolean,
- *   readState?: () => ProgressState,
- *   writeState?: (s: ProgressState) => void,
+ *   isPlaying: () => boolean,
+ *   readState: () => ProgressState,
+ *   writeState: (s: ProgressState) => void,
  *   readClaudeProgress?: (file: unknown) => ProgressNote | null,
  *   readAgyProgress?: (file: unknown) => ProgressNote | null,
  * }} deps
@@ -359,14 +303,11 @@ export async function handleProgress(input, config, deps) {
   if (deps.env.KYOTEN_VOICE_TAGGER === '1') {
     return { spoken: false, reason: 'tagger call' };
   }
-  const isPlaying = deps.isPlaying ?? (() => isSayRunning(STATE_DIR));
-  if (prog.skipWhilePlaying && isPlaying()) {
+  if (prog.skipWhilePlaying && deps.isPlaying()) {
     return { spoken: false, reason: 'already playing' };
   }
   const now = (deps.now ?? Date.now)();
-  const readState = deps.readState ?? (() => readProgressState(STATE_DIR));
-  const writeState = deps.writeState ?? ((s) => writeProgressState(STATE_DIR, s));
-  const prev = readState();
+  const prev = deps.readState();
   if (typeof prev.lastAt === 'number' && now - prev.lastAt < prog.cooldownMs) {
     return { spoken: false, reason: 'cooldown' };
   }
@@ -384,7 +325,7 @@ export async function handleProgress(input, config, deps) {
   });
   if (requests.length === 0) return { spoken: false, reason: 'nothing to speak' };
   // Claim before the network await to narrow parallel PostToolUse races.
-  writeState({ lastId: key, lastAt: now });
+  deps.writeState({ lastId: key, lastAt: now });
   if (!(await deps.up(config.port))) {
     return { spoken: false, reason: 'engine down' };
   }
@@ -417,55 +358,3 @@ export function handleEvent(input, config, deps) {
   }
   return handleStop(input, config, deps);
 }
-
-/**
- * Write the job to a private temp file (no reply text in argv) and start
- * say.js detached, so the hook can exit while the reply is spoken.
- *
- * @param {Job} job
- */
-/* c8 ignore start -- process entry point: spawns say.js; covered by a real session (plan step 5) */
-function startSay(job) {
-  const file = path.join(os.tmpdir(), `kyoten-voice-${crypto.randomUUID()}.json`);
-  fs.writeFileSync(file, JSON.stringify(job), { mode: 0o600 });
-  const child = spawn(process.execPath, [path.join(DIR, 'say.js'), file], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-  });
-  child.unref();
-}
-
-async function main() {
-  const directAgy = process.argv.includes('--agy');
-  try {
-    let text = '';
-    for await (const chunk of process.stdin) text += chunk;
-    const parsed = JSON.parse(text || '{}');
-    const input = directAgy
-      ? {
-          event:
-            parsed.hookEventName === 'PostInvocation' || parsed.hookEventName === 'PostToolUse'
-              ? 'progress'
-              : 'stop',
-          harness: 'agy',
-          session: parsed.conversationId ?? null,
-          raw: parsed,
-        }
-      : parsed;
-    await handleEvent(input, loadConfig(DIR), {
-      up: engineUp,
-      start: startSay,
-      env: process.env,
-    });
-  } finally {
-    if (directAgy) process.stdout.write('{}');
-  }
-}
-
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch(() => {
-    // fail open; with --agy, main() already wrote {} in its finally block
-  });
-}
-/* c8 ignore stop */
