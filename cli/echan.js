@@ -60,9 +60,10 @@ out of it, such as the kyoten plugin)
 Setup
   setup [--voice-config <kyoten-voice config.json>]
                                   Record this clone, check what each mode needs (with Fix lines)
-  install [--harness claude,codex,agy,dsh] [--scope global|project] [--project <dir>]
+  install [--harness claude,codex,agy,dsh] [--scope global|project] [--project <dir>] [--yes]
                                   Add the echan hook and skill to each CLI (asks for the scope;
-                                  every changed file is backed up first)
+                                  every changed file is backed up first). In a kyoten workspace it
+                                  warns first: use the kyoten plugin there (--yes installs anyway)
   uninstall [--harness …] [--scope …] [--project <dir>]
                                   Remove exactly what install added
   fetch [--file <archive>] [--force]
@@ -310,6 +311,22 @@ function detectHarnesses(home, env) {
   );
 }
 
+/**
+ * Why a direct install does not belong in a kyoten workspace.
+ * @param {string} project @param {string} scope
+ */
+function kyotenWarning(project, scope) {
+  const harm =
+    scope === 'project'
+      ? "it runs the hooks twice beside the plugin and writes this machine's clone path into kyoten's tracked .codex/hooks.json and .agents/hooks.json"
+      : 'the global entries run here too, so it runs the hooks twice beside the plugin';
+  return [
+    `Warning: ${project} is a kyoten workspace. Add echan there as a kyoten plugin instead:`,
+    '  pnpm plugin add --url shino369/echan --hook echan --skill echan   # or --dir <clone>',
+    `kyoten then wires it into every CLI from git-ignored files. A direct install there: ${harm}.`,
+  ].join('\n');
+}
+
 /** @param {string[]} args @param {Deps} deps @param {'install' | 'uninstall'} mode */
 async function runInstall(args, deps, mode) {
   /* c8 ignore next -- the real environment */
@@ -326,6 +343,7 @@ async function runInstall(args, deps, mode) {
       harness: { type: 'string' },
       scope: { type: 'string' },
       project: { type: 'string' },
+      yes: { type: 'boolean' },
     },
   });
   /* c8 ignore next 2 -- the real home and folder */
@@ -358,10 +376,25 @@ async function runInstall(args, deps, mode) {
   if (scope !== 'global' && scope !== 'project') {
     throw new UsageError(`--scope is global or project, got "${scope}"`);
   }
+  const project = path.resolve(values.project ?? cwd);
+  if (mode === 'install' && existsSync(path.join(project, '.kyoten'))) {
+    deps.err(kyotenWarning(project, scope));
+    if (!values.yes) {
+      if (!deps.ask) {
+        deps.err('Fix: add echan as a kyoten plugin, or pass --yes to install directly anyway');
+        return 1;
+      }
+      const answer = (await deps.ask('Install anyway? [y/N] ')).trim().toLowerCase();
+      if (!answer.startsWith('y')) {
+        deps.err('Not installed.');
+        return 1;
+      }
+    }
+  }
   const options = {
     harnesses: /** @type {import('../install/targets.js').Harness[]} */ (harnesses),
     scope: /** @type {'global' | 'project'} */ (scope),
-    project: path.resolve(values.project ?? cwd),
+    project,
     home,
     env,
   };

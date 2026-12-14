@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -92,6 +93,44 @@ describe('echan install', () => {
     expect(await main(['install', '--harness', 'claude', '--scope', 'everywhere'], t.deps)).toBe(2);
     expect(await main(['install'], { ...t.deps, env: { ECHAN_VIA_KYOTEN: '1' } })).toBe(1);
     expect(t.err.at(-1)).toMatch(/kyoten already runs the echan hook/);
+  });
+
+  it('warns in a kyoten workspace and installs only when told to', async () => {
+    const t = io();
+    mkdirSync(path.join(t.cwd, '.kyoten'));
+    const settings = path.join(t.cwd, '.claude', 'settings.local.json');
+    const args = ['install', '--harness', 'claude', '--scope', 'project'];
+    // No terminal to ask: stop with the fix.
+    expect(await main(args, t.deps)).toBe(1);
+    expect(t.err.join('\n')).toMatch(/is a kyoten workspace/);
+    expect(t.err.join('\n')).toMatch(/pnpm plugin add --url shino369\/echan --hook echan/);
+    expect(t.err.join('\n')).toMatch(/tracked \.codex\/hooks\.json/);
+    expect(t.err.at(-1)).toMatch(/--yes/);
+    expect(existsSync(settings)).toBe(false);
+    // Asked, and declined.
+    const no = vi.fn(async () => 'n');
+    expect(await main(args, { ...t.deps, ask: no })).toBe(1);
+    expect(/** @type {any} */ (no).mock.calls[0][0]).toMatch(/Install anyway\? \[y\/N\]/);
+    expect(existsSync(settings)).toBe(false);
+    // Asked, and agreed.
+    expect(await main(args, { ...t.deps, ask: async () => 'y' })).toBe(0);
+    expect(readFileSync(settings, 'utf8')).toContain('--event prompt');
+    // Told up front; a global install is warned about too.
+    t.err.length = 0;
+    const global = ['install', '--harness', 'claude', '--scope', 'global', '--yes'];
+    expect(await main(global, t.deps)).toBe(0);
+    expect(t.err.join('\n')).toMatch(/runs the hooks twice/);
+    expect(t.err.join('\n')).not.toMatch(/tracked/);
+  });
+
+  it('uninstalls in a kyoten workspace without a warning', async () => {
+    const t = io();
+    mkdirSync(path.join(t.cwd, '.kyoten'));
+    const args = ['--harness', 'claude', '--scope', 'project'];
+    expect(await main(['install', ...args, '--yes'], t.deps)).toBe(0);
+    t.err.length = 0;
+    expect(await main(['uninstall', ...args], t.deps)).toBe(0);
+    expect(t.err).toEqual([]);
   });
 
   it('notes dsh without failing', async () => {

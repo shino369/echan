@@ -121,6 +121,9 @@ node cli/echan.js uninstall --scope global
 Every file install changes is backed up first (`<file>.echan-backup-<time>`), a file that is not
 valid JSON is left alone, and uninstall removes only echan's own entries and skill copy.
 
+In a kyoten workspace (a folder with `.kyoten/`), add echan as a kyoten plugin instead (below):
+`install` warns first and installs there only when you confirm or pass `--yes`.
+
 While the avatar is on, each prompt also reminds the agent what it can make her do: one line with
 the cue names and state options of her motion set (the model's own `motions.json`, else the
 clone's), the `cue`, `state`, `text`, and `params` commands, and `cues` and `rig` to list
