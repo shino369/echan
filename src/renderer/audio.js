@@ -155,5 +155,5 @@ export function createAudio({ muted, onChunk, onEnd }) {
     chunks.add(chunk);
   }
 
-  return { start, data, end, abort, speech, addChunk, playing: () => stream !== null };
+  return { start, data, end, abort, speech, addChunk };
 }

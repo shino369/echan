@@ -3,7 +3,7 @@
 import os from 'node:os';
 import path from 'node:path';
 
-export const APP_NAME = 'echan';
+const APP_NAME = 'echan';
 
 /**
  * The per-user data folder: Electron's userData for this app name, or ECHAN_HOME when set.
