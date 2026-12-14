@@ -45,6 +45,12 @@ test('the window is transparent, frameless and on top, and E-chan renders', asyn
     });
     expect(pixels.corner).toBe(0);
     expect(pixels.covered).toBeGreaterThan(40);
+
+    // The tray shows the echan icon: a template silhouette on macOS, the color one elsewhere.
+    const icon = await app.evaluate(() => /** @type {any} */ (globalThis).__echanTrayIcon());
+    expect(icon.empty).toBe(false);
+    expect(icon.template).toBe(process.platform === 'darwin');
+    expect(icon.size.width).toBe(process.platform === 'darwin' ? 18 : 32);
   } finally {
     await app.close();
   }

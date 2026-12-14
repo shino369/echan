@@ -45,39 +45,7 @@ async function load() {
   const avatar = createAvatar({ player, rig, config, host, bubble, audio });
   ref = avatar;
   attachPointer({ player, host, run: avatar.run, hasCue: (name) => name in avatar.mixer.set.cues });
-  requestTrayIcon(player);
   return { player, rig, bubble, audio, ...avatar };
-}
-
-/** Crops her face from the next frame for the tray icon. @param {any} player */
-function requestTrayIcon(player) {
-  setTimeout(() => {
-    const draw = player.draw.bind(player);
-    player.draw = () => {
-      draw();
-      player.draw = draw;
-      const { scale, left, top } = player.layout();
-      const ratio = canvas.width / canvas.getBoundingClientRect().width;
-      // Her face in rig pixels (1530 x 2720 canvas): a square around the head.
-      const [x, y, size] = [465, 120, 600].map((v, i) =>
-        i === 0 ? left + v * scale : i === 1 ? top + v * scale : v * scale
-      );
-      const icon = document.createElement('canvas');
-      icon.width = icon.height = 64;
-      /** @type {CanvasRenderingContext2D} */ (icon.getContext('2d')).drawImage(
-        canvas,
-        x * ratio,
-        y * ratio,
-        size * ratio,
-        size * ratio,
-        0,
-        0,
-        64,
-        64
-      );
-      host.trayIcon(icon.toDataURL('image/png'));
-    };
-  }, 800);
 }
 
 try {

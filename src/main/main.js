@@ -42,6 +42,14 @@ const SRC_DIR = path.join(HERE, '..');
 const REPO_DIR = path.join(SRC_DIR, '..');
 const PRELOAD = path.join(SRC_DIR, 'preload', 'preload.cjs');
 const E2E = process.env.ECHAN_E2E === '1';
+const ASSETS = path.join(REPO_DIR, 'assets');
+/** The app icon (window and dock): her default-outfit silhouette (see LICENSE for its terms). */
+const APP_ICON = path.join(ASSETS, 'icon.png');
+// macOS tints a template image to fit the menu bar (trayTemplate@2x.png is picked up for Retina).
+const trayIcon = nativeImage.createFromPath(
+  path.join(ASSETS, process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png')
+);
+if (process.platform === 'darwin') trayIcon.setTemplateImage(true);
 const MODEL_DIR = process.env.ECHAN_MODEL || modelDir();
 const VERSION = JSON.parse(readFileSync(path.join(REPO_DIR, 'package.json'), 'utf8')).version;
 
@@ -228,18 +236,6 @@ ipcMain.on('window:scale', (event, direction) => {
 });
 ipcMain.on('window:menu', (event) => {
   if (fromAvatar(event)) Menu.buildFromTemplate(menuTemplate()).popup();
-});
-ipcMain.on('tray:icon', (event, url) => {
-  if (
-    !fromAvatar(event) ||
-    !tray ||
-    typeof url !== 'string' ||
-    !url.startsWith('data:image/png;base64,')
-  )
-    return;
-  const size = process.platform === 'darwin' ? 18 : 16;
-  tray.setImage(nativeImage.createFromDataURL(url).resize({ width: size, height: size }));
-  if (process.platform === 'darwin') tray.setTitle('');
 });
 
 /** @param {number} scale */
@@ -431,7 +427,16 @@ function buildMenu() {
   tray?.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
 }
 // The e2e suite reads and clicks the tray items here (a native tray menu cannot be driven).
-if (E2E) Object.assign(globalThis, { __echanTray: menuTemplate });
+if (E2E) {
+  Object.assign(globalThis, {
+    __echanTray: menuTemplate,
+    __echanTrayIcon: () => ({
+      empty: trayIcon.isEmpty(),
+      template: trayIcon.isTemplateImage(),
+      size: trayIcon.getSize(),
+    }),
+  });
+}
 
 // ---- start ----
 
@@ -456,6 +461,7 @@ async function start() {
     callback({ cancel: !/^(echan|devtools|data|blob):/.test(details.url) })
   );
   if (process.platform === 'darwin' && !E2E) app.dock?.hide();
+  else app.dock?.setIcon(APP_ICON);
 
   const displays = screen.getAllDisplays().map((d) => d.workArea);
   const bounds = placeWindow(
@@ -466,6 +472,7 @@ async function start() {
   );
   win = new BrowserWindow({
     ...bounds,
+    icon: APP_ICON,
     transparent: true,
     backgroundColor: '#00000000',
     frame: false,
@@ -498,9 +505,8 @@ async function start() {
   updateMouse();
   win.loadURL('echan://app/renderer/index.html' + (E2E ? '?e2e=1' : ''));
 
-  tray = new Tray(nativeImage.createEmpty());
+  tray = new Tray(trayIcon);
   tray.setToolTip('E-chan');
-  if (process.platform === 'darwin') tray.setTitle('E');
   buildMenu();
   refreshVoices();
 

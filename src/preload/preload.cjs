@@ -36,5 +36,4 @@ contextBridge.exposeInMainWorld('echanHost', {
   scale: (/** @type {number} */ direction) =>
     ipcRenderer.send('window:scale', Math.sign(direction)),
   menu: () => ipcRenderer.send('window:menu'),
-  trayIcon: (/** @type {string} */ url) => ipcRenderer.send('tray:icon', String(url)),
 });
