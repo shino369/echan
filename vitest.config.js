@@ -18,6 +18,7 @@ export default defineConfig({
         'install/**/*.js',
         'src/main/server.js',
         'src/main/relay.js',
+        'src/main/voices.js',
         'cli/**/*.js',
       ],
       thresholds: { statements: 95, branches: 95, functions: 95, lines: 95 },

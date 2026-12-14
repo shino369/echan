@@ -34,6 +34,8 @@ import { loadSwitches, setSwitch } from '../shared/settings.js';
 import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
 import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
+import { readCatalog, voiceChoices } from './voices.js';
+import { loadConfig } from '../voice/config.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = path.join(HERE, '..');
@@ -268,8 +270,11 @@ function menuTemplate() {
       label: 'Voice',
       type: 'checkbox',
       checked: voice,
-      click: () => setVoice(!voice),
+      enabled: !voiceBusy,
+      click: () => runVoice([voice ? 'off' : 'on']),
     },
+    ...voiceSubmenu('Voice model', 'model', voiceMenu.models),
+    ...voiceSubmenu('Voice', 'voice', voiceMenu.voices),
     {
       label: win?.isVisible() ? 'Hide E-chan' : 'Show E-chan',
       click: () => {
@@ -358,18 +363,68 @@ function menuTemplate() {
   ];
 }
 
+const VOICE_DIR = process.env.ECHAN_VOICE_DIR ?? path.join(SRC_DIR, 'voice');
+/** @type {ReturnType<typeof voiceChoices>} */
+let voiceMenu = { models: [], voices: [] };
+let voiceBusy = false;
+
+/** Rereads the voice config and which models are on this machine, then rebuilds the menu. */
+async function refreshVoices() {
+  try {
+    const config = loadConfig(VOICE_DIR);
+    const catalog = await readCatalog(config.speech);
+    voiceMenu = voiceChoices({ config, catalog, voiceDir: VOICE_DIR, exists: existsSync });
+  } catch (error) {
+    console.error('voice menu:', /** @type {Error} */ (error).message);
+  }
+  buildMenu();
+}
+
 /**
- * The tray's Voice switch runs `echan voice on|off` (switch plus engine) with Electron as Node.
- * @param {boolean} on
+ * A radio submenu that switches with `echan voice <command> <name>`; none when nothing to pick.
+ * @param {string} label @param {'model' | 'voice'} command
+ * @param {{ name: string, active: boolean }[]} choices
+ * @returns {Electron.MenuItemConstructorOptions[]}
  */
-function setVoice(on) {
+function voiceSubmenu(label, command, choices) {
+  if (choices.length === 0) return [];
+  return [
+    {
+      label,
+      enabled: !voiceBusy,
+      submenu: choices.map((c) => ({
+        label: c.name,
+        type: 'radio',
+        checked: c.active,
+        click: () => c.active || runVoice([command, c.name]),
+      })),
+    },
+  ];
+}
+
+/**
+ * Runs `echan voice <args>` (switch, engine, model, or voice) with Electron as Node; the voice
+ * items stay disabled until it ends, since a switch restarts the engine.
+ * @param {string[]} args
+ */
+function runVoice(args) {
+  voiceBusy = true;
+  buildMenu();
   const child = spawn(
     process.execPath,
-    [path.join(REPO_DIR, 'cli', 'echan.js'), 'voice', on ? 'on' : 'off'],
-    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', windowsHide: true }
+    [path.join(REPO_DIR, 'cli', 'echan.js'), 'voice', ...args],
+    {
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      stdio: 'ignore',
+      windowsHide: true,
+    }
   );
-  child.once('error', () => buildMenu());
-  child.once('close', () => buildMenu());
+  const done = () => {
+    voiceBusy = false;
+    refreshVoices();
+  };
+  child.once('error', done);
+  child.once('close', done);
 }
 
 function buildMenu() {
@@ -442,6 +497,7 @@ async function start() {
   tray.setToolTip('E-chan');
   if (process.platform === 'darwin') tray.setTitle('E');
   buildMenu();
+  refreshVoices();
 
   // Cursor gaze: where the mouse is relative to her face, anywhere on the screen.
   /** @type {[number, number]} */

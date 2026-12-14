@@ -11,6 +11,8 @@ import { createRunner } from './runner.js';
 
 export const IDLE_MS = 30 * 60 * 1000;
 export const MAX_EVENT_BYTES = 2 * 1024 * 1024;
+/** After a failed engine start, events wait this long before the daemon tries again. */
+export const ENGINE_RETRY_MS = 60 * 1000;
 
 /**
  * @typedef {import('../voice/config.js').VoiceConfig} VoiceConfig
@@ -19,6 +21,8 @@ export const MAX_EVENT_BYTES = 2 * 1024 * 1024;
  *   loadSwitches: () => import('../shared/settings.js').Switches,
  *   loadVoiceConfig: () => VoiceConfig,
  *   engineUp: (port: number) => Promise<boolean>,
+ *   startEngine?: () => Promise<boolean>,
+ *   now?: () => number,
  *   speak: typeof import('../voice/say.js').speakJob,
  *   makeSink: (config: VoiceConfig, toApp: boolean) => import('./sinks.js').Sink,
  *   app: Pick<ReturnType<typeof import('./app.js').appClient>, 'ensure' | 'send'>,
@@ -39,6 +43,25 @@ export function createDaemon(deps) {
   let progress = {};
   /** @type {Promise<void>} */
   let queue = Promise.resolve();
+  const now = deps.now ?? Date.now;
+  let engineFailedAt = -Infinity;
+
+  /**
+   * The engine is up, or voice is on and the daemon starts it (once per ENGINE_RETRY_MS after a
+   * failure), so a stopped engine does not leave every reply in the dialogue box.
+   * @param {number} port
+   */
+  async function upOrStart(port) {
+    if (await deps.engineUp(port)) return true;
+    if (!deps.startEngine || now() - engineFailedAt < ENGINE_RETRY_MS) return false;
+    log('engine down: starting it');
+    const up = (await deps.startEngine().catch(() => false)) && (await deps.engineUp(port));
+    if (!up) {
+      engineFailedAt = now();
+      log(`engine did not start; next try in ${ENGINE_RETRY_MS / 1000} s`);
+    }
+    return up;
+  }
 
   /**
    * @typedef {{ kind: 'speak', job: Job, config: VoiceConfig, toApp: boolean }
@@ -88,7 +111,7 @@ export function createDaemon(deps) {
     let reason = 'voice off';
     if (switches.voice) {
       const result = await handleEvent(input, config, {
-        up: deps.engineUp,
+        up: upOrStart,
         start: (job) => void runner.start({ kind: 'speak', job, config, toApp }),
         env: {},
         isPlaying: () => runner.busy,

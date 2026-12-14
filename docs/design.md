@@ -96,7 +96,12 @@ Two switches in `config.json`, also in the tray and the CLI (`echan voice on|off
 | off   | on     | the shaped reply's first sentence(s) in the bubble, a cue picked by the tag rules (no engine needed) | focus / worried cues |
 | off   | off    | nothing; the hook exits at once                                                                      | nothing              |
 
-- `echan voice on` also starts the engine (today's `voice.js on`); `off` stops it.
+- `echan voice on` also starts the engine (today's `voice.js on`); `off` stops it. With voice
+  on and the engine down, the daemon runs `voice.js on` itself before the reply (at most once a
+  minute after a failure; the bubble covers the gap).
+- The tray also switches the voice model and the voice (`echan voice model|voice <name>`),
+  listing only presets already downloaded (`speech models --json`) and voices with a file for
+  the current model's codec, so a click never starts a large download.
 - `echan avatar on` starts the app; quitting the app from the tray sets `avatar` off, so the
   next reply falls back to ffplay with no setting to change.
 - Mute in the tray keeps lip sync and the bubble; it only silences output.

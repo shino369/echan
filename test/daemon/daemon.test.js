@@ -2,7 +2,12 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createDaemon, MAX_EVENT_BYTES, startDaemonServer } from '../../src/daemon/daemon.js';
+import {
+  createDaemon,
+  ENGINE_RETRY_MS,
+  MAX_EVENT_BYTES,
+  startDaemonServer,
+} from '../../src/daemon/daemon.js';
 import { loadConfig } from '../../src/voice/config.js';
 import { request } from '../../src/shared/client.js';
 
@@ -150,6 +155,49 @@ describe('createDaemon', () => {
     await flush(daemon);
     expect(deps.bubble).toHaveBeenCalledOnce();
     expect(deps.log).toHaveBeenCalledWith('claude stop: engine down');
+  });
+
+  it('starts the engine when voice is on and it is down, then speaks', async () => {
+    let up = false;
+    const startEngine = vi.fn(async () => {
+      up = true;
+      return true;
+    });
+    const { daemon, deps, spoken } = setup({ engineUp: async () => up, startEngine });
+    open.push(daemon);
+    daemon.event(stop('おまたせ。'));
+    daemon.event(stop('もう一回。', 's2'));
+    await flush(daemon);
+    expect(startEngine).toHaveBeenCalledOnce();
+    expect(spoken).toEqual(['おまたせ。', 'もう一回。']);
+    expect(deps.log).toHaveBeenCalledWith('engine down: starting it');
+  });
+
+  it('falls back to the dialogue box when the engine will not start, and waits to retry', async () => {
+    let clock = 0;
+    const startEngine = vi.fn(async () => false);
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true }),
+      engineUp: async () => false,
+      startEngine,
+      now: () => clock,
+    });
+    open.push(daemon);
+    daemon.event(stop('できたよ。'));
+    daemon.event(stop('まだ？', 's2'));
+    await flush(daemon);
+    expect(startEngine).toHaveBeenCalledOnce();
+    expect(deps.bubble).toHaveBeenCalledTimes(2);
+    expect(deps.log).toHaveBeenCalledWith('engine did not start; next try in 60 s');
+    clock = ENGINE_RETRY_MS;
+    daemon.event(stop('こんどは？', 's3'));
+    await flush(daemon);
+    expect(startEngine).toHaveBeenCalledTimes(2);
+    startEngine.mockRejectedValueOnce(new Error('spawn failed'));
+    clock = 2 * ENGINE_RETRY_MS;
+    daemon.event(stop('さいご。', 's4'));
+    await flush(daemon);
+    expect(startEngine).toHaveBeenCalledTimes(3);
   });
 
   it('keeps the dialogue box out of progress notes', async () => {

@@ -48,8 +48,10 @@ and pick it with `voice voice <name>`.
 - Drag her to move; the mouse wheel over her resizes (50–200 %); the window keeps its bottom-right
   corner.
 - Click her head to pat her, click elsewhere and she turns shy, double-click to surprise her.
-- Right-click her, or use the tray / menu bar icon: show or hide, dialogue box, hook reactions,
-  mute, outfit, size, lock position, always click through, reset position, quit.
+- Right-click her, or use the tray / menu bar icon: voice on or off, voice model and voice
+  (only models already downloaded, and voices made for the current model), show or hide,
+  dialogue box, hook reactions, mute, outfit, size, lock position, always click through, reset
+  position, quit.
 - Empty pixels let clicks through to the windows behind her.
 - Position, size, outfit, and the switches are saved in `state.json` in the data folder.
 
@@ -90,7 +92,9 @@ node cli/echan.js voice off    # or avatar off; any of the four mixes works
 | off   | off    | nothing                                           | nothing         |
 
 Hooks hand each event to a small background process (the daemon), which speaks one reply at a
-time: a new reply stops the one playing. `node cli/echan.js daemon status` shows it. The voice
+time: a new reply stops the one playing. With voice on and the engine stopped, it starts the
+engine first (that reply waits for the model to load; after a failed start it waits a minute
+before trying again, using the dialogue box meanwhile). `node cli/echan.js daemon status` shows it. The voice
 settings are kyoten-voice's, in `src/voice/config.json` (git-ignored); see
 [docs/voice.md](docs/voice.md).
 

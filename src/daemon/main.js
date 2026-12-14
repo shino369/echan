@@ -19,6 +19,7 @@ import { speakJob } from '../voice/say.js';
 import { engineUp } from '../voice/voice.js';
 import { createDaemon, startDaemonServer } from './daemon.js';
 import { appClient, startApp } from './app.js';
+import { startEngineCli } from './engine.js';
 import { appSink, playerSink } from './sinks.js';
 
 // ECHAN_VOICE_DIR points at another voice folder (its config.json); tests use it.
@@ -87,6 +88,7 @@ async function main() {
     loadSwitches: () => loadSwitches(settingsPath()),
     loadVoiceConfig: () => loadConfig(VOICE_DIR),
     engineUp,
+    startEngine: () => startEngineCli(),
     speak: speakJob,
     makeSink: (config, toApp) => {
       const player = () => playerSink(config, { log });
