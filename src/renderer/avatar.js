@@ -3,7 +3,7 @@
 // the main process's requests (commands, state, rig, cues, snapshot).
 import { parseChunk } from '../shared/chunks.js';
 import { Mixer } from '../shared/mixer.js';
-import { MotionError, loadMotionSet, mergeUserCues } from '../shared/motions.js';
+import { MotionError, loadMotionSet, mergeUserCues, minimalMotions } from '../shared/motions.js';
 import { BodyFollow } from '../shared/procedural.js';
 import { parseCommand } from '../shared/protocol.js';
 
@@ -12,6 +12,22 @@ import { parseCommand } from '../shared/protocol.js';
  * @typedef {import('../shared/mixer.js').Speech} Speech
  * @typedef {import('../shared/motions.js').Rig} Rig
  */
+
+/**
+ * The model's own motions.json; else E-chan's, when this rig can play it; else a minimal set.
+ * @param {{ motions: unknown, ownMotions?: boolean }} config @param {Rig} rig
+ */
+export function motionSet(config, rig) {
+  try {
+    return loadMotionSet(config.motions, rig);
+  } catch (error) {
+    if (config.ownMotions) throw error;
+    console.warn(
+      `motions.json does not fit this model (${/** @type {Error} */ (error).message}); using a minimal set`
+    );
+    return loadMotionSet(minimalMotions(rig), rig);
+  }
+}
 
 /**
  * @param {{
@@ -24,7 +40,7 @@ import { parseCommand } from '../shared/protocol.js';
  * }} options
  */
 export function createAvatar({ player, rig, config, host, bubble, audio }) {
-  const loaded = mergeUserCues(loadMotionSet(config.motions, rig), config.userMotions, rig);
+  const loaded = mergeUserCues(motionSet(config, rig), config.userMotions, rig);
   for (const error of loaded.errors) console.warn('motions.user.json:', error);
   const saved = config.saved ?? {};
   const mixer = new Mixer({ set: loaded.set, rig, state: saved.state, ui: saved.ui });

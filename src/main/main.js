@@ -171,6 +171,7 @@ ipcMain.handle('avatar:config', (event) => {
   const own = path.join(MODEL_DIR, 'motions.json');
   return {
     motions: loadJson(existsSync(own) ? own : path.join(REPO_DIR, 'motions.json'), null),
+    ownMotions: existsSync(own),
     userMotions: loadJson(userMotionsPath(), null),
     saved: store.avatar,
     e2e: E2E,

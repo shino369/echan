@@ -6,28 +6,41 @@ Live2D window with vowel lip sync, a dialogue box, and reactions to the agent's 
 with short cue names (for small models) or any rig parameter. Voice and avatar switch on and off
 independently.
 
-The model is not in this repository. You import it from a live2d-from-image single-file viewer
-(`Echan.html`), which holds the PSD2Live runtime and the rig.
+The E-chan model is not in this repository: it is a release asset under personal-use terms
+(see [LICENSE](LICENSE)), or you bring your own live2d-from-image export.
 
-Design: [docs/design.md](docs/design.md).
+Design: [docs/design.md](docs/design.md) · avatar internals: [docs/avatar.md](docs/avatar.md) ·
+voice internals: [docs/voice.md](docs/voice.md).
 
 ## Requirements
 
 - Node.js 24 or later and pnpm (`corepack enable`)
 - macOS or Windows 11 (Linux should work, untested)
+- Voice: [speech.cpp](docs/voice.md) with Drama-3-Japanese or Irodori-TTS weights
 - `ffplay` (ffmpeg) for voice without the avatar
 
 ## Setup
 
 ```bash
+git clone https://github.com/shino369/echan && cd echan
 pnpm install
-node cli/echan.js import <path/to/Echan.html> --model3 <path/to/layout.model3.json>
-pnpm start
+node cli/echan.js fetch          # the E-chan model (checked against assets.json)
+node cli/echan.js setup          # checks, with a Fix line for anything missing
+node cli/echan.js voice on       # and/or: avatar on
+node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 ```
 
-`import` writes the runtime, the rig, and `rig.json` to the app's model folder
-(macOS `~/Library/Application Support/echan/model/`, Windows `%APPDATA%\echan\model\`). `--model3` gives the clips their names (Idle, Blink, Nod, Shake,
-Talk). Run it again with `--force` after a new export.
+Bring your own model instead of `fetch`:
+
+```bash
+node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.json>
+```
+
+`import` writes the runtime, the rig, and `rig.json` to the model folder (macOS
+`~/Library/Application Support/echan/model/`, Windows `%APPDATA%\echan\model\`). `--model3`
+gives the clips their names. A model without its own `motions.json` there gets a minimal motion set
+(idle, one cue per expression). Bring your own voice with `node cli/echan.js voice import <audio>`
+and pick it with `voice voice <name>`.
 
 ## Using her
 
@@ -114,11 +127,26 @@ commands, run as `pnpm plugin run echan <command>`.
 
 ## Windows notes
 
-- `pnpm install` and `pnpm start` work the same. The control endpoint is
-  `\\.\pipe\echan-<user>`.
+- `pnpm install`, `node cli/echan.js …`, and `pnpm start` work the same. The endpoints are the
+  named pipes `\\.\pipe\echan-<user>` (app) and `\\.\pipe\echan-<user>-d` (daemon).
+- The voice engine's default path is
+  `%USERPROFILE%\AppData\Local\Programs\speech.cpp\current\speech.exe`; set `"speech"` in
+  `src/voice/config.json` for another one.
 - If `ffplay` is not on the `PATH` of the session that starts the daemon, voice without the avatar
-  cannot play; install ffmpeg (`winget install Gyan.FFmpeg`) and open a new terminal.
-- Windows 11 has not been checked on a real machine yet (transparency, the tray, the pipe).
+  cannot play; install ffmpeg (`winget install Gyan.FFmpeg`), open a new terminal, and run
+  `node cli/echan.js daemon stop` so the next hook starts it again.
+- `fetch` and `pack-model` use the `tar` that ships with Windows 10 and later.
+- Windows 11 has not been checked on a real machine yet (transparency, the tray, the pipes, the
+  installers).
+
+## Releasing the model (maintainer)
+
+```bash
+node cli/echan.js pack-model --version 2.2 --out /tmp   # pins name, size, SHA-256 in assets.json
+gh release create model-v2.2 /tmp/echan-model-2.2.tar.gz -R shino369/echan
+```
+
+Commit `assets.json` with the release, so `fetch` accepts exactly that file.
 
 ## Development
 

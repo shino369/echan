@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // echan: the one client for the E-chan desktop app. Hooks, kyoten-voice, and agents all use it.
 import { spawn as nodeSpawn } from 'node:child_process';
-import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -19,6 +19,7 @@ import { startApp } from '../src/daemon/app.js';
 import { install, uninstall } from '../install/index.js';
 import { HARNESSES } from '../install/targets.js';
 import { setup } from './setup.js';
+import { download, installModel, packModel, pinnedModel } from './assets.js';
 import { loadConfig } from '../src/voice/config.js';
 import { saveJson } from '../src/shared/store.js';
 import { importViewer } from '../src/tools/import-viewer.js';
@@ -64,6 +65,11 @@ Setup
                                   every changed file is backed up first)
   uninstall [--harness …] [--scope …] [--project <dir>]
                                   Remove exactly what install added
+  fetch [--file <archive>] [--force]
+                                  Install the E-chan model release (personal-use terms in LICENSE),
+                                  checked against the SHA-256 pinned in assets.json
+  pack-model --version <v> [--out <dir>]
+                                  Maintainer: pack the imported model as a release asset and pin it
   import <viewer.html> [--model3 <model3.json>] [--out <dir>] [--force]
       Extract a live2d-from-image single-file viewer into the app's model folder
 
@@ -76,7 +82,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  *   out: (s: string) => void, err: (s: string) => void,
  *   settingsFile?: string, installFile?: string, daemonSocket?: string, root?: string,
  *   startApp?: () => void, home?: string, cwd?: string, env?: NodeJS.ProcessEnv,
- *   ask?: (question: string) => Promise<string>, setupOptions?: Partial<import('./setup.js').SetupOptions>,
+ *   ask?: (question: string) => Promise<string>, fetch?: typeof fetch, modelDir?: string, setupOptions?: Partial<import('./setup.js').SetupOptions>,
  *   importViewer?: typeof importViewer, request?: typeof request, socketPath?: string,
  *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void,
  *   spawn?: typeof nodeSpawn
@@ -402,6 +408,56 @@ async function runSetup(args, deps) {
 }
 
 /** @param {string[]} args @param {Deps} deps */
+async function runFetch(args, deps) {
+  const { values } = parseArgs({
+    args,
+    options: { file: { type: 'string' }, force: { type: 'boolean', default: false } },
+  });
+  const root = deps.root ?? ROOT;
+  const model = pinnedModel(path.join(root, 'assets.json'));
+  const target = deps.modelDir ?? modelDir();
+  let archive = values.file && path.resolve(values.file);
+  /** @type {string | null} */
+  let temp = null;
+  try {
+    if (!archive) {
+      mkdirSync(path.dirname(target), { recursive: true });
+      temp = mkdtempSync(path.join(path.dirname(target), '.download-'));
+      archive = path.join(temp, model.name);
+      deps.out(`Downloading ${model.name} (${(model.bytes / 1e6).toFixed(1)} MB)`);
+      await download(model, archive, deps.fetch);
+    }
+    const result = await installModel({ archive, model, modelDir: target, force: values.force });
+    deps.out(`Installed E-chan model ${model.version} in ${result.modelDir}`);
+    if (result.kept) deps.out(`The previous model is kept in ${result.kept}`);
+    deps.out('The model is for personal use only; see LICENSE.');
+    return 0;
+  } finally {
+    if (temp) rmSync(temp, { recursive: true, force: true });
+  }
+}
+
+/** @param {string[]} args @param {Deps} deps */
+async function runPackModel(args, deps) {
+  const { values } = parseArgs({
+    args,
+    options: { version: { type: 'string' }, out: { type: 'string' } },
+  });
+  if (!values.version) throw new UsageError('pack-model needs --version, e.g. --version 2.2');
+  const root = deps.root ?? ROOT;
+  const { file, model } = await packModel({
+    modelDir: deps.modelDir ?? modelDir(),
+    licenseFile: path.join(root, 'LICENSE'),
+    outDir: path.resolve(values.out ?? '.'),
+    version: values.version,
+    assetsFile: path.join(root, 'assets.json'),
+  });
+  deps.out(`Packed ${file} (${model.bytes} bytes, SHA-256 ${model.sha256})`);
+  deps.out(`Pinned in assets.json. Release it as tag ${model.tag} with that file attached.`);
+  return 0;
+}
+
+/** @param {string[]} args @param {Deps} deps */
 async function runAvatar(args, deps) {
   const [sub] = args;
   if (sub !== 'on' && sub !== 'off') throw new UsageError('avatar takes on or off');
@@ -521,6 +577,8 @@ export async function main(argv, deps = { out: console.log, err: console.error }
     install: (args, d) => runInstall(args, d, 'install'),
     uninstall: (args, d) => runInstall(args, d, 'uninstall'),
     setup: runSetup,
+    fetch: runFetch,
+    'pack-model': runPackModel,
     voice: runVoice,
     daemon: runDaemon,
     help: async (_args, d) => (d.out(USAGE), 0),

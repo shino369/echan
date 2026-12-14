@@ -162,6 +162,27 @@ export function validateCue(name, spec, { rig, looks }) {
 }
 
 /**
+ * A motion set any rig can play, for a brought-in model without its own motions.json: an idle
+ * cue that follows the cursor, the Idle clip when the rig names one, and one cue per expression.
+ * @param {Rig} rig
+ */
+export function minimalMotions(rig) {
+  /** @type {Record<string, unknown>} */
+  const cues = { idle: { description: 'rest, eyes on the cursor', look: 'cursor' } };
+  for (const expression of rig.expressions) {
+    const name = expression
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '_')
+      .replace(/^[^a-z]+/, '')
+      .slice(0, 32);
+    if (NAME.test(name) && !cues[name]) {
+      cues[name] = { description: `the ${expression} expression`, expression, duration: 3 };
+    }
+  }
+  return { schema: 1, ...(resolveClip(rig, 'Idle') && { idleClip: 'Idle' }), cues };
+}
+
+/**
  * @param {unknown} raw parsed motions.json
  * @param {Rig} rig
  * @returns {MotionSet}
