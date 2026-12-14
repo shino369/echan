@@ -568,30 +568,42 @@ function readUserConfig(configPath, files) {
   }
 }
 
+/** An own voice's name: a file name in voices/ without `.voice.gguf`, never a path. */
+const OWN_VOICE = /^[\w][\w.-]*$/;
+
 /**
- * Write a voice preset name to `<dir>/config.json` (`voice.js voice <name>`),
- * dropping a built-in `voiceFile` so loadConfig picks the preset's file for
- * the engine. A custom `voiceFile` is kept (it still wins) and reported.
+ * Write a voice to `<dir>/config.json` (`voice.js voice <name>`): a preset, or an own voice whose
+ * file is `voices/<name>.voice.gguf`. A preset drops a built-in or voices/ `voiceFile` so
+ * loadConfig picks the preset's file for the engine; a custom `voiceFile` elsewhere is kept (it
+ * still wins) and reported.
  *
  * @param {string} dir
  * @param {string} name
- * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> }} [deps]
+ * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> & Partial<Pick<typeof fs, 'existsSync'>> }} [deps]
  * @returns {{ voice: string, customVoiceFile: string | null }}
  */
 export function applyVoicePreset(dir, name, deps = {}) {
   const files = deps.fs ?? fs;
+  const configPath = path.join(dir, 'config.json');
   const voice = name.trim().toLowerCase();
   if (!Object.hasOwn(VOICE_PRESETS, voice)) {
+    const own = name.trim();
+    const file = `voices/${own}.voice.gguf`;
+    if (OWN_VOICE.test(own) && files.existsSync?.(path.join(dir, 'voices', `${own}.voice.gguf`))) {
+      const next = { ...readUserConfig(configPath, files), voice: own, voiceFile: file };
+      files.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`);
+      return { voice: own, customVoiceFile: null };
+    }
     throw new Error(
-      `unknown voice "${name}" (presets: ${Object.keys(VOICE_PRESETS).join(', ')}); for a voice of your own, run voice.js import or voice.js make`
+      `unknown voice "${name}" (presets: ${Object.keys(VOICE_PRESETS).join(', ')}, or a file in voices/); for a voice of your own, run voice.js import or voice.js make`
     );
   }
-  const configPath = path.join(dir, 'config.json');
   /** @type {Record<string, unknown>} */
   const next = { ...readUserConfig(configPath, files), voice };
   const existing = typeof next.voiceFile === 'string' ? next.voiceFile.replaceAll('\\', '/') : null;
   let customVoiceFile = null;
-  if (existing && DEFAULT_VOICE_FILES.has(existing)) delete next.voiceFile;
+  if (existing && (DEFAULT_VOICE_FILES.has(existing) || /^voices\/[^/]+$/.test(existing)))
+    delete next.voiceFile;
   else if (existing) customVoiceFile = existing;
   files.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`);
   return { voice, customVoiceFile };

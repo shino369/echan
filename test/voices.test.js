@@ -1,5 +1,26 @@
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { fetchedModels, readCatalog, voiceChoices } from '../src/main/voices.js';
+import { fetchedModels, readCatalog, voiceChoices, voiceCodec } from '../src/main/voices.js';
+
+/** A GGUF v3 header whose first key is general.architecture = [arch]. */
+function gguf(/** @type {string} */ arch, key = 'general.architecture', type = 8) {
+  const str = (/** @type {string} */ t) => {
+    const b = Buffer.from(t);
+    const len = Buffer.alloc(8);
+    len.writeBigUInt64LE(BigInt(b.length));
+    return Buffer.concat([len, b]);
+  };
+  const head = Buffer.alloc(24);
+  head.write('GGUF', 0);
+  head.writeUInt32LE(3, 4);
+  head.writeBigUInt64LE(0n, 8);
+  head.writeBigUInt64LE(1n, 16);
+  const t = Buffer.alloc(4);
+  t.writeUInt32LE(type);
+  return Buffer.concat([head, str(key), t, str(arch)]);
+}
 
 /** @param {string} name @param {string} type @param {Record<string, boolean>} fetched */
 const entry = (name, type, fetched) => ({
@@ -90,5 +111,64 @@ describe('readCatalog', () => {
         throw new Error('missing');
       })
     ).toBeNull();
+  });
+});
+
+describe('voiceCodec', () => {
+  it('reads the codec from a voice file header, or null', () => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-voices-')));
+    /** @type {[string, Buffer | string, string | null][]} */
+    const cases = [
+      ['irodori', gguf('irodori-tts-voice'), 'irodori'],
+      ['drama', gguf('drama3-voice'), 'drama'],
+      ['other', gguf('qwen3-tts-voice'), null],
+      ['key', gguf('drama3-voice', 'general.name'), null],
+      ['type', gguf('drama3-voice', 'general.architecture', 4), null],
+      ['short', 'GGUF', null],
+      ['nokey', Buffer.concat([Buffer.from('GGUF'), Buffer.alloc(20)]), null],
+      [
+        'longkey',
+        Buffer.concat([gguf('x').subarray(0, 24), Buffer.from([255, 0, 0, 0, 0, 0, 0, 0])]),
+        null,
+      ],
+      ['notype', gguf('drama3-voice').subarray(0, 24 + 8 + 20 + 2), null],
+      ['novalue', gguf('drama3-voice').subarray(0, 24 + 8 + 20 + 4 + 8 + 3), null],
+      ['text', 'not a gguf file at all, just words', null],
+    ];
+    for (const [name, data, codec] of cases) {
+      const file = path.join(dir, `${name}.voice.gguf`);
+      writeFileSync(file, data);
+      expect(voiceCodec(file), name).toBe(codec);
+    }
+    expect(voiceCodec(path.join(dir, 'missing.voice.gguf'))).toBeNull();
+  });
+});
+
+describe('own voices', () => {
+  it('lists voices/ files of the current codec after the presets, and marks the active one', () => {
+    const config = {
+      model: 'irodori-tts-v5',
+      engine: 'irodori',
+      irodori: { steps: 40 },
+      voice: 'mine',
+      voiceFile: '/v/voices/mine.voice.gguf',
+    };
+    const codecs = /** @type {Record<string, string>} */ ({
+      'mine.voice.gguf': 'irodori',
+      'old.voice.gguf': 'drama',
+      'echan-irodori.voice.gguf': 'irodori',
+    });
+    const { voices } = voiceChoices({
+      config,
+      catalog: null,
+      voiceDir: '/v',
+      exists: (f) => f.endsWith('echan-irodori.voice.gguf'),
+      voiceFiles: () => [...Object.keys(codecs), 'notes.txt'],
+      codecOf: (f) => codecs[path.basename(f)] ?? null,
+    });
+    expect(voices).toEqual([
+      { name: 'echan', summary: expect.any(String), active: false },
+      { name: 'mine', summary: 'your voice (voices/mine.voice.gguf)', active: true },
+    ]);
   });
 });

@@ -661,15 +661,37 @@ describe('applyVoicePreset', () => {
     expect(JSON.parse(fake.written)).toEqual({ voice: 'echan' });
   });
 
-  test('should keep a custom voiceFile and report it, since it still wins', () => {
-    const fake = files({ voiceFile: 'voices/mine.voice.gguf' });
+  test('should keep a custom voiceFile outside voices/ and report it, since it still wins', () => {
+    const fake = files({ voiceFile: '/elsewhere/mine.voice.gguf' });
     expect(applyVoicePreset('/plug', 'echan-calm', { fs: fake })).toEqual({
       voice: 'echan-calm',
-      customVoiceFile: 'voices/mine.voice.gguf',
+      customVoiceFile: '/elsewhere/mine.voice.gguf',
     });
     expect(JSON.parse(fake.written)).toEqual({
       voice: 'echan-calm',
-      voiceFile: 'voices/mine.voice.gguf',
+      voiceFile: '/elsewhere/mine.voice.gguf',
+    });
+  });
+
+  test('should drop an own voice in voices/ when picking a preset (it stays pickable by name)', () => {
+    const fake = files({ voice: 'mine', voiceFile: 'voices/mine.voice.gguf' });
+    expect(applyVoicePreset('/plug', 'echan', { fs: fake }).customVoiceFile).toBeNull();
+    expect(JSON.parse(fake.written)).toEqual({ voice: 'echan' });
+  });
+
+  test('should pick an own voice by its file name in voices/', () => {
+    const fake = files({ model: 'irodori-tts-v5' });
+    fake.existsSync = vi.fn(
+      (/** @type {string} */ f) => f === path.join('/plug', 'voices', 'Mine.voice.gguf')
+    );
+    expect(applyVoicePreset('/plug', ' Mine ', { fs: fake })).toEqual({
+      voice: 'Mine',
+      customVoiceFile: null,
+    });
+    expect(JSON.parse(fake.written)).toEqual({
+      model: 'irodori-tts-v5',
+      voice: 'Mine',
+      voiceFile: 'voices/Mine.voice.gguf',
     });
   });
 
@@ -681,6 +703,9 @@ describe('applyVoicePreset', () => {
 
   test('should refuse a name that is not a preset and write nothing', () => {
     const fake = files({});
+    fake.existsSync = vi.fn(() => true);
+    expect(() => applyVoicePreset('/plug', '../mine', { fs: fake })).toThrow(/unknown voice/);
+    fake.existsSync = vi.fn(() => false);
     expect(() => applyVoicePreset('/plug', 'mine', { fs: fake })).toThrow(
       /unknown voice "mine".*echan, echan-calm.*voice\.js import/
     );

@@ -38,6 +38,22 @@ let engine;
 /** @type {string[]} */
 const asked = [];
 
+/** The start of a speech.cpp voice file: GGUF v3 with general.architecture = [arch]. */
+function voiceHeader(/** @type {string} */ arch) {
+  const str = (/** @type {string} */ t) => {
+    const len = Buffer.alloc(8);
+    len.writeBigUInt64LE(BigInt(Buffer.byteLength(t)));
+    return Buffer.concat([len, Buffer.from(t)]);
+  };
+  const head = Buffer.alloc(24);
+  head.write('GGUF', 0);
+  head.writeUInt32LE(3, 4);
+  head.writeBigUInt64LE(1n, 16);
+  const type = Buffer.alloc(4);
+  type.writeUInt32LE(8);
+  return Buffer.concat([head, str('general.architecture'), type, str(arch)]);
+}
+
 /** A free loopback port (listen on 0, then let it go). */
 async function freePort() {
   const server = http.createServer();
@@ -91,6 +107,9 @@ test.beforeAll(async () => {
   mkdirSync(path.join(voiceDir, 'voices'), { recursive: true });
   for (const f of ['echan-irodori.voice.gguf', 'echan-calm-irodori.voice.gguf'])
     writeFileSync(path.join(voiceDir, 'voices', f), '');
+  // Own voices: one made for Irodori (listed), one for Drama (another codec: not listed).
+  writeFileSync(path.join(voiceDir, 'voices', 'mine.voice.gguf'), voiceHeader('irodori-tts-voice'));
+  writeFileSync(path.join(voiceDir, 'voices', 'old.voice.gguf'), voiceHeader('drama3-voice'));
   const speech = path.join(voiceDir, 'speech');
   writeFileSync(
     speech,
@@ -145,12 +164,14 @@ test('the tray lists only downloaded models and this codec’s voices, and switc
       [
         ['echan', true],
         ['echan-calm', false],
+        ['mine', false],
       ],
     ],
   ]);
   for (const [menu, item] of [
     ['Voice model', 'irodori-tts-v5-16'],
     ['Speaking voice', 'echan-calm'],
+    ['Speaking voice', 'mine'],
   ]) {
     await ctx.app.evaluate(
       (_e, [menu, item]) =>
@@ -167,7 +188,11 @@ test('the tray lists only downloaded models and this codec’s voices, and switc
       })
       .toContainEqual([item, true]);
   }
-  expect(config()).toMatchObject({ voice: 'echan-calm', irodori: { steps: 16 } });
+  expect(config()).toMatchObject({
+    voice: 'mine',
+    voiceFile: 'voices/mine.voice.gguf',
+    irodori: { steps: 16 },
+  });
   expect(existsSync(served)).toBe(false); // the engine was down: switching did not start it
 });
 
