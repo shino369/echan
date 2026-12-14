@@ -1,0 +1,187 @@
+{
+  "schema": 1,
+  "idleClip": "Idle",
+  "clipDurations": { "Blink": 1.2, "Nod": 1.58, "Shake": 1.67, "Talk": 6.04 },
+  "looks": {
+    "user": [0, 0],
+    "screen": [-0.7, 0.1],
+    "left": [-0.8, 0],
+    "right": [0.8, 0],
+    "up": [-0.3, 0.7],
+    "down": [0, -0.6],
+    "away": [0.7, -0.3]
+  },
+  "cues": {
+    "idle": { "description": "rest: look at the cursor, no expression", "look": "cursor" },
+    "neutral": { "description": "plain face toward the user", "look": "user", "duration": 3 },
+    "smile": { "description": "happy smile", "expression": "smile", "duration": 3 },
+    "gentle": {
+      "description": "soft, caring smile; praising or comforting the user",
+      "expression": "smile",
+      "params": { "ParamEyeLSmile": 0.6, "ParamEyeRSmile": 0.6, "ParamAngleZ": -4 },
+      "look": "user",
+      "duration": 3.5
+    },
+    "sad": {
+      "description": "sad",
+      "expression": "sad",
+      "params": { "ParamEarDroop": 0.6 },
+      "duration": 3
+    },
+    "angry": { "description": "angry, pouting", "expression": "angry", "duration": 3 },
+    "surprised": {
+      "description": "surprised",
+      "expression": "surprised",
+      "params": { "ParamAngleY": 5 },
+      "look": "user",
+      "duration": 2
+    },
+    "shy": {
+      "description": "shy, looking away",
+      "expression": "shy",
+      "params": { "ParamAngleZ": 6 },
+      "look": "away",
+      "duration": 3
+    },
+    "sleepy": {
+      "description": "sleepy",
+      "expression": "sleepy",
+      "params": { "ParamAngleZ": -6 },
+      "duration": 4
+    },
+    "flustered": {
+      "description": "flustered, shaking her head",
+      "expression": "flustered",
+      "clip": "Shake",
+      "duration": 2.5
+    },
+    "teasing": {
+      "description": "playful teasing, pointing out the user's mistake",
+      "expression": "teasing",
+      "params": { "ParamAngleZ": 6, "ParamEarTilt": 0.3 },
+      "look": "user",
+      "duration": 3
+    },
+    "smug": {
+      "description": "smug, pleased with herself",
+      "expression": "smug",
+      "params": { "ParamAngleY": 4 },
+      "duration": 3
+    },
+    "proud": {
+      "description": "boasting about her own result, nodding",
+      "expression": "smug",
+      "clip": "Nod",
+      "duration": 2.5
+    },
+    "sigh": {
+      "description": "exasperated sigh at a repeated problem",
+      "expression": "sleepy",
+      "params": { "ParamAngleY": -6, "ParamAngleX": -6 },
+      "duration": 3
+    },
+    "whisper": {
+      "description": "whispering a secret, leaning in",
+      "expression": "shy",
+      "params": { "ParamAngleZ": 8, "ParamAngleY": -3 },
+      "look": "user",
+      "duration": 3
+    },
+    "worried": {
+      "description": "worried about a failure or the user",
+      "expression": "sad",
+      "params": { "ParamBrowLY": 0.4, "ParamBrowRY": 0.4 },
+      "look": "user",
+      "duration": 3.5
+    },
+    "think": {
+      "description": "thinking, looking up",
+      "params": { "ParamBrowLY": 0.3 },
+      "look": "up",
+      "duration": 4
+    },
+    "focus": {
+      "description": "working, watching the screen",
+      "params": { "ParamEyeLSquint": 0.2, "ParamEyeRSquint": 0.2 },
+      "look": "screen",
+      "duration": 6
+    },
+    "nod": { "description": "nod yes", "clip": "Nod", "look": "user", "duration": 1.6 },
+    "shake": { "description": "shake head no", "clip": "Shake", "look": "user", "duration": 1.7 },
+    "pat": {
+      "description": "being patted on the head, eyes closed in delight",
+      "expression": "smile",
+      "params": {
+        "ParamEyeLSmile": 1,
+        "ParamEyeRSmile": 1,
+        "ParamAngleZ": 5,
+        "ParamEarDroop": 0.4
+      },
+      "duration": 2
+    },
+    "blep": {
+      "description": "sticking her tongue out",
+      "expression": "teasing",
+      "params": { "ParamTongue": 1 },
+      "look": "user",
+      "duration": 1.8
+    },
+    "wink": {
+      "description": "wink",
+      "expression": "smile",
+      "params": { "ParamEyeLOpen": 0, "ParamEyeLSmile": 1 },
+      "look": "user",
+      "fade": 0.12,
+      "duration": 1.2
+    },
+    "yawn": {
+      "description": "yawning",
+      "expression": "sleepy",
+      "params": { "ParamA": 1, "ParamMouthOpenY": 1, "ParamAngleY": 6 },
+      "duration": 2.5
+    },
+    "talk": {
+      "description": "babbling without voice",
+      "clip": "Talk",
+      "look": "user",
+      "duration": 6
+    }
+  },
+  "states": {
+    "outfit": {
+      "default": "default",
+      "options": {
+        "default": { "ParamOutfit": 0 },
+        "kareshirt": { "ParamOutfit": 1 },
+        "pop": { "ParamOutfit": 2 }
+      }
+    },
+    "arms": {
+      "default": "down",
+      "options": { "down": { "ParamArmPose": 0 }, "up": { "ParamArmPose": 1 } }
+    },
+    "paws": {
+      "default": "off",
+      "options": { "off": { "ParamPaws": 0 }, "on": { "ParamPaws": 1 } },
+      "requires": { "on": { "arms": "up", "outfit": "kareshirt" } }
+    },
+    "tongue": {
+      "default": "in",
+      "options": { "in": { "ParamTongue": 0 }, "out": { "ParamTongue": 1 } }
+    },
+    "ears": {
+      "default": "normal",
+      "options": { "normal": { "ParamEarDroop": 0 }, "droop": { "ParamEarDroop": 1 } }
+    }
+  },
+  "tags": {
+    "[甘えるように]": "smile",
+    "[優しく]": "gentle",
+    "[からかうように]": "teasing",
+    "[呆れたように]": "sigh",
+    "[囁き]": "whisper",
+    "[心配そうに]": "worried",
+    "[得意げに]": "proud"
+  },
+  "hooks": { "pre_tool": "focus", "post_tool_error": "worried", "stop": "idle" }
+}

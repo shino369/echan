@@ -1,0 +1,181 @@
+// Connects the mixer to the PSD2Live player: each frame the mixer's base values, overrides, gaze,
+// behaviors, and clip and expression changes go to the runtime before its own update. Also answers
+// the main process's requests (commands, state, rig, cues, snapshot).
+import { parseChunk } from '../shared/chunks.js';
+import { Mixer } from '../shared/mixer.js';
+import { MotionError, loadMotionSet, mergeUserCues } from '../shared/motions.js';
+import { BodyFollow } from '../shared/procedural.js';
+import { parseCommand } from '../shared/protocol.js';
+
+/**
+ * @typedef {import('../shared/mixer.js').Frame} Frame
+ * @typedef {import('../shared/mixer.js').Speech} Speech
+ * @typedef {import('../shared/motions.js').Rig} Rig
+ */
+
+/**
+ * @param {{
+ *   player: any, rig: Rig & { canvas?: unknown }, config: any,
+ *   host: any, bubble: { say: (text: string, seconds: number) => void, setEnabled: (on: boolean) => void },
+ *   audio?: {
+ *     speech: (dt: number) => Speech | null, end: (id: number) => Promise<void>,
+ *     addChunk: (chunk: import('../shared/chunks.js').Chunk) => void
+ *   }
+ * }} options
+ */
+export function createAvatar({ player, rig, config, host, bubble, audio }) {
+  const loaded = mergeUserCues(loadMotionSet(config.motions, rig), config.userMotions, rig);
+  for (const error of loaded.errors) console.warn('motions.user.json:', error);
+  const saved = config.saved ?? {};
+  const mixer = new Mixer({ set: loaded.set, rig, state: saved.state, ui: saved.ui });
+  const rt = player.rt;
+  /** @type {Map<string, number>} */
+  const index = new Map(
+    player.parameters.map((/** @type {string} */ id, /** @type {number} */ i) => [id, i])
+  );
+  const body = new BodyFollow();
+  /** @type {Record<string, number>} */
+  let bodyBase = {};
+  /** @type {[number, number]} */
+  let cursor = [0, 0];
+  host.onCursor((/** @type {[number, number]} */ gaze) => (cursor = gaze));
+  bubble.setEnabled(mixer.ui.bubble);
+
+  /** @param {Frame} frame */
+  function apply(frame) {
+    rt.p2l_clear_parameter_overrides(player.rig);
+    for (const values of [frame.base, bodyBase]) {
+      for (const [id, value] of Object.entries(values))
+        if (index.has(id)) player.setParameter(id, value);
+    }
+    for (const [id, { value, weight }] of Object.entries(frame.overrides)) {
+      const i = index.get(id);
+      if (i !== undefined) rt.p2l_set_parameter_override(player.rig, i, value, weight);
+    }
+    player.lookAt(frame.lookAt[0], frame.lookAt[1]);
+    player.behaviors(frame.behaviors);
+    if ('play' in frame) player.play(frame.play ?? null);
+    if ('expression' in frame) player.expression(frame.expression ?? null);
+    if (frame.text) bubble.say(frame.text.text, frame.text.seconds);
+  }
+
+  const value = (/** @type {Float32Array | number[]} */ values, /** @type {string} */ id) => {
+    const i = index.get(id);
+    return i === undefined ? 0 : values[i];
+  };
+  const update = player.update.bind(player);
+  player.update = (/** @type {number} */ dt) => {
+    apply(mixer.tick(dt, { cursor, speech: audio ? audio.speech(dt) : null }));
+    update(dt);
+    const v = player.parameterValues();
+    bodyBase = body.step(dt, {
+      X: value(v, 'ParamAngleX'),
+      Y: value(v, 'ParamAngleY'),
+      Z: value(v, 'ParamAngleZ'),
+    });
+  };
+
+  let lastReport = '';
+  function report() {
+    const options = Object.fromEntries(
+      Object.entries(mixer.set.states).map(([g, s]) => [g, Object.keys(s.options)])
+    );
+    const info = { state: mixer.states, ui: mixer.ui, options };
+    const json = JSON.stringify(info);
+    if (json === lastReport) return;
+    lastReport = json;
+    bubble.setEnabled(mixer.ui.bubble);
+    host.changed(info);
+  }
+  report();
+
+  const cues = () =>
+    Object.values(mixer.set.cues).map((c) => ({
+      name: c.name,
+      description: c.description,
+      duration: c.duration,
+    }));
+
+  /** Runs one protocol command (also used by clicks and the tray). @param {unknown} command */
+  function run(command) {
+    const { ops, notes } = parseCommand(command, { set: mixer.set, rig });
+    for (const op of ops) {
+      const result = mixer.apply(op);
+      if (result.note) notes.push(result.note);
+      if (result.defined && result.save) {
+        const { name, ...spec } = result.defined;
+        host.defined({ name, spec });
+      }
+    }
+    report();
+    return { ok: true, notes, cue: mixer.state().cue };
+  }
+
+  /** @param {number} scale */
+  function snapshot(scale) {
+    player.draw();
+    const canvas = /** @type {HTMLCanvasElement} */ (player.canvas);
+    const s = Math.min(1, Math.max(0.1, Number.isFinite(scale) ? scale : 1));
+    if (s === 1) return canvas.toDataURL('image/png');
+    const small = document.createElement('canvas');
+    small.width = Math.round(canvas.width * s);
+    small.height = Math.round(canvas.height * s);
+    /** @type {CanvasRenderingContext2D} */ (small.getContext('2d')).drawImage(
+      canvas,
+      0,
+      0,
+      small.width,
+      small.height
+    );
+    return small.toDataURL('image/png');
+  }
+
+  host.onRequest(async (/** @type {string} */ kind, /** @type {any} */ payload) => {
+    try {
+      switch (kind) {
+        case 'command':
+          return run(payload);
+        case 'state': {
+          const v = player.parameterValues();
+          const values = Object.fromEntries(
+            player.parameters.map((/** @type {string} */ id, /** @type {number} */ i) => [
+              id,
+              Math.round(v[i] * 1000) / 1000,
+            ])
+          );
+          return { ok: true, ...mixer.state(), values };
+        }
+        case 'rig':
+          return {
+            ok: true,
+            parameters: rig.parameters,
+            expressions: rig.expressions,
+            clips: Object.keys(rig.clipAliases ?? {}),
+            hitAreas: rig.hitAreas ?? [],
+            cues: cues(),
+            states: Object.fromEntries(
+              Object.entries(mixer.set.states).map(([g, s]) => [g, Object.keys(s.options)])
+            ),
+            looks: ['cursor', ...Object.keys(mixer.set.looks)],
+          };
+        case 'cues':
+          return { ok: true, cues: cues() };
+        case 'chunk':
+          audio?.addChunk(parseChunk(payload, mixer.set));
+          return { ok: true };
+        case 'audioEnd':
+          await audio?.end(Number(payload?.id));
+          return { ok: true };
+        case 'snapshot':
+          return { ok: true, png: snapshot(Number(payload?.scale)) };
+        default:
+          return { ok: false, error: `unknown request ${kind}` };
+      }
+    } catch (error) {
+      if (error instanceof MotionError) return { ok: false, error: error.error, fix: error.fix };
+      throw error;
+    }
+  });
+
+  return { mixer, run };
+}

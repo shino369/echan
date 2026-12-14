@@ -19,3 +19,36 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+Model, artwork, and sources
+
+The MIT License above covers only this program: the desktop app, the echan CLI,
+the kyoten hook and skill, the motion set (motions.json), the tests, and the
+documentation. It does not cover the materials below and grants no rights to
+them.
+
+E-chan (エーちゃん) Live2D model and artwork
+Rights holder: shino369. All rights reserved.
+This covers the E-chan model (the rig, the exported viewer, and the
+illustration, parts, expressions, and outfits in them) and every image or video
+of it. The model is not in this repository; each user imports their own copy
+with `echan import`. Copying, redistributing, modifying, or using the model or
+artwork, commercially or not, requires written permission from the rights
+holder.
+
+Original character design
+Rights holder of the original design: ZipZipPipe
+Source: https://www.bilibili.com/opus/1233069202138464289
+E-chan is based on ZipZipPipe's community character Gemini-chan (Gemini 娘).
+shino369 recreated the character from scratch, and the design has changed
+substantially; the original concept is ZipZipPipe's. Using that concept here
+does not transfer any of ZipZipPipe's rights to this repository or its users.
+
+Not an official character
+E-chan is not an official character of Google. Gemini is a trademark of
+Google LLC. No trademark license is granted or implied.
+
+PSD2Live runtime
+`echan import` copies the PSD2Live WASM runtime and web player (MIT) from your
+viewer file into the app's data folder. They are not in this repository and
+keep their own license.

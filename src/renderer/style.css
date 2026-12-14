@@ -1,0 +1,71 @@
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+}
+
+/* The avatar area: 9:16 at the bottom right (360 x 640 of a 480 x 760 window at scale 1). The
+   space above and to the left holds the dialogue box. */
+#stage {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 75vw;
+  height: 84.21vh;
+}
+
+/* Just above her ahoge, never over her (a gap for nods): the box grows up and to the left, and its tail points down
+   at the middle of her head (about x = 60 % of the window). */
+#bubble {
+  position: absolute;
+  right: 26vw;
+  bottom: 86.5vh;
+  max-width: 70vw;
+  padding: 1.6vh 3.2vw;
+  border-radius: 2.4vh;
+  background: rgb(255 255 255 / 0.95);
+  color: #2b2233;
+  font:
+    500 2.4vh/1.45 'Hiragino Maru Gothic ProN',
+    'Yu Gothic UI',
+    system-ui,
+    sans-serif;
+  box-shadow: 0 0.4vh 1.6vh rgb(80 40 120 / 0.25);
+  border: 0.25vh solid #c9a7f0;
+  pointer-events: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* The tail points down at her head. */
+#bubble::after {
+  content: '';
+  position: absolute;
+  right: 13vw;
+  bottom: -1.4vh;
+  border: 0.9vh solid transparent;
+  border-top: 1.2vh solid #c9a7f0;
+}
+
+#bubble[hidden],
+#error[hidden] {
+  display: none;
+}
+
+#error {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.92);
+  color: #a00;
+  font:
+    13px system-ui,
+    sans-serif;
+}

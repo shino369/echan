@@ -1,0 +1,53 @@
+// The CLI side of the control endpoint.
+import http from 'node:http';
+
+/** The app is not running (no socket or nobody listening). */
+export class NotRunningError extends Error {}
+
+/**
+ * @param {{
+ *   socketPath: string, path: string, method?: 'GET' | 'POST', json?: unknown, raw?: Buffer,
+ *   stream?: NodeJS.ReadableStream, timeoutMs?: number
+ * }} options
+ * @returns {Promise<{ status: number, json?: any, body?: Buffer }>}
+ */
+export function request({ socketPath, path, method = 'GET', json, raw, stream, timeoutMs = 3000 }) {
+  return new Promise((resolve, reject) => {
+    const body = json !== undefined ? Buffer.from(JSON.stringify(json)) : raw;
+    const headers = body
+      ? { 'content-type': 'application/json', 'content-length': body.length }
+      : stream
+        ? { 'content-type': 'application/octet-stream' }
+        : {};
+    const req = http.request({ socketPath, path, method, headers }, (res) => {
+      /** @type {Buffer[]} */
+      const parts = [];
+      res.on('data', (part) => parts.push(part));
+      res.on('end', () => {
+        const buffer = Buffer.concat(parts);
+        const status = res.statusCode ?? 0;
+        if (String(res.headers['content-type']).startsWith('application/json')) {
+          resolve({ status, json: JSON.parse(buffer.toString('utf8')) });
+        } else {
+          resolve({ status, body: buffer });
+        }
+      });
+    });
+    // Audio streams can run for minutes; only requests with a body or none time out.
+    if (!stream) {
+      req.setTimeout(timeoutMs, () =>
+        req.destroy(new Error(`E-chan timed out after ${timeoutMs} ms`))
+      );
+    }
+    req.on('error', (error) => {
+      const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+      if (code === 'ENOENT' || code === 'ECONNREFUSED') {
+        reject(new NotRunningError('E-chan is not running. Fix: pnpm start (in echan-desktop)'));
+      } else reject(error);
+    });
+    // Read the stream only once connected, so a caller that falls back (app not running) still
+    // has all of it.
+    if (stream) req.once('socket', (socket) => socket.once('connect', () => stream.pipe(req)));
+    else req.end(body);
+  });
+}
