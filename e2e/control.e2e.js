@@ -121,6 +121,23 @@ test('shows a text line in the dialogue box and hides it when switched off', asy
   await ctx.page.waitForFunction(
     () => document.getElementById('bubble')?.textContent === 'ざこざこ、おじさん♡'
   );
+  // The bundled Yusei Magic font loads (CSP font-src, echan:// font type), and the bubble is
+  // slightly see-through.
+  const look = await ctx.page.evaluate(async () => {
+    await document.fonts.ready;
+    const bubble = /** @type {HTMLElement} */ (document.getElementById('bubble'));
+    const style = getComputedStyle(bubble);
+    return {
+      family: style.fontFamily,
+      loaded: document.fonts.check('16px "Yusei Magic"', 'ざこ'),
+      background: style.backgroundColor,
+    };
+  });
+  expect(look.family).toMatch(/^"Yusei Magic"/);
+  expect(look.loaded).toBe(true);
+  const alpha = Number(look.background.match(/rgba?\([^)]*[,/]\s*([\d.]+)\)/)?.[1] ?? 1);
+  expect(alpha).toBeGreaterThan(0.6);
+  expect(alpha).toBeLessThan(0.9);
   await command({ op: 'ui', bubble: false });
   expect(
     await ctx.page.evaluate(

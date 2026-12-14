@@ -15,6 +15,7 @@ const TYPES = {
   '.json': 'application/json',
   '.wasm': 'application/wasm',
   '.p2lrt': 'application/octet-stream',
+  '.ttf': 'font/ttf',
 };
 
 /**

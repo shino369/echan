@@ -53,3 +53,8 @@ PSD2Live runtime
 `echan import` copies the PSD2Live WASM runtime and web player (MIT) from your
 viewer file into the app's data folder. They are not in this repository and
 keep their own license.
+
+Yusei Magic font
+src/renderer/fonts/YuseiMagic-Regular.ttf is Yusei Magic by The Yusei Magic
+Project Authors, used for the dialogue box under the SIL Open Font License 1.1
+(src/renderer/fonts/OFL.txt). The MIT License above does not cover it.

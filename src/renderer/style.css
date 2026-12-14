@@ -20,25 +20,49 @@ body {
 
 /* Just above her ahoge, never over her (a gap for nods): the box grows up and to the left, and its tail points down
    at the middle of her head (about x = 60 % of the window). */
+/* Yusei Magic (SIL OFL 1.1, fonts/OFL.txt): a hand-lettered marker font for her lines. */
+@font-face {
+  font-family: 'Yusei Magic';
+  src: url('fonts/YuseiMagic-Regular.ttf') format('truetype');
+  font-display: swap;
+}
+
 #bubble {
   position: absolute;
   right: 26vw;
   bottom: 86.5vh;
   max-width: 70vw;
-  padding: 1.6vh 3.2vw;
-  border-radius: 2.4vh;
-  background: rgb(255 255 255 / 0.95);
-  color: #2b2233;
+  padding: 1.6vh 3.6vw;
+  border-radius: 3.2vh;
+  /* A little see-through, so the desktop shows behind her line. */
+  background: rgb(255 248 252 / 0.8);
+  color: #4a2e5c;
   font:
-    500 2.4vh/1.45 'Hiragino Maru Gothic ProN',
+    2.6vh/1.5 'Yusei Magic',
+    'Hiragino Maru Gothic ProN',
     'Yu Gothic UI',
     system-ui,
     sans-serif;
-  box-shadow: 0 0.4vh 1.6vh rgb(80 40 120 / 0.25);
-  border: 0.25vh solid #c9a7f0;
+  letter-spacing: 0.02em;
+  box-shadow:
+    0 0.5vh 1.8vh rgb(200 90 160 / 0.25),
+    inset 0 0 0 0.25vh rgb(255 255 255 / 0.55);
+  border: 0.3vh solid #f2a7cf;
   pointer-events: none;
   white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* A small heart on the top-left corner. */
+#bubble::before {
+  content: '♡';
+  position: absolute;
+  top: -1.7vh;
+  left: 2.4vw;
+  color: #f07fb9;
+  font-size: 2.6vh;
+  line-height: 1;
+  text-shadow: 0 0 0.4vh rgb(255 255 255 / 0.9);
 }
 
 /* The tail points down at her head. */
@@ -46,9 +70,9 @@ body {
   content: '';
   position: absolute;
   right: 13vw;
-  bottom: -1.4vh;
+  bottom: -1.5vh;
   border: 0.9vh solid transparent;
-  border-top: 1.2vh solid #c9a7f0;
+  border-top: 1.3vh solid #f2a7cf;
 }
 
 #bubble[hidden],

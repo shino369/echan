@@ -19,6 +19,13 @@ describe('resolveAsset', () => {
     );
   });
 
+  it('serves the bundled renderer font', () => {
+    expect(resolveAsset('echan://app/renderer/fonts/YuseiMagic-Regular.ttf', roots)).toEqual({
+      file: path.join('/app/src', 'renderer', 'fonts', 'YuseiMagic-Regular.ttf'),
+      type: 'font/ttf',
+    });
+  });
+
   it('keeps the main process, preload, and tools private', () => {
     expect(resolveAsset('echan://app/main/main.js', roots)).toBeNull();
     expect(resolveAsset('echan://app/preload/preload.cjs', roots)).toBeNull();
