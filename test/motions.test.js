@@ -176,6 +176,8 @@ describe('loadMotionSet', () => {
     const set = loadMotionSet(raw, echan);
     expect(Object.keys(set.cues).length).toBeGreaterThanOrEqual(20);
     expect(set.tags['[からかうように]']).toBe('teasing');
+    // A wink shuts the eye like a blink; the smile-eye arc sits too high on this rig.
+    expect(raw.cues.wink.params).toEqual({ ParamEyeLOpen: 0, ParamEyeLSmile: 0 });
   });
 });
 

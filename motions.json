@@ -129,7 +129,7 @@
     "wink": {
       "description": "wink",
       "expression": "smile",
-      "params": { "ParamEyeLOpen": 0, "ParamEyeLSmile": 1 },
+      "params": { "ParamEyeLOpen": 0, "ParamEyeLSmile": 0 },
       "look": "user",
       "fade": 0.12,
       "duration": 1.2
