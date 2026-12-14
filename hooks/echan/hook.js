@@ -135,7 +135,6 @@ export function envelope(payload, argv) {
     harness: HARNESSES.includes(harness ?? '') ? harness : 'claude',
     ...(EVENTS.includes(event ?? '') && { event }),
     payload: kyoten ? { ...payload, raw: slimRaw(payload.raw) } : slimRaw(payload),
-    kyoten,
   };
 }
 

@@ -89,12 +89,10 @@ describe('envelope', () => {
       harness: 'codex',
       event: 'stop',
       payload: { hook_event_name: 'Stop' },
-      kyoten: false,
     });
     expect(hook.envelope({}, ['--harness', 'vim', '--event', 'boom'])).toEqual({
       harness: 'claude',
       payload: {},
-      kyoten: false,
     });
     expect(hook.envelope({}, ['--harness'])?.harness).toBe('claude');
     expect(hook.envelope(null, [])).toBeNull();
@@ -150,9 +148,9 @@ describe('envelope', () => {
       },
       []
     );
-    expect(kyoten).toMatchObject({
-      kyoten: true,
-      payload: { event: 'post_tool', raw: { tool_response: { success: true } } },
+    expect(kyoten).toEqual({
+      harness: 'claude',
+      payload: { event: 'post_tool', harness: 'codex', raw: { tool_response: { success: true } } },
     });
   });
 });
@@ -296,7 +294,7 @@ describe('main', () => {
         stdin: input(stopPayload),
       })
     ).toBe('ok');
-    expect(daemon.events).toEqual([{ harness: 'codex', payload: stopPayload, kyoten: false }]);
+    expect(daemon.events).toEqual([{ harness: 'codex', payload: stopPayload }]);
     await daemon.close();
   });
 
