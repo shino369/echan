@@ -3,7 +3,8 @@
 **English** · [日本語](README.ja.md) · [繁體中文](README.zh-TW.md)
 
 E-chan's voice and Live2D desktop avatar for coding agents (`Claude Code`, `Codex`, `agy`, `dsh`,
-and `kyoten`). Voice speaks the agent's replies locally with Drama-3-Japanese or Irodori-TTS. The
+and [kyoten](https://github.com/shino369/kyoten)). Voice speaks the agent's replies locally with
+Drama-3-Japanese or Irodori-TTS. The
 avatar sits on your desktop as a transparent, always-on-top Live2D window with vowel lip sync, a
 dialogue box, and reactions to the agent's work. Voice and avatar switch on and off independently.
 
@@ -149,7 +150,8 @@ node cli/echan.js uninstall --scope global
 Every file `install` edits is backed up first (`<file>.echan-backup-<time>`), invalid JSON is left
 untouched, and `uninstall` removes only echan's own entries and skill copy.
 
-In a kyoten workspace (a folder with `.kyoten/`), add echan as a kyoten plugin instead (below):
+In a [kyoten](https://github.com/shino369/kyoten) workspace (a folder with `.kyoten/`), add echan
+as a kyoten plugin instead (below):
 `install` warns first and installs there only when you confirm or pass `--yes`.
 
 While the avatar is on, each prompt also reminds the agent what it can make her do: one line listing

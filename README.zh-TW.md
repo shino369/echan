@@ -2,7 +2,7 @@
 
 [English](README.md) · [日本語](README.ja.md) · **繁體中文**
 
-專為程式開發代理程式（`Claude Code`、`Codex`、`agy`、`dsh` 與 `kyoten`）打造的 E-chan 語音與 Live2D 桌面角色。語音功能會透過 Drama-3-Japanese 或 Irodori-TTS 在本機朗讀代理程式的回覆。桌面角色會以透明、永遠置頂的 Live2D 視窗常駐在桌面上，支援母音對嘴、對話框，並會隨著代理程式的作業做出反應。語音與桌面角色可各自獨立開關。
+專為程式開發代理程式（`Claude Code`、`Codex`、`agy`、`dsh` 與 [kyoten](https://github.com/shino369/kyoten)）打造的 E-chan 語音與 Live2D 桌面角色。語音功能會透過 Drama-3-Japanese 或 Irodori-TTS 在本機朗讀代理程式的回覆。桌面角色會以透明、永遠置頂的 Live2D 視窗常駐在桌面上，支援母音對嘴、對話框，並會隨著代理程式的作業做出反應。語音與桌面角色可各自獨立開關。
 
 [快速開始](#quick-start) · [語音與桌面角色](#voice-and-avatar) · [控制方式](#control) · [代理程式 CLI](#agent-clis) · [匯入自訂模型](#bring-your-own-model-and-voice)
 
@@ -121,7 +121,7 @@ node cli/echan.js uninstall --scope global
 
 `install` 在修改任何檔案前都會先建立備份（`<file>.echan-backup-<time>`），遇到無效的 JSON 檔案會保持原樣不修改，而 `uninstall` 只會移除 echan 自己的設定項目與技能複本。
 
-在 kyoten 工作區（含有 `.kyoten/` 資料夾的目錄）中，請改以 kyoten 外掛的方式加入 echan（見下節）：`install` 會先顯示警告，僅在確認或加上 `--yes` 時才會安裝於該處。
+在 [kyoten](https://github.com/shino369/kyoten) 工作區（含有 `.kyoten/` 資料夾的目錄）中，請改以 kyoten 外掛的方式加入 echan（見下節）：`install` 會先顯示警告，僅在確認或加上 `--yes` 時才會安裝於該處。
 
 桌面角色開啟時，每次提示詞也會附帶提醒代理程式可讓她執行的動作：以單行方式列出目前作用中動作組（優先採用模型專屬的 `motions.json`，否則使用儲存庫預設值）的動作提示名稱與狀態選項、`cue`、`state`、`text` 與 `params` 指令，以及用來查詢這些項目的 `cues` 與 `rig` 指令（在 Claude Code 與 Codex 中為 `UserPromptSubmit`，在 agy 中為每回合首次的 `PreInvocation`）。
 

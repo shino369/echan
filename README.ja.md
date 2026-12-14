@@ -2,7 +2,7 @@
 
 [English](README.md) · **日本語** · [繁體中文](README.zh-TW.md)
 
-コーディングエージェント（`Claude Code`、`Codex`、`agy`、`dsh`、`kyoten`）向けの、エーちゃんの音声と Live2D デスクトップアバターです。音声機能では Drama-3-Japanese または Irodori-TTS を使ってエージェントの返答をローカルで読み上げます。アバターは、母音に合わせたリップシンク、セリフ枠、エージェントの作業に応じたリアクションを備えた透過・最前面表示の Live2D ウィンドウとしてデスクトップに表示されます。音声とアバターはそれぞれ独立してオン・オフを切り替えられます。
+コーディングエージェント（`Claude Code`、`Codex`、`agy`、`dsh`、[kyoten](https://github.com/shino369/kyoten)）向けの、エーちゃんの音声と Live2D デスクトップアバターです。音声機能では Drama-3-Japanese または Irodori-TTS を使ってエージェントの返答をローカルで読み上げます。アバターは、母音に合わせたリップシンク、セリフ枠、エージェントの作業に応じたリアクションを備えた透過・最前面表示の Live2D ウィンドウとしてデスクトップに表示されます。音声とアバターはそれぞれ独立してオン・オフを切り替えられます。
 
 [クイックスタート](#quick-start) · [音声とアバター](#voice-and-avatar) · [制御](#control) · [エージェント CLI](#agent-clis) · [独自のモデルを使う](#bring-your-own-model-and-voice)
 
@@ -121,7 +121,7 @@ node cli/echan.js uninstall --scope global
 
 `install` が編集するファイルはすべて事前にバックアップされ（`<file>.echan-backup-<time>`）、不正な JSON はそのまま残されます。また、`uninstall` は echan 自身の設定項目とスキルのコピーのみを削除します。
 
-kyoten ワークスペース（`.kyoten/` があるフォルダー）では、代わりに kyoten プラグインとして echan を追加してください（後述）。`install` はまず警告を出し、確認するか `--yes` を指定した場合のみインストールを実行します。
+[kyoten](https://github.com/shino369/kyoten) ワークスペース（`.kyoten/` があるフォルダー）では、代わりに kyoten プラグインとして echan を追加してください（後述）。`install` はまず警告を出し、確認するか `--yes` を指定した場合のみインストールを実行します。
 
 アバターがオンの間は、各プロンプトでもエージェントがエーちゃんにさせられる操作を通知します。現在有効なモーションセット（モデル独自の `motions.json`、なければクローン側のもの）のキュー名と状態オプション、`cue`・`state`・`text`・`params` コマンド、およびそれらを確認する `cues`・`rig` を 1 行で提示します（Claude Code と Codex では `UserPromptSubmit`、agy ではターンの最初の `PreInvocation`）。
 
