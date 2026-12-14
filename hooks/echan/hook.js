@@ -57,14 +57,15 @@ export function daemonSocket(ctx = {}) {
 /** @param {unknown} v @returns {v is Record<string, any>} */
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** True when voice or avatar is on in <data>/config.json. @param {string} dir */
-export function anySwitchOn(dir) {
+/** The voice and avatar switches in <data>/config.json; each off unless true. @param {string} dir */
+export function switches(dir) {
   try {
     const data = JSON.parse(readFileSync(path.join(dir, 'config.json'), 'utf8'));
-    return isObject(data) && (data.voice === true || data.avatar === true);
+    if (isObject(data)) return { voice: data.voice === true, avatar: data.avatar === true };
   } catch {
-    return false;
+    // missing or not JSON: both off
   }
+  return { voice: false, avatar: false };
 }
 
 /** @param {Record<string, any>} object @param {string[]} keys @param {number} max */
@@ -276,15 +277,6 @@ function motionSet(hookDir, dir, env) {
   return null;
 }
 
-/** True when the avatar is on in <data>/config.json. @param {string} dir */
-function avatarOn(dir) {
-  try {
-    return JSON.parse(readFileSync(path.join(dir, 'config.json'), 'utf8'))?.avatar === true;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * The prompt event: the reminder as the CLI's extra context, printed only while the avatar is on.
  * agy runs PreInvocation before every model call, so only a turn's first one answers.
@@ -359,20 +351,21 @@ export async function main({
   // The writer and tagger run a nested agent CLI with this set; its own hooks must stay quiet.
   if (env.KYOTEN_VOICE_TAGGER === '1') return 'skipped';
   const dir = dataDir({ env });
+  const on = switches(dir);
   // A prompt only reminds the agent what E-chan can do; the daemon never hears of it.
   if (argv[argv.indexOf('--event') + 1] === 'prompt') {
-    if (!avatarOn(dir)) return 'off';
+    if (!on.avatar) return 'off';
     const harness = argv[argv.indexOf('--harness') + 1] ?? 'claude';
     const output = promptContext(harness, await readInput(stdin), hookDir, dir, env);
     if (!output) return 'skipped';
     write(JSON.stringify(output));
     return 'context';
   }
-  if (!anySwitchOn(dir)) return 'off';
+  if (!on.voice && !on.avatar) return 'off';
   const payload = await readInput(stdin);
   // kyoten's prompt event: the dispatcher formats the context for each CLI (and picks agy's turn).
   if (isObject(payload) && payload.event === 'prompt' && isObject(payload.raw)) {
-    if (!avatarOn(dir)) return 'off';
+    if (!on.avatar) return 'off';
     const context = reminder(motionSet(hookDir, dir, env), 'pnpm plugin run echan');
     write(JSON.stringify({ context }));
     return 'context';

@@ -61,20 +61,23 @@ describe('paths', () => {
   });
 });
 
-describe('anySwitchOn', () => {
-  it('is true only when voice or avatar is true', () => {
+describe('switches', () => {
+  it('reads each switch as on only when it is true', () => {
     const dir = fresh();
-    expect(hook.anySwitchOn(dir)).toBe(false);
+    const off = { voice: false, avatar: false };
+    expect(hook.switches(dir)).toEqual(off);
     const write = (/** @type {unknown} */ v) =>
       writeFileSync(path.join(dir, 'config.json'), JSON.stringify(v));
     write({ voice: true });
-    expect(hook.anySwitchOn(dir)).toBe(true);
+    expect(hook.switches(dir)).toEqual({ voice: true, avatar: false });
     write({ avatar: true });
-    expect(hook.anySwitchOn(dir)).toBe(true);
+    expect(hook.switches(dir)).toEqual({ voice: false, avatar: true });
     write({ voice: 1, avatar: 'on' });
-    expect(hook.anySwitchOn(dir)).toBe(false);
+    expect(hook.switches(dir)).toEqual(off);
     write([true]);
-    expect(hook.anySwitchOn(dir)).toBe(false);
+    expect(hook.switches(dir)).toEqual(off);
+    writeFileSync(path.join(dir, 'config.json'), '{oops');
+    expect(hook.switches(dir)).toEqual(off);
   });
 });
 
