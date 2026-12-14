@@ -553,16 +553,8 @@ async function start() {
         const result = await answer('snapshot', { scale: Number(query.get('scale') ?? 1) });
         return Buffer.from(String(result.png).replace(/^data:image\/png;base64,/, ''), 'base64');
       },
-      command: async (body) => {
-        const result = await ask('command', body);
-        if (!result.ok) throw new MotionError(result.error, result.fix);
-        return result;
-      },
-      chunk: async (body) => {
-        const result = await ask('chunk', body);
-        if (!result.ok) throw new MotionError(result.error, result.fix);
-        return result;
-      },
+      command: (body) => answer('command', body),
+      chunk: (body) => answer('chunk', body),
       quit: async () => {
         setImmediate(() => app.quit());
         return { ok: true };
