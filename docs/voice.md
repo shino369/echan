@@ -1,7 +1,6 @@
 # echan voice — speaking replies in Japanese
 
-The voice half of echan (ported from kyoten-voice). It speaks the coding agent's final Japanese
-reply aloud using local
+The voice half of echan. It speaks the coding agent's final Japanese reply aloud using local
 [Drama-3-Japanese](https://huggingface.co/Aratako/Drama-3-Japanese) (`Q4_K` GGUF) or
 [Irodori-TTS](https://huggingface.co/Aratako/Irodori-TTS-v4.1-Small) (`irodori-tts-mf` /
 `irodori-tts` / `irodori-tts-large`, MIT, ~2 GB VRAM) on
@@ -10,10 +9,10 @@ reply aloud using local
 long-reply summarization, optional mid-task progress notes, and an optional full LLM rewrite
 mode (`"jev": false`) that turns file paths and commands into natural spoken words.
 
-Supports **Claude Code** (including `dscc`), **Codex**, **DeepSeek Harness (`dsh`)**, and **Antigravity CLI (`agy`)** on
-**macOS (Apple Silicon / Metal)** and **Windows 11 (Vulkan, e.g. RTX 5090)**. The hooks, the daemon
-that speaks, and the voice/avatar switches are described in the [README](../README.md); this page
-covers the engine, the models, the voices, and `src/voice/config.json`.
+It runs on **macOS (Apple Silicon / Metal)** and **Windows 11 (Vulkan, e.g. RTX 5090)**. The
+supported agent CLIs, the hooks, and the voice/avatar switches are in the [README](../README.md),
+and the daemon in [design.md](design.md); this page covers the engine, the models, the voices, and
+`src/voice/config.json`.
 
 ---
 
@@ -59,21 +58,22 @@ flowchart TD
 The daemon runs one speaking job at a time. A new reply cancels the job playing: its sink stops
 (the app's stream, or ffplay), and the old job's next `isAlive()` check ends it, even while it was
 still tagging, summarizing, or synthesizing. Nothing waits on a lock or a process kill, so the new
-reply starts at once.
+reply starts at once. `echan voice stop` / `off` stop it through the daemon. The engine itself is
+the one process still tracked by PID (`state/server.pid`, stopped by `proc.js`; on Windows the PID
+is verified in one batched `powershell.exe` CIM call before the kill).
 
 ### 1.3 Key Design Decisions & Measurements
 
-| Area                                   | Design decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Why                                                                                                                                                                                                                                                                                                                               |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Engine lifecycle**                   | `echan voice on` / `off`, or the tray's Voice item. With voice on and the engine stopped, the daemon runs `voice.js on` before a reply (once a minute at most after a failure). Engine commands run one at a time (`state/engine.lock`). Each synthesis request aborts after `synthTimeoutMs` (45 s).                                                                                                                                                                                                                                | `speech serve` with Drama `Q4_K` + `qwen3-asr-0.6b` holds ~21–24.5 GiB RAM/VRAM. Ready in ~6–7.7 s once warm; RTX 5090 runs at RTF 0.28–0.34 (streaming TTFA 93–104 ms). The timeout keeps a stalled engine from wedging the daemon's speaking job, which would mute every later reply and progress note.                         |
-| **Text shaping (`speech.js`)**         | Drops fenced code, tables, box-drawing trees, HTML, URLs, file paths, and secrets; keeps short inline identifiers; turns `♡` between kana/kanji into `。`; removes counter spaces (`5 通り` → `5通り`) while keeping spaces around Latin words; upper-cases vowel-less acronyms (`pnpm` → `PNPM`).                                                                                                                                                                                                                                   | Drama-3-Japanese drops numbers before spaced counters, mumbles underscored identifiers, and runs sentences together when `♡` is stripped without punctuation. Replies under 20% Japanese (`MIN_JAPANESE_SHARE = 0.2`) are skipped so English replies or pre-language-guard replies stay silent.                                   |
-| **Tag first, pack second (`say.js`)**  | Run `pickTags()` on individual sentences first, then `packPart()` consecutive same-tag sentences (`packChars: 45`, `chunkChars: 50`, `firstChunkChars: 35`).                                                                                                                                                                                                                                                                                                                                                                         | Packing _before_ tagging merged different emotions into one take and collapsed short replies to 1 item (skipping Jev/agent tagging). Keeping chunks `<= 50` chars sharply reduces Drama early-EOS / dropped words, and capping chunk 1 at `<= 35` chars cuts time-to-first-audio while later chunks synthesize in the background. |
-| **Style taggers (`tag.js`)**           | Default: **TypeSafe Jev** (`jev-1.14.0`, ~0.3 s, 39/40 on structured `covers`/`not` criteria). Fallbacks: headless **agent** (Claude Haiku / Codex Luna / Antigravity `gemini-4-hydrogen-low`), **local** (`llama-server` + JSON schema enum), and instant **keyword rules**.                                                                                                                                                                                                                                                        | Request 1 waits at most `firstWaitMs` (1000 ms) so a slow tagger never blocks speech; Jev answers well within that budget. Tags come from a closed allowlist (`style.tags`), so untrusted reply text can never inject arbitrary bracketed prompts.                                                                                |
-| **Long replies (`spoken.js`)**         | Replies over `spoken.minChars` (200 chars) are rewritten into 1–5 tagged sentences (`speak: "summary"`): opening, main points / question, and closing remark verbatim when short (`<= 40` chars). With `"jev": false`, every reply and progress note takes this path (progress notes use a 1–2 sentence prompt capped at `progress.maxChars`).                                                                                                                                                                                       | Across 348 real workspace replies, median shaped length was 584 chars and stripping code left grammatical holes. Summarizing keeps spoken feedback concise and natural; the full-rewrite mode also turns file paths and commands (which `toSpeech()` drops) into spoken words.                                                    |
-| **2-stage take QA (`say.js`)**         | Stage 1: `looksCut()` checks duration `>= 0.3 s` and mora-weighted speed `<= 9` weighted chars/s (kanji = `1.3`, kana/digits = `1.0`, Latin = `0.5`); on Irodori-TTS, `tailSounding()` also flags a take whose last 50 ms are within 35 dB of its loudest 50 ms. Stage 2: the `asr` model (`qwen3-asr-0.6b` by default, `cohere-transcribe-2.0`, or off — §6.3) checks sentence endings in order (ignoring trailing small kana `っぁぃぅぇぉ` omitted by ASR) **and** normalized character coverage `>= 65%` for takes `>= 8` chars. | Endings catch early-EOS cuts; coverage catches dropped openings and mid-sentence words despite kanji/kana spelling differences. Multi-sentence failures split sentence by sentence; every retry attempt (including the last) is scored so the best take always plays.                                                             |
-| **Smooth boundaries (`say.js`)**       | `polishPcm()` trims outer near-silence (preserving a 30 ms margin) and applies a 12 ms linear fade-in/out; `lazyPlayer()` feeds `leadMs` (400 ms) for Bluetooth wake-up, `gapMs` (500 ms) between takes, silence keepalive during retries, and 500 ms end drain.                                                                                                                                                                                                                                                                     | Prevents Bluetooth first-mora clipping, clicks at chunk boundaries, and SDL audio callback stalls when a retry takes longer than the queued buffer.                                                                                                                                                                               |
-| **Overlap prevention (daemon runner)** | One speaking job at a time; a new reply cancels the playing one (its sink stops, and its next `isAlive()` check ends it). `echan voice stop` / `off` stop it through the daemon; `proc.js` still records and stops the engine (`state/server.pid`) and, on Windows, verifies the PID in one batched `powershell.exe` CIM call.                                                                                                                                                                                                       | One process owns playback, so an older reply can never feed a second player, and no generation files or process kills are needed between replies.                                                                                                                                                                                 |
-| **Security & isolation**               | No shell anywhere (`spawn` with argv arrays); loopback-only engine/local URLs; HTTPS-only Jev URL; API key never logged or stored in config; headless agents run from `os.tmpdir()` with tools disabled and `KYOTEN_VOICE_TAGGER=1` + `KYOTEN_MEMORY_EXTRACT=1` to prevent hook recursion or memory pollution.                                                                                                                                                                                                                       | Defense in depth against prompt injection from reply text and accidental secret leakage.                                                                                                                                                                                                                                          |
+| Area                                  | Design decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | Why                                                                                                                                                                                                                                                                                                                               |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Engine lifecycle**                  | `echan voice on` / `off`, or the tray's Voice item. With voice on and the engine stopped, the daemon runs `voice.js on` before a reply (once a minute at most after a failure). Engine commands run one at a time (`state/engine.lock`). Each synthesis request aborts after `synthTimeoutMs` (45 s).                                                                                                                                                                                                                                | `speech serve` with Drama `Q4_K` + `qwen3-asr-0.6b` holds ~21–24.5 GiB RAM/VRAM. Ready in ~6–7.7 s once warm; RTX 5090 runs at RTF 0.28–0.34 (streaming TTFA 93–104 ms). The timeout keeps a stalled engine from wedging the daemon's speaking job, which would mute every later reply and progress note.                         |
+| **Text shaping (`speech.js`)**        | Drops fenced code, tables, box-drawing trees, HTML, URLs, file paths, and secrets; keeps short inline identifiers; turns `♡` between kana/kanji into `。`; removes counter spaces (`5 通り` → `5通り`) while keeping spaces around Latin words; upper-cases vowel-less acronyms (`pnpm` → `PNPM`).                                                                                                                                                                                                                                   | Drama-3-Japanese drops numbers before spaced counters, mumbles underscored identifiers, and runs sentences together when `♡` is stripped without punctuation. Replies under 20% Japanese (`MIN_JAPANESE_SHARE = 0.2`) are skipped so English replies or pre-language-guard replies stay silent.                                   |
+| **Tag first, pack second (`say.js`)** | Run `pickTags()` on individual sentences first, then `packPart()` consecutive same-tag sentences (`packChars: 45`, `chunkChars: 50`, `firstChunkChars: 35`).                                                                                                                                                                                                                                                                                                                                                                         | Packing _before_ tagging merged different emotions into one take and collapsed short replies to 1 item (skipping Jev/agent tagging). Keeping chunks `<= 50` chars sharply reduces Drama early-EOS / dropped words, and capping chunk 1 at `<= 35` chars cuts time-to-first-audio while later chunks synthesize in the background. |
+| **Style taggers (`tag.js`)**          | Default: **TypeSafe Jev** (`jev-1.14.0`, ~0.3 s, 39/40 on structured `covers`/`not` criteria). Fallbacks: headless **agent** (Claude Haiku / Codex Luna / Antigravity `gemini-4-hydrogen-low`), **local** (`llama-server` + JSON schema enum), and instant **keyword rules**.                                                                                                                                                                                                                                                        | Request 1 waits at most `firstWaitMs` (1000 ms) so a slow tagger never blocks speech; Jev answers well within that budget. Tags come from a closed allowlist (`style.tags`), so untrusted reply text can never inject arbitrary bracketed prompts.                                                                                |
+| **Long replies (`spoken.js`)**        | Replies over `spoken.minChars` (200 chars) are rewritten into 1–5 tagged sentences (`speak: "summary"`): opening, main points / question, and closing remark verbatim when short (`<= 40` chars). With `"jev": false`, every reply and progress note takes this path (progress notes use a 1–2 sentence prompt capped at `progress.maxChars`).                                                                                                                                                                                       | Across 348 real workspace replies, median shaped length was 584 chars and stripping code left grammatical holes. Summarizing keeps spoken feedback concise and natural; the full-rewrite mode also turns file paths and commands (which `toSpeech()` drops) into spoken words.                                                    |
+| **2-stage take QA (`say.js`)**        | Stage 1: `looksCut()` checks duration `>= 0.3 s` and mora-weighted speed `<= 9` weighted chars/s (kanji = `1.3`, kana/digits = `1.0`, Latin = `0.5`); on Irodori-TTS, `tailSounding()` also flags a take whose last 50 ms are within 35 dB of its loudest 50 ms. Stage 2: the `asr` model (`qwen3-asr-0.6b` by default, `cohere-transcribe-2.0`, or off — §6.3) checks sentence endings in order (ignoring trailing small kana `っぁぃぅぇぉ` omitted by ASR) **and** normalized character coverage `>= 65%` for takes `>= 8` chars. | Endings catch early-EOS cuts; coverage catches dropped openings and mid-sentence words despite kanji/kana spelling differences. Multi-sentence failures split sentence by sentence; every retry attempt (including the last) is scored so the best take always plays.                                                             |
+| **Smooth boundaries (`say.js`)**      | `polishPcm()` trims outer near-silence (preserving a 30 ms margin) and applies a 12 ms linear fade-in/out; `lazyPlayer()` feeds `leadMs` (400 ms) for Bluetooth wake-up, `gapMs` (500 ms) between takes, silence keepalive during retries, and 500 ms end drain.                                                                                                                                                                                                                                                                     | Prevents Bluetooth first-mora clipping, clicks at chunk boundaries, and SDL audio callback stalls when a retry takes longer than the queued buffer.                                                                                                                                                                               |
+| **Security & isolation**              | No shell anywhere (`spawn` with argv arrays); loopback-only engine/local URLs; HTTPS-only Jev URL; API key never logged or stored in config; headless agents run from `os.tmpdir()` with tools disabled and `KYOTEN_VOICE_TAGGER=1` + `KYOTEN_MEMORY_EXTRACT=1` to prevent hook recursion or memory pollution.                                                                                                                                                                                                                       | Defense in depth against prompt injection from reply text and accidental secret leakage.                                                                                                                                                                                                                                          |
 
 ---
 
@@ -159,15 +159,14 @@ Drama-3 and Irodori-TTS v4.1 run on 0.11.4. The `irodori-tts-v5` presets and the
 
 ## 3. Install
 
-The voice comes with echan: clone it, run `node cli/echan.js setup`, then hook it into your agent
-CLIs with `node cli/echan.js install` (Claude Code, Codex, and agy, including agy's
-`PostInvocation` progress hook) or through the kyoten plugin. See the README's Setup, Agent CLIs,
-and kyoten sections. In Codex, run `/hooks` once to trust the new entries.
+The voice comes with echan and its hooks ([README](../README.md#setup)). Two voice-specific
+steps:
 
-Bring an existing kyoten-voice config along with
-`node cli/echan.js setup --voice-config <kyoten-voice config.json>` (it copies only when
-`src/voice/config.json` does not exist yet). To hear mid-task progress notes, set
-`"progress": true` in `src/voice/config.json`.
+- Bring an existing kyoten-voice config along with
+  `node cli/echan.js setup --voice-config <kyoten-voice config.json>` (it copies only when
+  `src/voice/config.json` does not exist yet).
+- To hear mid-task progress notes (`PostToolUse`, agy `PostInvocation`), set `"progress": true` in
+  `src/voice/config.json`.
 
 ---
 
@@ -182,7 +181,7 @@ short replies). Without a key, echan falls back automatically to the headless ag
 > harness's low-tier model (Claude Code → Haiku, Codex → Luna, `agy` → `gemini-4-hydrogen-low`).
 > Slower (an LLM call per reply: ~1–3 s for Haiku/Luna, ~4–10 s for `agy` on Windows), but
 > `utils/plugins/hooks.js に cli を足すよ` is spoken as 「プラグインのファイルに cli を足すね」
-> instead of a sentence with a hole in it. See §6.2 A2.
+> instead of a sentence with a hole in it. See §6.2.
 
 - **macOS (Keychain — prompts securely, nothing in shell history):**
   ```bash
@@ -345,50 +344,51 @@ with any Drama 3 quantization sharing that codec.
 
 ## 6. Configuration (`src/voice/config.json`)
 
-Every setting has a built-in default in [`config.js`](config.js). Override only what differs on
-your machine in `src/voice/config.json` (git-ignored). Paths starting with `~/`
-expand under your home directory; relative paths resolve under `src/voice/`.
+Every setting has a built-in default in [`config.js`](../src/voice/config.js). Override only what
+differs on your machine in `src/voice/config.json` (git-ignored). Paths starting with `~/` expand
+under your home directory; relative paths resolve under `src/voice/`.
 
 ### 6.1 Key Settings Reference
 
-| Key                                          | Default                                                                                                  | Meaning                                                                                                                                                                                                                                                                                |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `speech`                                     | `~/.local/bin/speech` (POSIX) / `~/AppData/Local/Programs/speech.cpp/current/speech.exe` (Windows)       | Path to `speech` binary                                                                                                                                                                                                                                                                |
-| `engine`                                     | `"auto"`                                                                                                 | `"auto"` (detects `"irodori"` from `model`, else `"drama"`), `"drama"`, or `"irodori"`                                                                                                                                                                                                 |
-| `device`                                     | `null`                                                                                                   | Optional `speech serve --device` value (`"auto"`, `"gpu"`, `"cpu"`, or a `speech devices` name); `null` omits the flag                                                                                                                                                                 |
-| `model`                                      | `~/Models/drama-3-japanese/Drama-35B-A3B-Japanese-v3-Q4_K.gguf`                                          | Drama-3 GGUF path, a preset (`echan voice model` lists them, e.g. `"irodori-tts-v5"`), or a `speech models` catalog name (`"irodori-tts-mf"`, `"irodori-tts"`, `"irodori-tts-v5:q4_k"`, `"irodori-tts-mf:q8_0"`, …); a name or file with `v5` runs as Irodori-TTS v5                   |
-| `voice`                                      | `"echan"`                                                                                                | Registered voice name passed to `speech serve --add-voice` and `/v1/audio/speech`; a built-in name (`"echan"`, `"echan-calm"`) also picks its voice file for the engine (§5.0)                                                                                                         |
-| `voiceFile`                                  | `"voices/echan.voice.gguf"` (Drama) / `"voices/echan-irodori.voice.gguf"` (Irodori)                      | Path to the `.voice.gguf` file; when omitted, the `voice` preset's file for the engine (or `echan`'s for a voice of your own). Set, it always wins                                                                                                                                     |
-| `irodori`                                    | `{ instructions: "", steps: null, speed: null, tagEmoji: { ... }, tagMap: { ... } }`                     | Irodori-TTS request options: optional `instructions` caption, `steps` override (e.g. `16` on RF `irodori-tts`), `speed`, the v4.1 `[tag]` → emoji map `tagEmoji`, and the v5 `[tag]` → English tag map `tagMap` (§6.2 E). Unmapped tags are stripped so Irodori never reads them aloud |
-| `port`                                       | `8199`                                                                                                   | Loopback HTTP port for `speech serve`                                                                                                                                                                                                                                                  |
-| `maxChars`                                   | `600`                                                                                                    | Maximum shaped characters spoken in `full` / `chunks` modes                                                                                                                                                                                                                            |
-| `chunkChars`                                 | `50`                                                                                                     | Maximum characters per synthesis request                                                                                                                                                                                                                                               |
-| `packChars`                                  | `45`                                                                                                     | Join consecutive same-tag short sentences up to this length (`0` disables)                                                                                                                                                                                                             |
-| `firstChunkChars`                            | `35`                                                                                                     | Cap on the very first chunk so audio starts quickly (`0` disables)                                                                                                                                                                                                                     |
-| `leadMs`                                     | `400`                                                                                                    | Leading silence before first audio (wakes Bluetooth headsets)                                                                                                                                                                                                                          |
-| `gapMs`                                      | `500`                                                                                                    | Silence inserted after each take                                                                                                                                                                                                                                                       |
-| `fadeMs`                                     | `12`                                                                                                     | Linear fade-in/out (ms) + outer silence trim on each PCM take (`0` disables)                                                                                                                                                                                                           |
-| `synthTimeoutMs`                             | `45000`                                                                                                  | Per-request timeout in ms for `/v1/audio/speech` so a stalled engine never wedges `say.js`                                                                                                                                                                                             |
-| `verifyTakes`                                | `true`                                                                                                   | Enable duration/speed, Irodori ending, and ASR take verification and retries                                                                                                                                                                                                           |
-| `asr`                                        | `"qwen3-asr-0.6b"`                                                                                       | ASR model loaded alongside the TTS model to check takes: `"qwen3-asr-0.6b"`, `"cohere-transcribe-2.0"`, or `null` / `false` (off); set with `echan voice asr` (§6.3)                                                                                                                   |
-| `asrTimeoutMs`                               | `3000`                                                                                                   | Per-take ASR timeout in ms (timed-out checks fail open)                                                                                                                                                                                                                                |
-| `asrMinCoverage`                             | `0.65`                                                                                                   | Minimum normalized character ratio (`heard / expected`) for takes `>= 8` chars                                                                                                                                                                                                         |
-| `jev`                                        | `true`                                                                                                   | When `true`, short replies and progress notes use Jev for fast direct speech. When `false`, Jev is disabled and every reply/progress note is rewritten into natural spoken Japanese by `spoken.writer` (`agent` = Haiku on Claude Code, Luna on Codex, Hydrogen on `agy`)              |
-| `speak`                                      | `"summary"`                                                                                              | Long-reply mode (`> spoken.minChars`): `"summary"`, `"chunks"`, or `"full"`                                                                                                                                                                                                            |
-| `spoken.writer`                              | `"agent"`                                                                                                | Summarizer backend: `"agent"` (follows harness), `"agy"` (Antigravity CLI `stream-json`), or `"local"` (`llama-server`)                                                                                                                                                                |
-| `spoken.minChars` / `maxChars` / `timeoutMs` | `200` / `200` / `20000`                                                                                  | Long-reply threshold, target length, and writer timeout                                                                                                                                                                                                                                |
-| `progress`                                   | `{ enabled: false, cooldownMs: 4000, skipWhilePlaying: true, maxChars: 140 }`                            | Opt-in mid-task progress notes (`PostToolUse` / `PostInvocation`). Set `"progress": true` to enable with defaults; always uses fast direct path (Jev/rules -> Drama, no LLM summary) and yields to final `Stop` replies                                                                |
-| `style.tagger`                               | `"jev"`                                                                                                  | `"jev"`, `"agent"`, `"agy"`, `"local"`, or `"rules"` (`style: null` disables tags)                                                                                                                                                                                                     |
-| `style.speaker` / `tags` / `rules`           | See `config.js`                                                                                          | Persona description, allowed Drama `[tags]` with `covers`/`not` criteria, and regex fallback rules                                                                                                                                                                                     |
-| `style.firstWaitMs` / `timeoutMs`            | `1000` / `10000`                                                                                         | Wait budget before request 1 falls back to rules; overall tagger timeout                                                                                                                                                                                                               |
-| `tagger.jev`                                 | `{ url: "https://api.typesafe.ai", model: "jev-1.14.0" }`                                                | TypeSafe Jev endpoint (must be `https://`) and model                                                                                                                                                                                                                                   |
-| `tagger.agy`                                 | `{ bin: "agy", model: "gemini-4-hydrogen-low" }`                                                         | Antigravity CLI binary and low-tier model (`gemini-4-hydrogen-low` recommended; `medium` is slower)                                                                                                                                                                                    |
-| `tagger.local`                               | `{ url: "http://127.0.0.1:8198", server: "llama-server", model: "~/Models/llm/Qwen3.5-4B-Q4_K_M.gguf" }` | Local OpenAI-compatible server (loopback only)                                                                                                                                                                                                                                         |
-| `player`                                     | `null`                                                                                                   | Custom PCM player argv array (`{rate}` replaced), e.g. explicit `ffplay.exe` path                                                                                                                                                                                                      |
+| Key                                          | Default                                                                                                  | Meaning                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `speech`                                     | `~/.local/bin/speech` (POSIX) / `~/AppData/Local/Programs/speech.cpp/current/speech.exe` (Windows)       | Path to `speech` binary                                                                                                                                                                                                                                                                           |
+| `engine`                                     | `"auto"`                                                                                                 | `"auto"` (detects `"irodori"` from `model`, else `"drama"`), `"drama"`, or `"irodori"`                                                                                                                                                                                                            |
+| `device`                                     | `null`                                                                                                   | Optional `speech serve --device` value (`"auto"`, `"gpu"`, `"cpu"`, or a `speech devices` name); `null` omits the flag                                                                                                                                                                            |
+| `model`                                      | `~/Models/drama-3-japanese/Drama-35B-A3B-Japanese-v3-Q4_K.gguf`                                          | Drama-3 GGUF path, a preset (`echan voice model` lists them, e.g. `"irodori-tts-v5"`), or a `speech models` catalog name (`"irodori-tts-mf"`, `"irodori-tts"`, `"irodori-tts-v5:q4_k"`, `"irodori-tts-mf:q8_0"`, …); a name or file with `v5` runs as Irodori-TTS v5                              |
+| `voice`                                      | `"echan"`                                                                                                | Registered voice name passed to `speech serve --add-voice` and `/v1/audio/speech`; a built-in name (`"echan"`, `"echan-calm"`) also picks its voice file for the engine (§5.0)                                                                                                                    |
+| `voiceFile`                                  | `"voices/echan.voice.gguf"` (Drama) / `"voices/echan-irodori.voice.gguf"` (Irodori)                      | Path to the `.voice.gguf` file; when omitted, the `voice` preset's file for the engine (or `echan`'s for a voice of your own). Set, it always wins                                                                                                                                                |
+| `irodori`                                    | `{ instructions: "", steps: null, speed: null, tagEmoji: { ... }, tagMap: { ... } }`                     | Irodori-TTS request options: optional `instructions` caption, `steps` override (e.g. `16` on RF `irodori-tts`), `speed`, the v4.1 `[tag]` → emoji map `tagEmoji`, and the v5 `[tag]` → English tag map `tagMap` (§6.2, Irodori-TTS). Unmapped tags are stripped so Irodori never reads them aloud |
+| `port`                                       | `8199`                                                                                                   | Loopback HTTP port for `speech serve`                                                                                                                                                                                                                                                             |
+| `maxChars`                                   | `600`                                                                                                    | Maximum shaped characters spoken in `full` / `chunks` modes                                                                                                                                                                                                                                       |
+| `chunkChars`                                 | `50`                                                                                                     | Maximum characters per synthesis request                                                                                                                                                                                                                                                          |
+| `packChars`                                  | `45`                                                                                                     | Join consecutive same-tag short sentences up to this length (`0` disables)                                                                                                                                                                                                                        |
+| `firstChunkChars`                            | `35`                                                                                                     | Cap on the very first chunk so audio starts quickly (`0` disables)                                                                                                                                                                                                                                |
+| `leadMs`                                     | `400`                                                                                                    | Leading silence before first audio (wakes Bluetooth headsets)                                                                                                                                                                                                                                     |
+| `gapMs`                                      | `500`                                                                                                    | Silence inserted after each take                                                                                                                                                                                                                                                                  |
+| `fadeMs`                                     | `12`                                                                                                     | Linear fade-in/out (ms) + outer silence trim on each PCM take (`0` disables)                                                                                                                                                                                                                      |
+| `synthTimeoutMs`                             | `45000`                                                                                                  | Per-request timeout in ms for `/v1/audio/speech` so a stalled engine never wedges `say.js`                                                                                                                                                                                                        |
+| `verifyTakes`                                | `true`                                                                                                   | Enable duration/speed, Irodori ending, and ASR take verification and retries                                                                                                                                                                                                                      |
+| `asr`                                        | `"qwen3-asr-0.6b"`                                                                                       | ASR model loaded alongside the TTS model to check takes: `"qwen3-asr-0.6b"`, `"cohere-transcribe-2.0"`, or `null` / `false` (off); set with `echan voice asr` (§6.3)                                                                                                                              |
+| `asrTimeoutMs`                               | `3000`                                                                                                   | Per-take ASR timeout in ms (timed-out checks fail open)                                                                                                                                                                                                                                           |
+| `asrMinCoverage`                             | `0.65`                                                                                                   | Minimum normalized character ratio (`heard / expected`) for takes `>= 8` chars                                                                                                                                                                                                                    |
+| `jev`                                        | `true`                                                                                                   | When `true`, short replies and progress notes use Jev for fast direct speech. When `false`, Jev is disabled and every reply/progress note is rewritten into natural spoken Japanese by `spoken.writer` (`agent` = Haiku on Claude Code, Luna on Codex, Hydrogen on `agy`)                         |
+| `speak`                                      | `"summary"`                                                                                              | Long-reply mode (`> spoken.minChars`): `"summary"`, `"chunks"`, or `"full"`                                                                                                                                                                                                                       |
+| `spoken.writer`                              | `"agent"`                                                                                                | Summarizer backend: `"agent"` (follows harness), `"agy"` (Antigravity CLI `stream-json`), or `"local"` (`llama-server`)                                                                                                                                                                           |
+| `spoken.minChars` / `maxChars` / `timeoutMs` | `200` / `200` / `20000`                                                                                  | Long-reply threshold, target length, and writer timeout                                                                                                                                                                                                                                           |
+| `progress`                                   | `{ enabled: false, cooldownMs: 4000, skipWhilePlaying: true, maxChars: 140 }`                            | Opt-in mid-task progress notes (`PostToolUse` / `PostInvocation`). Set `"progress": true` to enable with defaults; always uses fast direct path (Jev/rules -> Drama, no LLM summary) and yields to final `Stop` replies                                                                           |
+| `style.tagger`                               | `"jev"`                                                                                                  | `"jev"`, `"agent"`, `"agy"`, `"local"`, or `"rules"` (`style: null` disables tags)                                                                                                                                                                                                                |
+| `style.speaker` / `tags` / `rules`           | See `config.js`                                                                                          | Persona description, allowed Drama `[tags]` with `covers`/`not` criteria, and regex fallback rules                                                                                                                                                                                                |
+| `style.firstWaitMs` / `timeoutMs`            | `1000` / `10000`                                                                                         | Wait budget before request 1 falls back to rules; overall tagger timeout                                                                                                                                                                                                                          |
+| `tagger.jev`                                 | `{ url: "https://api.typesafe.ai", model: "jev-1.14.0" }`                                                | TypeSafe Jev endpoint (must be `https://`) and model                                                                                                                                                                                                                                              |
+| `tagger.agy`                                 | `{ bin: "agy", model: "gemini-4-hydrogen-low" }`                                                         | Antigravity CLI binary and low-tier model (`gemini-4-hydrogen-low` recommended; `medium` is slower)                                                                                                                                                                                               |
+| `tagger.local`                               | `{ url: "http://127.0.0.1:8198", server: "llama-server", model: "~/Models/llm/Qwen3.5-4B-Q4_K_M.gguf" }` | Local OpenAI-compatible server (loopback only)                                                                                                                                                                                                                                                    |
+| `player`                                     | `null`                                                                                                   | Custom PCM player argv array (`{rate}` replaced), e.g. explicit `ffplay.exe` path                                                                                                                                                                                                                 |
 
 ### 6.2 Example `config.json` Profiles
 
-#### A. Windows RTX 5090 + Jev tagging + `agy` (`gemini-4-hydrogen-low`) long-reply summaries + progress notes
+A full profile, Windows RTX 5090 with Jev tagging, long-reply summaries by `agy`
+(`gemini-4-hydrogen-low`), and progress notes:
 
 ```json
 {
@@ -404,81 +404,26 @@ expand under your home directory; relative paths resolve under `src/voice/`.
 }
 ```
 
-#### A2. Jev off — rewrite every reply & progress note with each harness's low-tier LLM
+Other common changes, each a key or two on top of the defaults:
 
-No Jev API key needed; replaces file paths and commands with natural spoken words across all harnesses (`claude` → Haiku, `codex` → Luna, `agy` → Hydrogen):
+- **Jev off:** `"jev": false` (no Jev key needed). Every reply and progress note is rewritten by
+  the harness's low-tier model (Claude Code → Haiku, Codex → Luna, `agy` → Hydrogen), which says
+  file paths and commands as words.
+- **Custom voice and persona:** `"voice"` and `"voiceFile"` (§5.4), plus `style.speaker` (the
+  persona description) and `style.default` (the default tag, such as `"[優しく]"`).
+- **Fully offline:** `"style": { "tagger": "rules" }` with `"speak": "full"`, or the `local`
+  tagger and writer when you run `llama-server`.
+- **Explicit player:** when `ffplay` is not on the daemon's `PATH`, set `"player"` to an argv
+  array, `{rate}` replaced: the full path to `ffplay.exe`, then `-loglevel error -nodisp
+-autoexit -f s16le -ar {rate} -ch_layout mono -i -` as separate items.
 
-```json
-{
-  "jev": false,
-  "progress": true
-}
-```
+#### Irodori-TTS (coexists with a local LLM on 24–32 GB GPUs)
 
-#### B. Custom voice + persona tags
-
-```json
-{
-  "voice": "myvoice",
-  "voiceFile": "voices/myvoice.voice.gguf",
-  "style": {
-    "speaker": "A calm, warm Japanese assistant helping the user with coding.",
-    "default": "[優しく]"
-  }
-}
-```
-
-#### C. Fully offline (no Jev key, no external agent calls)
-
-```json
-{
-  "style": {
-    "tagger": "rules"
-  },
-  "speak": "full"
-}
-```
-
-_(Or set `"style": { "tagger": "local" }` and `"spoken": { "writer": "local" }` if you run
-`llama-server`.)_
-
-#### D. Explicit `ffplay` path (if `ffplay` is not yet on the running session's `PATH`)
-
-```json
-{
-  "player": [
-    "C:/Users/<you>/AppData/Local/Microsoft/WinGet/Packages/Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe/ffmpeg-9.1-full_build/bin/ffplay.exe",
-    "-loglevel",
-    "error",
-    "-nodisp",
-    "-autoexit",
-    "-f",
-    "s16le",
-    "-ar",
-    "{rate}",
-    "-ch_layout",
-    "mono",
-    "-i",
-    "-"
-  ]
-}
-```
-
-#### E. Lightweight Irodori-TTS (coexists with a local LLM on 24–32 GB GPUs)
-
-Switch `model` to `"irodori-tts-mf"` (4 steps, fastest, ~2 GB VRAM) or `"irodori-tts"` (RF, higher quality; set `"steps": 16` for a good speed/quality balance). `engine` auto-detects `"irodori"`, `voiceFile` defaults to `voices/echan-irodori.voice.gguf`, Drama `[tags]` are converted to Irodori inline emoji automatically, and `echan voice import` works without `--transcript`:
-
-```json
-{
-  "model": "irodori-tts-mf",
-  "irodori": {
-    "steps": null,
-    "instructions": ""
-  }
-}
-```
-
-_(For higher-quality RF Irodori-TTS, use `"model": "irodori-tts"` with `"irodori": { "steps": 16 }`. Run `echan voice off && echan voice on` after changing models.)_
+Set `"model": "irodori-tts-mf"` (4 steps, fastest, ~2 GB VRAM) or `"irodori-tts"` (RF, higher
+quality; `"irodori": { "steps": 16 }` is a good speed/quality balance). `engine` auto-detects
+`"irodori"`, `voiceFile` defaults to `voices/echan-irodori.voice.gguf`, Drama `[tags]` are
+converted to Irodori inline emoji automatically, and `echan voice import` works without
+`--transcript`. Run `echan voice off && echan voice on` after changing models.
 
 **Irodori-TTS v5** (speech.cpp 0.15.0+): `"model": "irodori-tts-v5"` runs 40 steps (the
 recommended v5 preset, which reads more accurately than 16 steps), `"irodori-tts-v5-16"` 16 steps
@@ -576,14 +521,10 @@ pauses for a few seconds.
 
 ---
 
-## 8. Testing & Troubleshooting
+## 8. Troubleshooting
 
-### Run the tests
-
-```bash
-pnpm test           # unit tests, with mocked engines and players (macOS and Windows)
-pnpm test:e2e       # the app, the daemon, and a stub speech.cpp
-```
+To run the tests (mocked engines and players; a stub speech.cpp in e2e), see the README's
+[Development](../README.md#development) section.
 
 ### Check logs
 
@@ -596,8 +537,8 @@ engine starts) is in `daemon.log` in the data folder (`node cli/echan.js daemon 
 - **Engine does not start or runs out of VRAM:** Verify `speech devices` lists your GPU (`Vulkan0`
   on Windows, `Metal` on macOS). Drama `Q4_K` + `qwen3-asr-0.6b` uses ~24.5 GiB VRAM; setting
   `"asr": null` saves ~0.84 GiB. Run `echan voice off` when finished.
-- **`ffplay` not found right after `winget install`:** Open a new terminal so `PATH` refreshes, or
-  set `"player"` explicitly in `config.json`.
+- **`ffplay` not found right after `winget install`:** see the README's Windows notes, or set
+  `"player"` explicitly in `config.json` (§6.2).
 - **Jev shows `jev has no key` after setting `TYPESAFE_API_KEY` on Windows:** Environment changes
   only apply to new terminals/processes. Restart your terminal and agent CLI, then re-check
   `node cli/echan.js voice status`.
@@ -607,9 +548,9 @@ engine starts) is in `daemon.log` in the data folder (`node cli/echan.js daemon 
 - **Latency with `agy` summarizer:** `agy` CLI cold start is ~4 s on Windows, so
   `gemini-4-hydrogen-low` takes ~9.8 s total (`medium` ~13.8 s). Keep `"tagger": "jev"` (~0.3 s)
   for short replies and use `agy` (`gemini-4-hydrogen-low`) only for long-reply summaries.
-- **No sound in `agy` after adding `~/.gemini/config/hooks.json`:** Start a new `agy` session (or
-  resume with `agy -c`) so Antigravity loads the updated `hooks.json`, and verify `echan voice status`
-  reports `engine: up`.
+- **No sound in `agy` after `echan install --harness agy`:** Start a new `agy` session (or resume
+  with `agy -c`) so Antigravity loads the updated `.agents/hooks.json`, and verify
+  `echan voice status` reports `engine: up`.
 - **`engine: up` but no sound, and progress notes stay silent:** the engine may answer
   `GET /v1/models` while `/v1/audio/speech` hangs (seen with an engine started before a folder
   move, whose `server.pid` was lost so `echan voice off` could not stop it). Each request now
