@@ -172,8 +172,14 @@ function ownFile(file) {
     const real = realpathSync(file);
     const stat = statSync(real);
     if (!stat.isFile()) return null;
-    /* c8 ignore next 2 -- Windows has no uid or mode bits */
-    if (process.platform !== 'win32' && (stat.uid !== process.getuid?.() || stat.mode & 0o022))
+    // Others may not write it; the group may only when it is the user's own (umask 0002 on Linux).
+    /* c8 ignore next 6 -- Windows has no uid or mode bits */
+    if (
+      process.platform !== 'win32' &&
+      (stat.uid !== process.getuid?.() ||
+        stat.mode & 0o002 ||
+        (stat.mode & 0o020 && stat.gid !== process.getgid?.()))
+    )
       return null;
     return real;
   } catch {

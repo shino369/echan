@@ -148,6 +148,20 @@ describe('install and uninstall', () => {
     expect(uninstall({ ...base, harnesses: ['dsh'], scope: 'global' })[0].refused).toBeTruthy();
   });
 
+  it('keeps a project skill copy that another harness still uses', () => {
+    const { project, base } = setup();
+    const skill = path.join(project, '.agents', 'skills', 'echan');
+    install({ ...base, harnesses: ['codex', 'agy'], scope: 'project' });
+    const [agy] = uninstall({ ...base, harnesses: ['agy'], scope: 'project' });
+    expect(agy).toMatchObject({ changed: true, skill: expect.stringMatching(/^kept .*codex/) });
+    expect(existsSync(path.join(skill, SKILL_MARK))).toBe(true);
+    install({ ...base, harnesses: ['agy'], scope: 'project' });
+    const [codex, last] = uninstall({ ...base, harnesses: ['codex', 'agy'], scope: 'project' });
+    expect(codex.skill).toMatch(/^kept .*agy/);
+    expect(last.skill).toMatch(/^removed /);
+    expect(existsSync(skill)).toBe(false);
+  });
+
   it('works with the default clock', () => {
     const { home, project } = setup();
     const rest = { clone: CLONE, home, project, env: {} };

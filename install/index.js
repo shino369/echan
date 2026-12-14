@@ -97,6 +97,23 @@ export function install({ clone, harnesses, scope, project, home, env, now = () 
   });
 }
 
+/**
+ * Harnesses whose hooks still run echan and share this skill folder (Codex and agy share
+ * `<project>/.agents/skills`).
+ * @param {string} skillDir @param {Options['scope']} scope
+ * @param {{ project: string, home: string, env: NodeJS.ProcessEnv }} where
+ */
+function skillUsers(skillDir, scope, where) {
+  return /** @type {const} */ (['claude', 'codex', 'agy']).filter((harness) => {
+    const t = target(harness, scope, where);
+    if ('refused' in t || t.skillDir !== skillDir || !existsSync(t.hooksFile)) return false;
+    const current = readConfig(t.hooksFile);
+    return (
+      current.ok && (t.format === 'agy' ? withoutAgy : withoutClaude)(current.json).removed > 0
+    );
+  });
+}
+
 /** @param {Omit<Options, 'clone'>} options @returns {Result[]} */
 export function uninstall({ harnesses, scope, project, home, env, now = () => new Date() }) {
   return harnesses.map((harness) => {
@@ -111,8 +128,13 @@ export function uninstall({ harnesses, scope, project, home, env, now = () => ne
       if (removed > 0) Object.assign(result, save(t.hooksFile, current.json, config, now()));
     }
     if (existsSync(path.join(t.skillDir, SKILL_MARK))) {
-      rmSync(t.skillDir, { recursive: true, force: true });
-      result.skill = `removed ${t.skillDir}`;
+      const users = skillUsers(t.skillDir, scope, { project, home, env });
+      if (users.length > 0) {
+        result.skill = `kept ${t.skillDir} (still used by ${users.join(', ')})`;
+      } else {
+        rmSync(t.skillDir, { recursive: true, force: true });
+        result.skill = `removed ${t.skillDir}`;
+      }
     }
     return result;
   });
