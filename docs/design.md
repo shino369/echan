@@ -116,16 +116,20 @@ The hook stays thin. It sends the daemon an envelope with the CLI's payload trim
 daemon reads (`raw` slimmed), plus the harness and event the installer put on its command line:
 
 ```json
-{ "harness": "codex", "event": "stop", "payload": { … }, "kyoten": false }
+{ "harness": "codex", "event": "stop", "payload": { … } }
 ```
 
 - kyoten's dispatcher payload (`{event, harness, session, raw}`) passes as is, so the same
   `hook.js` serves both install paths.
-- The daemon (`src/daemon/events.js`) maps each CLI's own hook names to `stop`, `post_tool`,
-  `pre_tool`, or `progress`, reads the reply (or the transcript), and redacts secrets before any
-  text reaches a model, the engine, or the app.
-- The `prompt` event never reaches the daemon: while the avatar is on, the hook prints the reminder
-  of her cues and commands as the CLI's extra context.
+- The daemon (`src/daemon/events.js`) maps each CLI's own hook names to `stop`, `post_tool`, or
+  `pre_tool`, reads the reply (or the transcript), and redacts secrets before any text reaches a
+  model, the engine, or the app.
+- The `prompt` event never reaches the daemon. While the avatar is on, the hook answers it with a
+  one-line reminder of her cue names, state options, and commands, read from her motion set (only
+  plain one-word names, each list capped, since a downloaded model's `motions.json` must not be
+  able to slip instructions into the agent's context). Installed directly, the hook prints it in
+  the CLI's own format (`UserPromptSubmit` context; agy: a turn's first `PreInvocation`); under
+  kyoten it answers `{"context": …}` and kyoten's dispatcher formats it.
 - The daemon decides everything else (modes, rate limits, the "busy" and "speaking" gates in the
   avatar mixer).
 
@@ -176,7 +180,10 @@ behind them:
   adopts or clones the full repo there and runs its setup, which records the clone path in
   `<data>/install.json`; the copied hook and plugin CLI read it there, never from a socket answer.
 - `install` refuses to write CLI configs on this path (kyoten already wires them), so no CLI gets
-  the hook twice.
+  the hook twice. Run from the clone in a kyoten workspace (a folder with `.kyoten/`), it warns
+  that the plugin is the way there (a direct install runs the hooks twice and, at project scope,
+  writes this machine's paths into kyoten's tracked hook files) and goes ahead only when the user
+  confirms or passes `--yes`.
 
 ## 8. Assets
 
