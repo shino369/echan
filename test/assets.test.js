@@ -238,6 +238,30 @@ describe('installModel archive safety', () => {
     signTarHeader(nonOctalSize);
     await expect(run(gzipSync(nonOctalSize))).rejects.toThrow(/invalid entry size/);
   });
+
+  it('refuses a non-regular archive or one exceeding maxBytes before staging', async () => {
+    const dir = fresh();
+    const dummyModel = {
+      version: '1',
+      name: 'test.tar.gz',
+      tag: 't',
+      sha256: 'a'.repeat(64),
+      bytes: 10,
+    };
+    await expect(
+      installModel({ archive: dir, model: dummyModel, modelDir: path.join(fresh(), 'model') })
+    ).rejects.toThrow(/not a regular file/);
+    const archive = path.join(dir, 'big.tar.gz');
+    writeFileSync(archive, Buffer.alloc(64));
+    await expect(
+      installModel({
+        archive,
+        model: dummyModel,
+        modelDir: path.join(fresh(), 'model'),
+        maxBytes: 16,
+      })
+    ).rejects.toThrow(/size limit/);
+  });
 });
 
 describe('installModel links', () => {

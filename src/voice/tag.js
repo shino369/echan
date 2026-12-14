@@ -35,14 +35,32 @@ export function assertLoopbackUrl(raw) {
   }
 }
 
+const CMD_META_RE = /([()[\]%!^"<>&|;, *?])/g;
+/** @param {string} s */
+const escapeCmdMeta = (s) => s.replace(CMD_META_RE, '^$1');
+
 /**
- * Quotes a single argument for `cmd.exe /d /s /c` with `windowsVerbatimArguments: true`.
+ * Quotes a single argument for `cmd.exe /d /s /c` invoking a `.cmd`/`.bat` shim
+ * with `windowsVerbatimArguments: true` (cross-spawn double-escape rules).
+ * Rejects CR/LF/NUL, which cannot be safely represented on a Windows command line.
  * @param {string} arg
  */
-function quoteCmdArg(arg) {
-  if (/[\r\n\0]/.test(arg)) throw new Error('command argument contains control characters');
-  const escaped = arg.replaceAll('%', '%%').replaceAll('"', '\\"');
-  return `"${escaped}"`;
+export function quoteCmdArg(arg) {
+  const str = String(arg);
+  if (/[\r\n\0]/.test(str)) throw new Error('command argument contains control characters');
+  // MSVC CommandLineToArgvW rules: double backslashes before quotes and at string end.
+  const quoted = `"${str.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\*)$/, '$1$1')}"`;
+  // Escape cmd.exe metacharacters twice: once for cmd.exe /c, once for the .cmd batch's %*.
+  return escapeCmdMeta(escapeCmdMeta(quoted));
+}
+
+/**
+ * Formats the `/c` command string for `cmd.exe /d /s /c` invoking a `.cmd`/`.bat` shim.
+ * @param {string} bin @param {string[]} args
+ */
+export function buildCmdShimCommand(bin, args) {
+  if (/[\r\n\0]/.test(bin)) throw new Error('command path contains control characters');
+  return `"${[escapeCmdMeta(bin), ...args.map(quoteCmdArg)].join(' ')}"`;
 }
 
 /**
@@ -338,6 +356,37 @@ export function agentCommand(harness, style) {
   ];
 }
 
+/**
+ * Terminates a child process (and its entire process tree on Windows so `.cmd` shim
+ * grandchildren cannot hold stdout open past timeout or stdout cap).
+ * @param {import('node:child_process').ChildProcess} child
+ */
+function terminateChild(child) {
+  if (process.platform === 'win32' && child.pid) {
+    try {
+      const killer = spawnChild('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      killer.on('error', () => {
+        try {
+          child.kill();
+        } catch {
+          // already exited
+        }
+      });
+      return;
+    } catch {
+      // fall through to direct kill
+    }
+  }
+  try {
+    child.kill();
+  } catch {
+    // already exited
+  }
+}
+
 /** @type {Run} */
 export const runProcess = (cmd, args, { input, env, cwd, timeoutMs }) =>
   new Promise((resolve) => {
@@ -346,7 +395,7 @@ export const runProcess = (cmd, args, { input, env, cwd, timeoutMs }) =>
     try {
       if (resolved.cmdShim) {
         const comspec = env.ComSpec ?? env.COMSPEC ?? 'cmd.exe';
-        const line = `"${[resolved.bin, ...args].map(quoteCmdArg).join(' ')}"`;
+        const line = buildCmdShimCommand(resolved.bin, args);
         child = spawnChild(comspec, ['/d', '/s', '/c', line], {
           cwd,
           env,
@@ -369,25 +418,48 @@ export const runProcess = (cmd, args, { input, env, cwd, timeoutMs }) =>
     /** @type {Buffer[]} */
     const chunks = [];
     let bytes = 0;
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+    let settled = false;
+    let aborted = false;
+    /** @type {ReturnType<typeof setTimeout> | undefined} */
+    let abortTimer;
+    const finish = (/** @type {number | null} */ code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (abortTimer) clearTimeout(abortTimer);
+      resolve({
+        code: aborted ? null : code,
+        stdout: aborted ? '' : Buffer.concat(chunks).toString('utf8'),
+      });
+    };
+    const abort = () => {
+      if (aborted) return;
+      aborted = true;
+      terminateChild(child);
+      abortTimer = setTimeout(() => {
+        child.stdout?.destroy();
+        child.stdin?.destroy();
+        finish(null);
+      }, 1000);
+      abortTimer.unref?.();
+    };
+    const timer = setTimeout(abort, timeoutMs);
     child.stdout.on('data', (chunk) => {
+      if (aborted) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       bytes += buf.length;
       if (bytes > MAX_PROCESS_STDOUT) {
-        child.kill();
+        abort();
         return;
       }
       chunks.push(buf);
     });
     child.stdin.on('error', () => {});
     child.on('error', () => {
-      clearTimeout(timer);
-      resolve({ code: null, stdout: '' });
+      aborted = true;
+      finish(null);
     });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      resolve({ code, stdout: Buffer.concat(chunks).toString('utf8') });
-    });
+    child.on('close', (code) => finish(code));
     child.stdin.end(input);
   });
 

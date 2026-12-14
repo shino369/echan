@@ -281,19 +281,27 @@ export async function download(model, file, fetchImpl = fetch) {
 /**
  * Checks [archive] against the pin and installs its model files into [modelDir]. An existing
  * model is kept as `model.old-<time>` with --force, else refused.
- * @param {{ archive: string, model: ModelAsset, modelDir: string, force?: boolean, now?: () => Date }} o
+ * @param {{ archive: string, model: ModelAsset, modelDir: string, force?: boolean, maxBytes?: number, now?: () => Date }} o
  */
 export async function installModel({
   archive,
   model,
   modelDir,
   force = false,
+  maxBytes = MAX_ASSET_BYTES,
   now = () => new Date(),
 }) {
   if (existsSync(modelDir) && !force) {
     throw new Error(
       `${modelDir} already has a model; pass --force to replace it (the old one is kept)`
     );
+  }
+  const info = statSync(archive);
+  if (!info.isFile()) {
+    throw new Error(`${archive} is not a regular file`);
+  }
+  if (info.size > maxBytes) {
+    throw new Error(`${archive} exceeds the ${maxBytes}-byte size limit`);
   }
   const parent = path.dirname(modelDir);
   mkdirSync(parent, { recursive: true, mode: 0o700 });

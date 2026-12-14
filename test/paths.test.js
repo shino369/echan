@@ -1,5 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   authTokenPath,
@@ -85,6 +87,41 @@ describe('auth token', () => {
     expect(validAuthToken(`Bearer ${'0'.repeat(64)}`, token)).toBe(false);
     expect(validAuthToken('Basic abc', token)).toBe(false);
     expect(validAuthToken(undefined, token)).toBe(false);
+  });
+
+  it('recovers a corrupt auth.token atomically without leaving temp files', () => {
+    const dir = fresh();
+    writeFileSync(path.join(dir, 'auth.token'), 'not-a-valid-token');
+    const token = ensureAuthToken(dir);
+    expect(token).toMatch(/^[0-9a-f]{64}$/);
+    expect(readAuthToken(dir)).toBe(token);
+    expect(readdirSync(dir)).toEqual(['auth.token']);
+  });
+
+  it('converges on one token across concurrent processes on cold start', async () => {
+    const dir = fresh();
+    const modUrl = pathToFileURL(path.resolve('src/shared/paths.js')).href;
+    const code = `import { ensureAuthToken } from ${JSON.stringify(modUrl)}; process.stdout.write(ensureAuthToken(${JSON.stringify(dir)}));`;
+    const runOne = () =>
+      new Promise((resolve, reject) => {
+        const child = spawn(process.execPath, ['--input-type=module', '-e', code], {
+          stdio: ['ignore', 'pipe', 'pipe'],
+          windowsHide: true,
+        });
+        let out = '';
+        let err = '';
+        child.stdout.on('data', (d) => (out += d));
+        child.stderr.on('data', (d) => (err += d));
+        child.on('error', reject);
+        child.on('close', (status) =>
+          status === 0 ? resolve(out.trim()) : reject(new Error(err || `exit ${status}`))
+        );
+      });
+    const tokens = await Promise.all(Array.from({ length: 8 }, runOne));
+    expect(new Set(tokens).size).toBe(1);
+    expect(tokens[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(readAuthToken(dir)).toBe(tokens[0]);
+    expect(readdirSync(dir)).toEqual(['auth.token']);
   });
 });
 

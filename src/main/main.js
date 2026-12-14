@@ -493,22 +493,35 @@ if (E2E) {
 
 async function start() {
   const roots = { srcDir: SRC_DIR, modelDir: MODEL_DIR };
-  const [realSrc, realModel] = await Promise.all([
-    realpath(SRC_DIR).catch(() => path.resolve(SRC_DIR)),
+  const rendererRoot = path.join(SRC_DIR, 'renderer');
+  const sharedRoot = path.join(SRC_DIR, 'shared');
+  const [realRenderer, realShared, realModel] = await Promise.all([
+    realpath(rendererRoot).catch(() => path.resolve(rendererRoot)),
+    realpath(sharedRoot).catch(() => path.resolve(sharedRoot)),
     realpath(MODEL_DIR).catch(() => path.resolve(MODEL_DIR)),
   ]);
   const within = (/** @type {string} */ root, /** @type {string} */ target) => {
     const rel = path.relative(root, target);
     return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
   };
+  const resolvedModel = path.resolve(MODEL_DIR);
+  const resolvedRenderer = path.resolve(rendererRoot);
+  const resolvedShared = path.resolve(sharedRoot);
+  const expectedRoot = (/** @type {string} */ file) => {
+    const resolved = path.resolve(file);
+    if (within(resolvedModel, resolved)) return realModel;
+    if (within(resolvedRenderer, resolved)) return realRenderer;
+    if (within(resolvedShared, resolved)) return realShared;
+    return null;
+  };
   protocol.handle('echan', async (request) => {
     const asset = resolveAsset(request.url, roots);
     if (!asset) return new Response('Not found', { status: 404 });
+    const root = expectedRoot(asset.file);
+    if (!root) return new Response('Not found', { status: 404 });
     try {
       const real = await realpath(asset.file);
-      if (!within(realSrc, real) && !within(realModel, real)) {
-        return new Response('Not found', { status: 404 });
-      }
+      if (!within(root, real)) return new Response('Not found', { status: 404 });
       if (!(await stat(real)).isFile()) return new Response('Not found', { status: 404 });
       return new Response(await readFile(real), {
         headers: { 'content-type': asset.type, 'x-content-type-options': 'nosniff' },

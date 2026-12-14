@@ -1,14 +1,22 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 import {
+  AGY_ISOLATION_SETTINGS,
   agentCommand,
+  assertLoopbackUrl,
+  buildCmdShimCommand,
   describeTag,
   jevRequest,
   parseAgentAnswer,
   parseAgyStreamJson,
   pickTags,
+  quoteCmdArg,
   readJevKey,
   resolveTagger,
   rulesTag,
+  runProcess,
 } from '../../src/voice/tag.js';
 
 const style = {
@@ -201,11 +209,12 @@ describe('agentCommand', () => {
     ]);
   });
 
-  test('runs Luna for Codex, read-only and ephemeral', () => {
+  test('runs Luna for Codex, read-only, ephemeral, and without MCP servers', () => {
     const [cmd, args] = agentCommand('codex', style);
     expect(cmd).toBe('codex');
     expect(args).toContain('gpt-6-luna');
     expect(args).toContain('--ephemeral');
+    expect(args).toContain('mcp_servers={}');
     expect(args.at(-1)).toBe('-');
   });
 
@@ -239,6 +248,7 @@ describe('pickTags', () => {
     const [url, init] = /** @type {any} */ (fetch).mock.calls[0];
     expect(url).toBe('https://api.typesafe.ai/v1/systemone');
     expect(init.headers.authorization).toBe('Bearer secret-key');
+    expect(init.redirect).toBe('error');
   });
 
   test('refuses a non-https Jev URL and uses the rules', async () => {
@@ -468,4 +478,119 @@ describe('pickTags', () => {
       (await pickTags(requests, { ...config, style: null }, { harness: 'claude', env: {} })).tags
     ).toEqual([null, null, null]);
   });
+
+  test('refuses a non-loopback local tagger URL and falls back to rules', async () => {
+    const fetch = vi.fn();
+    const remote = {
+      ...config,
+      style: { ...style, tagger: 'local' },
+      tagger: { ...config.tagger, local: { url: 'http://169.254.169.254:8080' } },
+    };
+    const out = await pickTags(requests, remote, {
+      harness: 'claude',
+      env: {},
+      fetch: /** @type {any} */ (fetch),
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(out.tags).toEqual(['[優しく]', '[心配そうに]', '[甘えるように]']);
+    expect(out.error).toMatch(/loopback/);
+  });
+});
+
+describe('assertLoopbackUrl', () => {
+  test('accepts http/https loopback hosts and rejects remote or non-http URLs', () => {
+    expect(() => assertLoopbackUrl('http://127.0.0.1:8198')).not.toThrow();
+    expect(() => assertLoopbackUrl('http://localhost:8198')).not.toThrow();
+    expect(() => assertLoopbackUrl('https://[::1]:8198')).not.toThrow();
+    expect(() => assertLoopbackUrl('http://192.168.1.5:8198')).toThrow(/loopback/);
+    expect(() => assertLoopbackUrl('file:///etc/passwd')).toThrow(/loopback/);
+    expect(() => assertLoopbackUrl('not a url')).toThrow(/invalid/);
+  });
+});
+
+describe('quoteCmdArg & runProcess Windows .cmd shim handling', () => {
+  test('rejects CR/LF/NUL control characters in cmd shim arguments and command path', () => {
+    expect(() => quoteCmdArg('bad\narg')).toThrow(/control/);
+    expect(() => quoteCmdArg('bad\rarg')).toThrow(/control/);
+    expect(() => quoteCmdArg('bad\0arg')).toThrow(/control/);
+    expect(() => buildCmdShimCommand('bad\n.cmd', [])).toThrow(/control/);
+  });
+
+  test.skipIf(process.platform !== 'win32')(
+    'passes adversarial arguments verbatim through a Windows .cmd shim without injection',
+    async () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'echan-cmd- (x86) '));
+      try {
+        const marker = path.join(dir, 'pwned.txt');
+        const js = path.join(dir, 'dump.js');
+        const cmd = path.join(dir, 'shim with space.cmd');
+        writeFileSync(js, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+        writeFileSync(cmd, `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`);
+        const adversarial = [
+          `x"&echo INJECTED>"${marker}"&"`,
+          '%OS%',
+          '%%OS%%',
+          'foo\\',
+          'bar',
+          'a"b\\',
+          '',
+          'hello world',
+          'mcp_servers={}',
+          AGY_ISOLATION_SETTINGS,
+          '日本語 & | > < ^ %',
+        ];
+        const res = await runProcess(cmd, adversarial, {
+          input: '',
+          env: process.env,
+          cwd: dir,
+          timeoutMs: 10000,
+        });
+        expect(res.code).toBe(0);
+        expect(existsSync(marker)).toBe(false);
+        expect(JSON.parse(res.stdout.trim())).toEqual(adversarial);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
+
+  test.skipIf(process.platform !== 'win32')(
+    'kills the grandchild process tree on timeout for Windows .cmd shims',
+    async () => {
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'echan-cmd-kill-'));
+      try {
+        const pidFile = path.join(dir, 'child.pid');
+        const js = path.join(dir, 'sleep.js');
+        const cmd = path.join(dir, 'sleep.cmd');
+        writeFileSync(
+          js,
+          `const fs = require('node:fs'); fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 15000);\n`
+        );
+        writeFileSync(cmd, `@echo off\r\n"${process.execPath}" "${js}" %*\r\n`);
+        const started = Date.now();
+        const res = await runProcess(cmd, [], {
+          input: '',
+          env: process.env,
+          cwd: dir,
+          timeoutMs: 400,
+        });
+        const elapsed = Date.now() - started;
+        expect(res.code).toBeNull();
+        expect(elapsed).toBeLessThan(3000);
+        if (existsSync(pidFile)) {
+          const childPid = Number(readFileSync(pidFile, 'utf8').trim());
+          let alive = false;
+          try {
+            process.kill(childPid, 0);
+            alive = true;
+          } catch {
+            alive = false;
+          }
+          expect(alive).toBe(false);
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
 });

@@ -1,7 +1,7 @@
 // Where the app keeps its state, model folder, and control socket. Shared by the Electron main
 // process and the CLI so both agree without asking each other.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -94,6 +94,8 @@ export function readAuthToken(dir) {
 
 /**
  * Reads or atomically creates `dir/auth.token` (0700 folder, 0600 file).
+ * Writes the full token to a private temp file first and publishes via `linkSync` so concurrent
+ * processes never observe a 0-byte file or overwrite a winning token.
  * @param {string} dir
  * @returns {string}
  */
@@ -102,19 +104,28 @@ export function ensureAuthToken(dir) {
   if (existing) return existing;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, 'auth.token');
+  const tmp = path.join(dir, `.auth.token.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
   const token = randomBytes(32).toString('hex');
+  writeFileSync(tmp, token, { flag: 'wx', mode: 0o600 });
   try {
-    writeFileSync(file, token, { flag: 'wx', mode: 0o600 });
+    linkSync(tmp, file);
     return token;
   } catch (error) {
-    /* c8 ignore next 5 -- concurrent creation race */
-    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') {
+    const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+    if (code === 'EEXIST') {
       const raced = readAuthToken(dir);
       if (raced) return raced;
-      writeFileSync(file, token, { mode: 0o600 });
-      return token;
+      renameSync(tmp, file);
+      return readAuthToken(dir) ?? token;
+    }
+    /* c8 ignore next 5 -- filesystems without hard-link support */
+    if (code === 'EPERM' || code === 'ENOTSUP' || code === 'EXDEV') {
+      renameSync(tmp, file);
+      return readAuthToken(dir) ?? token;
     }
     throw error;
+  } finally {
+    rmSync(tmp, { force: true });
   }
 }
 
