@@ -842,27 +842,19 @@ export async function withEngineLock(stateDir, fn, { pollMs = 200, staleMs = 5 *
 }
 
 /* c8 ignore start -- CLI entry point: real processes, network, and audio; exercised by hand (plan steps 5 and 7) */
-/** @param {number} port */
-export async function engineUp(port) {
+/** True when the OpenAI-style server at `baseUrl` answers /v1/models. @param {string} baseUrl */
+async function serverUp(baseUrl) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/v1/models`, {
-      signal: AbortSignal.timeout(300),
-    });
+    const res = await fetch(new URL('/v1/models', baseUrl), { signal: AbortSignal.timeout(300) });
     return res.ok;
   } catch {
     return false;
   }
 }
 
-/** @param {string} baseUrl */
-async function localTaggerUp(baseUrl) {
-  try {
-    const url = new URL('/v1/models', baseUrl);
-    const res = await fetch(url, { signal: AbortSignal.timeout(300) });
-    return res.ok;
-  } catch {
-    return false;
-  }
+/** @param {number} port */
+export function engineUp(port) {
+  return serverUp(`http://127.0.0.1:${port}`);
 }
 
 /** @param {string} name @param {number} pid */
@@ -870,6 +862,64 @@ function writePid(name, pid) {
   fs.mkdirSync(STATE_DIR, { recursive: true });
   fs.writeFileSync(path.join(STATE_DIR, name), JSON.stringify({ pid }));
 }
+
+/** What startEngine and reloadEngine need, for the engine on `config.port`. @param {VoiceConfig} config */
+const engineDeps = (config) => ({
+  up: () => engineUp(config.port),
+  /** @type {Parameters<typeof startEngine>[1]['spawn']} */
+  spawn: (cmd, args, options) => spawnChild(cmd, args, options),
+  writePid,
+  exists: (/** @type {string} */ f) => fs.existsSync(f),
+});
+
+/**
+ * After a config change: reload the engine when it runs and `changed`, print `same` when it runs
+ * unchanged, and say so when it is down.
+ *
+ * @param {VoiceConfig} config
+ * @param {boolean} changed
+ * @param {string} [same]
+ */
+async function reloadIfUp(config, changed, same) {
+  if (!(await engineUp(config.port))) console.log('engine is down: run voice.js on to start it');
+  else if (changed) console.log(await reloadEngine(config, STATE_DIR, engineDeps(config)));
+  else if (same) console.log(same);
+}
+
+/** False, after saying so on stderr, when the engine is down. @param {VoiceConfig} config */
+async function requireEngine(config) {
+  if (await engineUp(config.port)) return true;
+  console.error('engine is down: run voice.js on');
+  return false;
+}
+
+/**
+ * Print the model `applyModelConfig` chose, after `label`, and a note on a kept custom voice file.
+ *
+ * @param {string} label
+ * @param {ReturnType<typeof applyModelConfig>} applied
+ */
+function printModel(label, applied) {
+  const meta = [
+    applied.preset ? `${applied.preset} (${applied.model})` : applied.model,
+    applied.engine,
+    ...(applied.steps ? [`steps=${applied.steps}`] : []),
+    ...(applied.device ? [`device=${applied.device}`] : []),
+  ].join(', ');
+  console.log(`${label}: ${meta}`);
+  if (applied.customVoiceFile) {
+    console.log(
+      `note: keeping custom voiceFile "${applied.customVoiceFile}" — ensure its codec matches ${applied.engine} (or run voice.js import)`
+    );
+  }
+}
+
+/** True when the engine must restart to serve `next`. @param {VoiceConfig} prev @param {VoiceConfig} next */
+const modelChanged = (prev, next) =>
+  prev.model !== next.model ||
+  prev.engine !== next.engine ||
+  prev.device !== next.device ||
+  prev.voiceFile !== next.voiceFile;
 
 /**
  * Write a job file and run say.js in the foreground.
@@ -975,39 +1025,12 @@ async function main() {
     const prev = config;
     const applied = applyModelConfig(DIR, opts);
     config = loadConfig(DIR);
-    const meta = [
-      applied.preset ? `${applied.preset} (${applied.model})` : applied.model,
-      applied.engine,
-      ...(applied.steps ? [`steps=${applied.steps}`] : []),
-      ...(applied.device ? [`device=${applied.device}`] : []),
-    ].join(', ');
-    console.log(`config.json updated: ${meta}`);
-    if (applied.customVoiceFile) {
-      console.log(
-        `note: keeping custom voiceFile "${applied.customVoiceFile}" — ensure its codec matches ${applied.engine} (or run voice.js import)`
-      );
-    }
-    const needsReload =
-      prev.model !== config.model ||
-      prev.engine !== config.engine ||
-      prev.device !== config.device ||
-      prev.voiceFile !== config.voiceFile;
-    if (await engineUp(config.port)) {
-      if (needsReload) {
-        console.log(
-          await reloadEngine(config, STATE_DIR, {
-            up: () => engineUp(config.port),
-            spawn: (cmd, args, options) => spawnChild(cmd, args, options),
-            writePid,
-            exists: (f) => fs.existsSync(f),
-          })
-        );
-      } else {
-        console.log(`engine already running with ${path.basename(config.model)}`);
-      }
-    } else {
-      console.log('engine is down: run voice.js on to start it');
-    }
+    printModel('config.json updated', applied);
+    await reloadIfUp(
+      config,
+      modelChanged(prev, config),
+      `engine already running with ${path.basename(config.model)}`
+    );
     return 0;
   }
   if (command === 'voice') {
@@ -1024,18 +1047,7 @@ async function main() {
         `note: your voiceFile "${applied.customVoiceFile}" still wins: remove it from config.json to use the ${applied.voice} file`
       );
     }
-    if (!(await engineUp(config.port))) {
-      console.log('engine is down: run voice.js on to start it');
-    } else if (prev.voice !== config.voice || prev.voiceFile !== config.voiceFile) {
-      console.log(
-        await reloadEngine(config, STATE_DIR, {
-          up: () => engineUp(config.port),
-          spawn: (cmd, args, options) => spawnChild(cmd, args, options),
-          writePid,
-          exists: (f) => fs.existsSync(f),
-        })
-      );
-    }
+    await reloadIfUp(config, prev.voice !== config.voice || prev.voiceFile !== config.voiceFile);
     return 0;
   }
   if (command === 'asr') {
@@ -1047,18 +1059,7 @@ async function main() {
     const applied = applyAsrConfig(DIR, rest.join(' '));
     config = loadConfig(DIR);
     console.log(`config.json updated: asr=${JSON.stringify(applied.asr)}`);
-    if (!(await engineUp(config.port))) {
-      console.log('engine is down: run voice.js on to start it');
-    } else if (prev.asr !== config.asr) {
-      console.log(
-        await reloadEngine(config, STATE_DIR, {
-          up: () => engineUp(config.port),
-          spawn: (cmd, args, options) => spawnChild(cmd, args, options),
-          writePid,
-          exists: (f) => fs.existsSync(f),
-        })
-      );
-    }
+    await reloadIfUp(config, prev.asr !== config.asr);
     return 0;
   }
   if (command === 'on') {
@@ -1068,51 +1069,18 @@ async function main() {
       const prev = config;
       const applied = applyModelConfig(DIR, opts);
       config = loadConfig(DIR);
-      const meta = [
-        applied.preset ? `${applied.preset} (${applied.model})` : applied.model,
-        applied.engine,
-        ...(applied.steps ? [`steps=${applied.steps}`] : []),
-        ...(applied.device ? [`device=${applied.device}`] : []),
-      ].join(', ');
-      console.log(`model: ${meta}`);
-      if (applied.customVoiceFile) {
-        console.log(
-          `note: keeping custom voiceFile "${applied.customVoiceFile}" — ensure its codec matches ${applied.engine} (or run voice.js import)`
-        );
-      }
-      const needsRestart =
-        prev.model !== config.model ||
-        prev.engine !== config.engine ||
-        prev.device !== config.device ||
-        prev.voiceFile !== config.voiceFile;
-      if (needsRestart && (await engineUp(config.port))) {
-        console.log(
-          await reloadEngine(config, STATE_DIR, {
-            up: () => engineUp(config.port),
-            spawn: (cmd, args, options) => spawnChild(cmd, args, options),
-            writePid,
-            exists: (f) => fs.existsSync(f),
-          })
-        );
+      printModel('model', applied);
+      if (modelChanged(prev, config) && (await engineUp(config.port))) {
+        console.log(await reloadEngine(config, STATE_DIR, engineDeps(config)));
         reloaded = true;
       }
     }
-    if (!reloaded) {
-      console.log(
-        await startEngine(config, {
-          up: () => engineUp(config.port),
-          spawn: (cmd, args, options) => spawnChild(cmd, args, options),
-          writePid,
-          exists: (f) => fs.existsSync(f),
-        })
-      );
-    }
+    if (!reloaded) console.log(await startEngine(config, engineDeps(config)));
     if (config.style?.tagger === 'local') {
       console.log(
         await startLocalTagger(config, {
-          up: () => localTaggerUp(config.tagger.local.url),
-          spawn: (cmd, args, options) => spawnChild(cmd, args, options),
-          writePid,
+          ...engineDeps(config),
+          up: () => serverUp(config.tagger.local.url),
         })
       );
     }
@@ -1155,10 +1123,7 @@ async function main() {
       console.error('nothing to speak (empty, or under 20% Japanese)');
       return 1;
     }
-    if (!(await engineUp(config.port))) {
-      console.error('engine is down: run voice.js on');
-      return 1;
-    }
+    if (!(await requireEngine(config))) return 1;
     return sayNow(requests, text, harness);
   }
   if (command === 'import') {
@@ -1240,10 +1205,7 @@ async function main() {
       }
       return status;
     }
-    if (!(await engineUp(config.port))) {
-      console.error('engine is down: run voice.js on');
-      return 1;
-    }
+    if (!(await requireEngine(config))) return 1;
     const dir = candidatesDir(config);
     fs.mkdirSync(dir, { recursive: true });
     for (const body of candidateRequests(config)) {
