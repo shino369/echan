@@ -797,6 +797,37 @@ export function modelPresetLines(config) {
   ];
 }
 
+/**
+ * Runs [fn] while holding `<stateDir>/engine.lock`, so engine commands (on, off, model, voice,
+ * asr) run one at a time: the daemon's `on` during a tray switch waits for the restart, then
+ * finds the engine up instead of starting a second one. A lock older than [staleMs] is left from
+ * a crash and taken over.
+ * @template T
+ * @param {string} stateDir @param {() => Promise<T>} fn
+ * @param {{ pollMs?: number, staleMs?: number }} [options]
+ * @returns {Promise<T>}
+ */
+export async function withEngineLock(stateDir, fn, { pollMs = 200, staleMs = 5 * 60_000 } = {}) {
+  const lock = path.join(stateDir, 'engine.lock');
+  fs.mkdirSync(stateDir, { recursive: true });
+  for (;;) {
+    try {
+      fs.closeSync(fs.openSync(lock, 'wx'));
+      break;
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+      const age = Date.now() - (fs.statSync(lock, { throwIfNoEntry: false })?.mtimeMs ?? 0);
+      if (age > staleMs) fs.rmSync(lock, { force: true });
+      else await new Promise((resolve) => setTimeout(resolve, pollMs));
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    fs.rmSync(lock, { force: true });
+  }
+}
+
 /* c8 ignore start -- CLI entry point: real processes, network, and audio; exercised by hand (plan steps 5 and 7) */
 /** @param {number} port */
 export async function engineUp(port) {
@@ -1225,8 +1256,12 @@ async function main() {
   return 1;
 }
 
+/** Commands that start, stop, or restart the engine: one at a time (withEngineLock). */
+const ENGINE_COMMANDS = new Set(['on', 'off', 'model', 'voice', 'asr', '--model']);
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().then(
+  const command = (process.argv[2] ?? '').split('=')[0];
+  (ENGINE_COMMANDS.has(command) ? withEngineLock(STATE_DIR, main) : main()).then(
     (code) => process.exit(code),
     (error) => {
       console.error(`voice: ${error instanceof Error ? error.message : error}`);
