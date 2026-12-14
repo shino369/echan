@@ -1,5 +1,5 @@
-// The last assistant reply in a Claude Code transcript. Ported from kyoten
-// utils/memory/language_guard.js (kyoten 5e391b7), reader only.
+// Reading a JSONL transcript's tail, and the last assistant reply in a Claude Code transcript
+// (ported from kyoten utils/memory/language_guard.js, kyoten 5e391b7, reader only).
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -13,19 +13,14 @@ const blockText = (block) =>
     : null;
 
 /**
- * The last assistant reply in a Claude Code transcript: the text blocks of
- * the last main-thread assistant message (one message may span several
- * entries). Null when the path is not an absolute `.jsonl` regular file, or
- * when that message has no text or a user entry comes after it: an earlier
- * message, possibly from the previous turn, is never taken instead.
+ * The JSON entries in the last TRANSCRIPT_TAIL_BYTES of a transcript, oldest first; lines that
+ * are not JSON (a cut first line, a half-written last one) are skipped. Null when the file is not
+ * a regular file or cannot be read.
  *
- * @param {unknown} file the Stop input's transcript_path
- * @returns {string | null}
+ * @param {string} file
+ * @returns {any[] | null}
  */
-export function lastReplyFromTranscript(file) {
-  if (typeof file !== 'string' || !path.isAbsolute(file) || !file.endsWith('.jsonl')) {
-    return null;
-  }
+export function readTranscriptTail(file) {
   let text;
   try {
     const stat = fs.lstatSync(file);
@@ -42,18 +37,37 @@ export function lastReplyFromTranscript(file) {
   } catch {
     return null;
   }
+  return text.split('\n').flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/**
+ * The last assistant reply in a Claude Code transcript: the text blocks of
+ * the last main-thread assistant message (one message may span several
+ * entries). Null when the path is not an absolute `.jsonl` regular file, or
+ * when that message has no text or a user entry comes after it: an earlier
+ * message, possibly from the previous turn, is never taken instead.
+ *
+ * @param {unknown} file the Stop input's transcript_path
+ * @returns {string | null}
+ */
+export function lastReplyFromTranscript(file) {
+  if (typeof file !== 'string' || !path.isAbsolute(file) || !file.endsWith('.jsonl')) {
+    return null;
+  }
+  const entries = readTranscriptTail(file);
+  if (!entries) return null;
   /** @type {string[]} */
   const parts = [];
   /** @type {unknown} */
   let id;
   let seen = false;
-  for (const line of text.split('\n').reverse()) {
-    let entry;
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue;
-    }
+  for (const entry of entries.reverse()) {
     if (entry?.isSidechain) continue;
     if (entry?.type === 'user') break;
     if (entry?.type !== 'assistant') continue;

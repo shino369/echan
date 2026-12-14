@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { findLastLine } from '../agents/input.js';
-import { lastReplyFromTranscript } from '../agents/transcript.js';
+import { lastReplyFromTranscript, readTranscriptTail } from '../agents/transcript.js';
 import { redactSecrets } from '../agents/redact.js';
 import { toSpeech } from './speech.js';
 
@@ -90,38 +90,6 @@ export function lastProgressFromAgyTranscript(file) {
   return { id, text: entry.content };
 }
 
-/** Bytes to read from the end of a Claude Code transcript. */
-const TRANSCRIPT_TAIL_BYTES = 512 * 1024;
-
-/**
- * Parse the last `TRANSCRIPT_TAIL_BYTES` of a JSONL transcript.
- *
- * @param {string} file
- * @returns {any[]}
- */
-function readTranscriptTail(file) {
-  const stat = fs.lstatSync(file);
-  if (!stat.isFile()) return [];
-  const start = Math.max(0, stat.size - TRANSCRIPT_TAIL_BYTES);
-  const buffer = Buffer.alloc(stat.size - start);
-  const fd = fs.openSync(file, 'r');
-  try {
-    fs.readSync(fd, buffer, 0, buffer.length, start);
-  } finally {
-    fs.closeSync(fd);
-  }
-  return buffer
-    .toString('utf8')
-    .split('\n')
-    .flatMap((line) => {
-      try {
-        return [JSON.parse(line)];
-      } catch {
-        return [];
-      }
-    });
-}
-
 /**
  * Read the newest assistant progress note (text emitted alongside a tool_use)
  * from a Claude Code JSONL transcript. Claude Code may write one assistant
@@ -134,12 +102,8 @@ function readTranscriptTail(file) {
  */
 export function lastProgressFromClaudeTranscript(file) {
   if (typeof file !== 'string' || !file) return null;
-  let entries;
-  try {
-    entries = readTranscriptTail(file);
-  } catch {
-    return null;
-  }
+  const entries = readTranscriptTail(file);
+  if (!entries) return null;
   /** @type {unknown} */
   let groupId;
   /** @type {any[]} */
