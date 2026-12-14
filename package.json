@@ -1,0 +1,13 @@
+{
+  "name": "echan-desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "E-chan Live2D desktop avatar that agents can control",
+  "type": "module",
+  "license": "MIT",
+  "main": "src/main/main.js",
+  "bin": { "echan": "cli/echan.js" },
+  "engines": { "node": ">=24" },
+  "packageManager": "pnpm@12.14.0",
+  "scripts": {}
+}
