@@ -184,16 +184,9 @@ describe('handleProgress edges', () => {
     });
   });
 
-  it('routes progress events to the progress rules', async () => {
+  it('routes post_tool events to the progress rules', async () => {
     const d = deps();
-    await handleEvent({ event: 'progress', harness: 'claude', raw: {} }, config, d);
+    await handleEvent({ event: 'post_tool', harness: 'claude', raw: {} }, config, d);
     expect(d.start.mock.calls[0][0]).toMatchObject({ harness: 'claude', progress: true });
-    const agyNamed = deps({ readAgyProgress: () => ({ id: 'z', text: 'まってね。' }) });
-    await handleEvent(
-      { harness: 'agy', raw: { hookEventName: 'PostInvocation' } },
-      config,
-      agyNamed
-    );
-    expect(agyNamed.start).toHaveBeenCalledOnce();
   });
 });

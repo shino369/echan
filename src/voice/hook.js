@@ -21,7 +21,6 @@ import { toSpeech } from './speech.js';
  *     transcript_path?: unknown,
  *     transcriptPath?: unknown,
  *     terminationReason?: unknown,
- *     hookEventName?: unknown,
  *     conversationId?: unknown,
  *     session_id?: unknown,
  *   },
@@ -303,22 +302,14 @@ export async function handleProgress(input, config, deps) {
 }
 
 /**
- * Route an incoming hook payload to either `handleProgress` (PostToolUse /
- * PostInvocation) or `handleStop` (Stop).
+ * Route a hook event to `handleProgress` (post_tool) or `handleStop` (stop).
  *
  * @param {HookInput} input
  * @param {import('./config.js').VoiceConfig} config
  * @param {Parameters<typeof handleStop>[2] & Parameters<typeof handleProgress>[2]} deps
  */
 export function handleEvent(input, config, deps) {
-  const event = input.event ?? '';
-  if (
-    event === 'post_tool' ||
-    event === 'progress' ||
-    input.raw?.hookEventName === 'PostToolUse' ||
-    input.raw?.hookEventName === 'PostInvocation'
-  ) {
-    return handleProgress(input, config, deps);
-  }
-  return handleStop(input, config, deps);
+  return input.event === 'post_tool'
+    ? handleProgress(input, config, deps)
+    : handleStop(input, config, deps);
 }
