@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { main, toCommand } from '../cli/echan.js';
 import { NotRunningError } from '../src/shared/client.js';
@@ -196,5 +198,113 @@ describe('echan queries', () => {
       expect(await main(cmd === 'snapshot' ? [cmd, 'a.png'] : [cmd], t.deps)).toBe(1);
     }
     expect(t.err.every((e) => e === 'Error: renderer gone')).toBe(true);
+  });
+});
+
+/** A fake child process for the ffplay fallback. */
+function fakeChild() {
+  const child = Object.assign(new EventEmitter(), { kill: vi.fn() });
+  return child;
+}
+
+describe('echan play-pcm', () => {
+  it('streams stdin into the app', async () => {
+    const t = io({ '*': { status: 200, json: { ok: true, seconds: 1.5 } } });
+    const input = Readable.from([Buffer.alloc(4)]);
+    expect(await main(['play-pcm', '--rate', '44100'], { ...t.deps, stdin: input })).toBe(0);
+    expect(t.calls[0]).toMatchObject({
+      method: 'POST',
+      path: '/v1/audio?rate=44100',
+      stream: input,
+    });
+  });
+
+  it('prints the refusal from the app', async () => {
+    const t = io({ '*': { status: 400, json: { ok: false, error: 'bad', fix: 'f' } } });
+    expect(
+      await main(['play-pcm', '--rate', '8000'], { ...t.deps, stdin: Readable.from([]) })
+    ).toBe(1);
+    expect(t.err[0]).toBe('Error: bad\nFix: f');
+  });
+
+  for (const args of [[], ['--rate', 'x'], ['--rate', '100']]) {
+    it(`needs a valid --rate (${args.join(' ') || 'none'})`, async () => {
+      const t = io({});
+      expect(await main(['play-pcm', ...args], t.deps)).toBe(2);
+      expect(t.err[0]).toMatch(/--rate 44100/);
+    });
+  }
+
+  it('falls back to ffplay with the same stdin when the app is not running', async () => {
+    const t = io({ '*': new NotRunningError('not running') });
+    const child = fakeChild();
+    const spawn = vi.fn(() => child);
+    /** @type {Record<string, () => void>} */
+    const signals = {};
+    const onSignal = vi.fn((/** @type {string} */ name, /** @type {() => void} */ fn) => {
+      signals[name] = fn;
+    });
+    const done = main(['play-pcm', '--rate', '48000'], {
+      ...t.deps,
+      stdin: Readable.from([]),
+      spawn: /** @type {any} */ (spawn),
+      onSignal,
+    });
+    await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
+    expect(spawn).toHaveBeenCalledWith(
+      'ffplay',
+      [
+        '-loglevel',
+        'error',
+        '-nodisp',
+        '-autoexit',
+        '-f',
+        's16le',
+        '-ar',
+        '48000',
+        '-ch_layout',
+        'mono',
+        '-i',
+        '-',
+      ],
+      { stdio: ['inherit', 'ignore', 'inherit'] }
+    );
+    signals.SIGTERM();
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM');
+    child.emit('close', 0);
+    expect(await done).toBe(0);
+  });
+
+  it('reports a failing or missing ffplay', async () => {
+    const t = io({ '*': new NotRunningError('not running') });
+    const child = fakeChild();
+    const deps = {
+      ...t.deps,
+      stdin: Readable.from([]),
+      spawn: /** @type {any} */ (() => child),
+      onSignal: () => {},
+    };
+    const done = main(['play-pcm', '--rate', '48000'], deps);
+    await new Promise((resolve) => setImmediate(resolve));
+    child.emit('error', Object.assign(new Error('spawn ffplay ENOENT'), { code: 'ENOENT' }));
+    expect(await done).toBe(1);
+    expect(t.err[0]).toMatch(/ffplay.*\nFix: .*ffmpeg/s);
+
+    const other = fakeChild();
+    const failing = main(['play-pcm', '--rate', '48000'], {
+      ...deps,
+      spawn: /** @type {any} */ (() => other),
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    other.emit('close', 1);
+    expect(await failing).toBe(1);
+  });
+
+  it('passes other connection errors on', async () => {
+    const t = io({ '*': new Error('EPIPE') });
+    expect(
+      await main(['play-pcm', '--rate', '8000'], { ...t.deps, stdin: Readable.from([]) })
+    ).toBe(1);
+    expect(t.err[0]).toBe('Error: EPIPE');
   });
 });

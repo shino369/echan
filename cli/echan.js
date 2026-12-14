@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // echan: the one client for the E-chan desktop app. Hooks, kyoten-voice, and agents all use it.
+import { spawn as nodeSpawn } from 'node:child_process';
 import { realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -31,6 +32,10 @@ Queries
   snapshot <out.png> [--scale <0.1..1>]   Save a transparent PNG of her current pose
   ping                            Exit 0 when the app is running
 
+Voice
+  play-pcm --rate <Hz>            Play s16le mono PCM from stdin through her, with lip sync
+                                  (kyoten-voice player); plays with ffplay when the app is closed
+
 Setup
   import <viewer.html> [--model3 <model3.json>] [--out <dir>] [--force]
       Extract a live2d-from-image single-file viewer into the app's model folder
@@ -41,7 +46,9 @@ Exit codes: 0 done, 1 refused or failed (with a Fix line), 2 usage error, 3 app 
  * @typedef {{
  *   out: (s: string) => void, err: (s: string) => void,
  *   importViewer?: typeof importViewer, request?: typeof request, socketPath?: string,
- *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void
+ *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void,
+ *   stdin?: NodeJS.ReadableStream, spawn?: typeof nodeSpawn,
+ *   onSignal?: (name: NodeJS.Signals, handler: () => void) => void
  * }} Deps
  */
 
@@ -216,6 +223,67 @@ const QUERIES = {
   },
 };
 
+/** kyoten-voice's own player arguments, used when the app is not running. @param {number} rate */
+export const ffplayArgs = (rate) => [
+  '-loglevel',
+  'error',
+  '-nodisp',
+  '-autoexit',
+  '-f',
+  's16le',
+  '-ar',
+  String(rate),
+  '-ch_layout',
+  'mono',
+  '-i',
+  '-',
+];
+
+/** @param {string[]} args @param {Deps} deps */
+async function runPlayPcm(args, deps) {
+  const { values } = parseArgs({ args, options: { rate: { type: 'string' } } });
+  const rate = Number(values.rate);
+  if (!Number.isInteger(rate) || rate < 8000 || rate > 96000)
+    throw new UsageError('play-pcm needs --rate <Hz> from 8000 to 96000, e.g. --rate 44100');
+  /* c8 ignore next -- the real stdin */
+  const stdin = deps.stdin ?? process.stdin;
+  const { call, socketPath: sp } = transport(deps);
+  try {
+    const res = await call({
+      socketPath: sp,
+      path: `/v1/audio?rate=${rate}`,
+      method: 'POST',
+      stream: stdin,
+    });
+    return res.status === 200 ? 0 : failed(deps, res);
+  } catch (error) {
+    if (!(error instanceof NotRunningError)) throw error;
+    return ffplay(rate, deps);
+  }
+}
+
+/**
+ * Plays stdin with ffplay (stdin is handed over unread). A kill from kyoten-voice stops ffplay too.
+ * @param {number} rate @param {Deps} deps @returns {Promise<number>}
+ */
+function ffplay(rate, deps) {
+  /* c8 ignore next 2 -- the real process */
+  const spawn = deps.spawn ?? nodeSpawn;
+  const onSignal = deps.onSignal ?? ((name, handler) => process.once(name, handler));
+  return new Promise((resolve) => {
+    const child = spawn('ffplay', ffplayArgs(rate), { stdio: ['inherit', 'ignore', 'inherit'] });
+    for (const name of /** @type {NodeJS.Signals[]} */ (['SIGTERM', 'SIGINT']))
+      onSignal(name, () => child.kill(name));
+    child.once('error', (error) => {
+      deps.err(
+        `Error: could not start ffplay (${error.message})\nFix: install ffmpeg (brew install ffmpeg) or start E-chan`
+      );
+      resolve(1);
+    });
+    child.once('close', (code) => resolve(code === 0 ? 0 : 1));
+  });
+}
+
 /** @param {string[]} args @param {Deps} deps */
 async function runImport(args, deps) {
   const { values, positionals } = parseArgs({
@@ -278,9 +346,11 @@ export async function main(argv, deps = { out: console.log, err: console.error }
     ? (args, d) => runControl(command, args, d)
     : command === 'import'
       ? runImport
-      : command === 'help'
-        ? async (_args, d) => (d.out(USAGE), 0)
-        : QUERIES[command];
+      : command === 'play-pcm'
+        ? runPlayPcm
+        : command === 'help'
+          ? async (_args, d) => (d.out(USAGE), 0)
+          : QUERIES[command];
   if (!run) {
     deps.err(`Unknown command: ${command}\nFix: echan help`);
     return 2;

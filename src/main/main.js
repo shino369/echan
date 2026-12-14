@@ -22,6 +22,7 @@ import { clampScale, gazeFromCursor, placeWindow, resizeAnchored } from '../shar
 import { MotionError } from '../shared/motions.js';
 import { dataDir, modelDir, socketPath, statePath, userMotionsPath } from '../shared/paths.js';
 import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
+import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -400,9 +401,19 @@ async function start() {
       chunk: async () => {
         throw new MotionError('chunk events arrive in a later version');
       },
-      audio: async (stream) => {
-        stream.resume();
-        throw new MotionError('audio arrives in a later version');
+      audio: async (stream, query) => {
+        const info = /** @type {{ ok: boolean, error?: string }} */ (await ready);
+        if (!info.ok || !win || win.isDestroyed()) {
+          stream.resume();
+          throw new Error(`the avatar did not load: ${info.error ?? 'window closed'}`);
+        }
+        const target = win.webContents;
+        return relayAudio(stream, query, {
+          send: (msg) => {
+            if (!target.isDestroyed()) target.send('audio', msg);
+          },
+          waitEnd: (id, timeoutMs) => ask('audioEnd', { id }, timeoutMs),
+        });
       },
     },
   });

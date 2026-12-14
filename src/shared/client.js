@@ -45,7 +45,9 @@ export function request({ socketPath, path, method = 'GET', json, raw, stream, t
         reject(new NotRunningError('E-chan is not running. Fix: pnpm start (in echan-desktop)'));
       } else reject(error);
     });
-    if (stream) stream.pipe(req);
+    // Read the stream only once connected, so a caller that falls back (app not running) still
+    // has all of it.
+    if (stream) req.once('socket', (socket) => socket.once('connect', () => stream.pipe(req)));
     else req.end(body);
   });
 }

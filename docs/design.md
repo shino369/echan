@@ -149,9 +149,12 @@ forwarded mouse events and one rendering engine decide it. Both are open source.
 
 ### 4.3 Audio and lip sync
 
-- `play-pcm` streams raw s16le mono into the app (§6). The renderer feeds an `AudioWorklet`
-  ring buffer (100 ms jitter buffer), which plays to the default output and exposes the same samples
-  to the analyser.
+- `play-pcm` streams raw s16le mono into the app (§6). The renderer schedules each chunk as an
+  `AudioBufferSourceNode` back to back after a 100 ms lead (a `StreamClock` keeps where every
+  sample plays), and the analyser reads the 2048 samples ending at the one heard now. This replaces
+  the planned `AudioWorklet` ring buffer: same latency, no worklet module under the CSP.
+- The `/v1/audio` request returns once the last sample was heard, so the player process lives as
+  long as the speech, like ffplay does.
 - Lip sync: RMS → `lipSync(level)`; LPC formants → `ParamA/I/U/E/O` weights (the viewer's
   `BASE_FORMANTS` and `VOWEL_OPEN`). Analysis runs on the played samples, so the mouth matches what
   the user hears.
@@ -402,14 +405,14 @@ a gaze parameter (`ParamAngleX/Y/Z`, `ParamEyeBallX/Y`, `ParamBodyAngle*`), the 
 
 Each phase ends with `pnpm check` green and a short demo.
 
-| Phase | Builds                                                                                                      | Done when                                                                                             |
-| ----- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| P0    | Spike: Electron window renders E-chan from an imported model folder; `echan import`                         | transparent over the desktop at 60 fps; §7 open point measured; CPU/GPU noted                         |
-| P1    | Desktop pet: click-through, drag, scale, tray, cursor gaze, pat, persistence                                | daily-usable on macOS                                                                                 |
-| P2    | Control server, CLI, `motions.json` cues and states, direct ops, queries, snapshot                          | every §5 example works from the CLI; unit + e2e green                                                 |
-| P3    | `play-pcm`, AudioWorklet playback, vowel lip sync, ffplay fallback, dialogue box, kyoten-voice `onChunk` PR | kyoten-voice speaks through her with matching mouth and bubble; voice still works with the app closed |
-| P4    | Hook plugin, skill, tag mapping                                                                             | a Claude Code and a Codex session drive her; Haiku picks cues from the list                           |
-| P5    | Windows 11 check, review round, security audit                                                              | Windows run passes; findings fixed                                                                    |
+| Phase | Builds                                                                                                   | Done when                                                                                             |
+| ----- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| P0    | Spike: Electron window renders E-chan from an imported model folder; `echan import`                      | transparent over the desktop at 60 fps; §7 open point measured; CPU/GPU noted                         |
+| P1    | Desktop pet: click-through, drag, scale, tray, cursor gaze, pat, persistence                             | daily-usable on macOS                                                                                 |
+| P2    | Control server, CLI, `motions.json` cues and states, direct ops, queries, snapshot                       | every §5 example works from the CLI; unit + e2e green                                                 |
+| P3    | `play-pcm`, scheduled playback, vowel lip sync, ffplay fallback, dialogue box, kyoten-voice `onChunk` PR | kyoten-voice speaks through her with matching mouth and bubble; voice still works with the app closed |
+| P4    | Hook plugin, skill, tag mapping                                                                          | a Claude Code and a Codex session drive her; Haiku picks cues from the list                           |
+| P5    | Windows 11 check, review round, security audit                                                           | Windows run passes; findings fixed                                                                    |
 
 ## 12. Decisions (2026-12-14)
 

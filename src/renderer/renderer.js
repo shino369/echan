@@ -1,5 +1,6 @@
 // Renderer entry: loads the PSD2Live player, the rig, and the motion set, then wires the mixer,
 // the pointer, and the dialogue box.
+import { createAudio } from './audio.js';
 import { createAvatar } from './avatar.js';
 import { createBubble } from './bubble.js';
 import { attachPointer } from './pointer.js';
@@ -19,10 +20,19 @@ async function load() {
   const rig = await (await fetch('../model/rig.json')).json();
   const player = await P2LPlayer.create(canvas, '../model/p2l_runtime.wasm', '../model/rig.p2lrt');
   const bubble = createBubble(/** @type {HTMLElement} */ (document.getElementById('bubble')));
-  const avatar = createAvatar({ player, rig, config, host, bubble });
+  /** @type {{ mixer: import('../shared/mixer.js').Mixer } | null} */
+  let ref = null;
+  const audio = createAudio({ muted: () => ref?.mixer.ui.mute === true });
+  host.onAudio((/** @type {any} */ msg) => {
+    if (msg.type === 'start') audio.start(msg.id, msg.rate);
+    else if (msg.type === 'data') audio.data(msg.id, msg.bytes);
+    else if (msg.type === 'abort') audio.abort(msg.id);
+  });
+  const avatar = createAvatar({ player, rig, config, host, bubble, audio });
+  ref = avatar;
   attachPointer({ player, host, run: avatar.run, hasCue: (name) => name in avatar.mixer.set.cues });
   requestTrayIcon(player);
-  return { player, rig, bubble, ...avatar };
+  return { player, rig, bubble, audio, ...avatar };
 }
 
 /** Crops her face from the next frame for the tray icon. @param {any} player */

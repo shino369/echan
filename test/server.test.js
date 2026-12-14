@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NotRunningError, request } from '../src/shared/client.js';
 import { MotionError } from '../src/shared/motions.js';
@@ -157,6 +157,15 @@ describe('control server and client', () => {
     await expect(request({ socketPath: socketIn(), path: '/v1/health' })).rejects.toBeInstanceOf(
       NotRunningError
     );
+  });
+
+  it('leaves an audio stream unread when the app is not running', async () => {
+    const stream = new PassThrough();
+    stream.end(Buffer.from([1, 2]));
+    await expect(
+      request({ socketPath: socketIn(), path: '/v1/audio?rate=8000', method: 'POST', stream })
+    ).rejects.toBeInstanceOf(NotRunningError);
+    expect(stream.read()).toEqual(Buffer.from([1, 2]));
   });
 
   it('times out a hung request', async () => {

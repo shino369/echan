@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('echanHost', {
     }),
   /** @param {(gaze: [number, number]) => void} callback */
   onCursor: (callback) => ipcRenderer.on('cursor', (_event, gaze) => callback(gaze)),
+  /** @param {(msg: unknown) => void} callback */
+  onAudio: (callback) => ipcRenderer.on('audio', (_event, msg) => callback(msg)),
   changed: (/** @type {unknown} */ info) => ipcRenderer.send('avatar:changed', info),
   defined: (/** @type {unknown} */ cue) => ipcRenderer.send('avatar:define', cue),
   pointer: (/** @type {boolean} */ over) => ipcRenderer.send('pointer:over', over === true),

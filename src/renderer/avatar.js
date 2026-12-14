@@ -16,10 +16,10 @@ import { parseCommand } from '../shared/protocol.js';
  * @param {{
  *   player: any, rig: Rig & { canvas?: unknown }, config: any,
  *   host: any, bubble: { say: (text: string, seconds: number) => void, setEnabled: (on: boolean) => void },
- *   speech?: () => Speech | null
+ *   audio?: { speech: (dt: number) => Speech | null, end: (id: number) => Promise<void> }
  * }} options
  */
-export function createAvatar({ player, rig, config, host, bubble, speech = () => null }) {
+export function createAvatar({ player, rig, config, host, bubble, audio }) {
   const loaded = mergeUserCues(loadMotionSet(config.motions, rig), config.userMotions, rig);
   for (const error of loaded.errors) console.warn('motions.user.json:', error);
   const saved = config.saved ?? {};
@@ -61,7 +61,7 @@ export function createAvatar({ player, rig, config, host, bubble, speech = () =>
   };
   const update = player.update.bind(player);
   player.update = (/** @type {number} */ dt) => {
-    apply(mixer.tick(dt, { cursor, speech: speech() }));
+    apply(mixer.tick(dt, { cursor, speech: audio ? audio.speech(dt) : null }));
     update(dt);
     const v = player.parameterValues();
     bodyBase = body.step(dt, {
@@ -155,6 +155,9 @@ export function createAvatar({ player, rig, config, host, bubble, speech = () =>
           };
         case 'cues':
           return { ok: true, cues: cues() };
+        case 'audioEnd':
+          await audio?.end(Number(payload?.id));
+          return { ok: true };
         case 'snapshot':
           return { ok: true, png: snapshot(Number(payload?.scale)) };
         default:
