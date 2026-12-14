@@ -7,3 +7,4 @@ playwright-report/
 *.p2lrt
 *.wasm
 .DS_Store
+/src/voice/state/

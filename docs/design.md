@@ -124,9 +124,9 @@ The hook normalizes every CLI's payload (ported from kyoten `utils/harness/input
 echan/
   cli/echan.js            one CLI: install, voice, avatar, status, setup, fetch, import, cue, …
   src/agents/             hook input normalization, transcripts, redact (ported from kyoten)
-  src/voice/              say, speech, spoken, tag, config, engine control (ported kyoten-voice)
+  src/voice/              say, speech, spoken, tag, config, engine control, voices/ (ported kyoten-voice)
   src/daemon/             event queue, cancel, sinks (ffplay, app), idle exit
-  src/app/                Electron main, preload, renderer (echan-desktop)
+  src/main/ src/preload/ src/renderer/   the Electron app (echan-desktop, kept in place)
   src/shared/             protocol, mixer, lipsync, chunks, paths, client, store
   hooks/echan/            hook.json (kyoten format) + hook.js (thin)
   skills/echan/           SKILL.md (avatar commands; voice needs no skill)

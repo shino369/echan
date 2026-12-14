@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // `kyoten plugin run echan-avatar <command…>`: runs the echan CLI of the app that is running, so
-// agents need no path to the echan-desktop checkout. `kyoten plugin run echan-avatar help` lists
+// agents need no path to the echan clone. `kyoten plugin run echan-avatar help` lists
 // the commands.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { realpathSync, statSync } from 'node:fs';
@@ -41,7 +41,7 @@ export async function forward(args, deps = {}) {
   if (typeof health?.cli !== 'string') {
     /* c8 ignore next -- the real stderr */
     (deps.err ?? console.error)(
-      'E-chan is not running.\nFix: start echan-desktop (pnpm start in its folder), then retry'
+      'E-chan is not running.\nFix: start echan (pnpm start in the clone), then retry'
     );
     return 3;
   }
@@ -49,7 +49,7 @@ export async function forward(args, deps = {}) {
   if (!cli) {
     /* c8 ignore next -- the real stderr */
     (deps.err ?? console.error)(
-      `Error: the app reported an untrusted CLI path (${String(health.cli).slice(0, 200)}).\nFix: start echan-desktop from your own checkout`
+      `Error: the app reported an untrusted CLI path (${String(health.cli).slice(0, 200)}).\nFix: start echan from your own clone`
     );
     return 1;
   }

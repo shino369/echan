@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "echan-avatar",
-  "description": "Move the E-chan desktop avatar with the agent's work: focus on tool calls, worry on failures, rest at the end of a turn (echan-desktop must be running)",
+  "description": "Move the E-chan desktop avatar with the agent's work: focus on tool calls, worry on failures, rest at the end of a turn (the echan app must be running)",
   "harnesses": ["claude", "codex", "dsh", "agy"],
   "hooks": [
     {

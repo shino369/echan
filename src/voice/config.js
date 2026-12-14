@@ -1,0 +1,436 @@
+/**
+ * The plugin's settings: built-in defaults (design §7), overridden by config.json
+ * in the plugin folder. Paths starting with ~ are under the home folder; other
+ * relative paths are under the plugin folder.
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export const STYLE_DEFAULTS = {
+  tagger: 'jev',
+  speaker: 'A cheeky but caring anime girl, talking to the user she helps with coding.',
+  tags: {
+    '[甘えるように]': {
+      covers: 'her usual sweet, friendly way of talking: informing, asking, inviting, explaining',
+      not: 'lines with a clear emotion such as teasing, praise, pride, worry, or exasperation',
+    },
+    '[優しく]': {
+      covers: "praising the listener's effort or comforting them",
+      not: 'praising herself',
+    },
+    '[からかうように]': {
+      covers: 'teasing or mocking the listener, pointing out their mistake playfully',
+      not: 'boasting about her own skill or result; sighing at a repeated problem',
+    },
+    '[呆れたように]': {
+      covers: 'exasperation or a sigh at the listener repeating a problem or ignoring advice',
+      not: 'light teasing about a single mistake',
+    },
+    '[囁き]': {
+      covers: 'whispering a secret or something intimate, close to the ear',
+      not: 'normal-volume talk',
+    },
+    '[心配そうに]': {
+      covers: "worry or concern about a failure, error, or the listener's wellbeing",
+      not: 'comfort after the work is done',
+    },
+    '[得意げに]': {
+      covers: 'pride in her own work, skill, or result; boasting',
+      not: 'praising the listener; teasing the listener',
+    },
+  },
+  default: '[甘えるように]',
+  rules: [
+    { match: 'えらい|よしよし|がんばった|おつかれ|お疲れ', tag: '[優しく]' },
+    { match: 'わかんないの|ほらほら|ミスってる', tag: '[からかうように]' },
+    { match: '当然よね|ふふん|あたしにかかれば', tag: '[得意げに]' },
+    { match: 'おじさんさぁ|おじさんさあ|はぁ', tag: '[呆れたように]' },
+    { match: 'ないしょ|内緒|ここだけの話', tag: '[囁き]' },
+    { match: '失敗|落ちた|エラー', tag: '[心配そうに]' },
+  ],
+  firstWaitMs: 1000,
+  timeoutMs: 10000,
+};
+
+/** Where speech.cpp's installer puts the binary: install.sh on macOS and Linux, install.ps1 on Windows. */
+const SPEECH_DEFAULT = {
+  posix: '~/.local/bin/speech',
+  win32: '~/AppData/Local/Programs/speech.cpp/current/speech.exe',
+};
+
+/** Default voice file when running an Irodori-TTS model (distinct codec from Drama-3). */
+export const IRODORI_DEFAULT_VOICE_FILE = 'voices/echan-irodori.voice.gguf';
+
+/**
+ * Named voices: `voice` in config.json picks the file that matches the
+ * engine's codec (Drama-3, or Irodori-TTS v4.1/v5, which share one). An
+ * explicit `voiceFile` always wins.
+ */
+export const VOICE_PRESETS = Object.freeze({
+  echan: {
+    drama: 'voices/echan.voice.gguf',
+    irodori: IRODORI_DEFAULT_VOICE_FILE,
+    summary: 'E-chan, the default voice',
+  },
+  'echan-calm': {
+    drama: 'voices/echan-calm.voice.gguf',
+    irodori: 'voices/echan-calm-irodori.voice.gguf',
+    summary: 'E-chan, calmer and lower',
+  },
+});
+
+/** Named `--model` presets accepted on the CLI and in `config.json`. */
+export const MODEL_PRESETS = Object.freeze({
+  'drama-3-ja': {
+    model: '~/Models/drama-3-japanese/Drama-35B-A3B-Japanese-v3-Q4_K.gguf',
+    engine: /** @type {'drama'} */ ('drama'),
+    steps: /** @type {number | null} */ (null),
+    summary: 'Drama-3-Japanese Q4_K (~22 GB VRAM, most expressive)',
+  },
+  drama: {
+    model: '~/Models/drama-3-japanese/Drama-35B-A3B-Japanese-v3-Q4_K.gguf',
+    engine: /** @type {'drama'} */ ('drama'),
+    steps: /** @type {number | null} */ (null),
+    summary: 'Alias for drama-3-ja',
+  },
+  'irodori-tts-mf': {
+    model: 'irodori-tts-mf',
+    engine: /** @type {'irodori'} */ ('irodori'),
+    steps: /** @type {number | null} */ (null),
+    summary: 'Irodori-TTS v4.1 Small MF (4 steps, fastest, ~2 GB VRAM)',
+  },
+  'irodori-tts-16': {
+    model: 'irodori-tts',
+    engine: /** @type {'irodori'} */ ('irodori'),
+    steps: /** @type {number | null} */ (16),
+    summary: 'Irodori-TTS v4.1 Small RF (16 steps, fast/quality balance, ~2 GB VRAM)',
+  },
+  'irodori-tts-40': {
+    model: 'irodori-tts',
+    engine: /** @type {'irodori'} */ ('irodori'),
+    steps: /** @type {number | null} */ (40),
+    summary: 'Irodori-TTS v4.1 Small RF (40 steps, highest Small quality, ~2 GB VRAM)',
+  },
+  'irodori-tts-v5': {
+    model: 'irodori-tts-v5',
+    engine: /** @type {'irodori'} */ ('irodori'),
+    steps: /** @type {number | null} */ (40),
+    summary: 'Irodori-TTS v5 Small (40 steps, recommended v5 preset, ~1.8 GiB; speech.cpp 0.15.0+)',
+  },
+  'irodori-tts-v5-16': {
+    model: 'irodori-tts-v5',
+    engine: /** @type {'irodori'} */ ('irodori'),
+    steps: /** @type {number | null} */ (16),
+    summary: 'Irodori-TTS v5 Small (16 steps, faster first audio, ~1.8 GiB; speech.cpp 0.15.0+)',
+  },
+  'irodori-tts-large': {
+    model: 'irodori-tts-large',
+    engine: /** @type {'irodori'} */ ('irodori'),
+    steps: /** @type {number | null} */ (null),
+    summary: 'Irodori-TTS v4 Large Q8_0 (~3.9 GB VRAM)',
+  },
+});
+
+/**
+ * Expand a preset name such as `irodori-tts-40` or `drama-3-ja`, or pass
+ * through a raw catalog name / `.gguf` file path.
+ *
+ * @param {string} name
+ * @returns {{ preset: string | null, model: string, engine: 'drama' | 'irodori', steps: number | null }}
+ */
+export function resolveModelPreset(name) {
+  const trimmed = name.trim();
+  if (!trimmed) throw new Error('model name must not be empty');
+  const key = trimmed.toLowerCase();
+  if (Object.hasOwn(MODEL_PRESETS, key)) {
+    const p = MODEL_PRESETS[/** @type {keyof typeof MODEL_PRESETS} */ (key)];
+    return { preset: key, model: p.model, engine: p.engine, steps: p.steps };
+  }
+  return {
+    preset: null,
+    model: trimmed,
+    engine: detectEngine(trimmed),
+    steps: null,
+  };
+}
+
+export const IRODORI_DEFAULTS = {
+  /** Optional style caption passed as `instructions` (steers delivery over the voice file). Empty omits it. */
+  instructions: '',
+  /** Optional diffusion step count (`null` uses the model default: 4 for MF, 40 for RF; 16 balances RF speed/quality). */
+  steps: /** @type {number | null} */ (null),
+  /** Optional speaking rate multiplier (`null` uses the model default 1.0; valid 0.25–4.0). */
+  speed: /** @type {number | null} */ (null),
+  /** Map Drama `[tag]` names to Irodori inline emoji; unmapped tags are stripped so Irodori never reads them aloud. */
+  tagEmoji: /** @type {Record<string, string>} */ ({
+    '[甘えるように]': '😊',
+    '[優しく]': '🫶',
+    '[からかうように]': '😏',
+    '[呆れたように]': '🙄',
+    '[囁き]': '👂',
+    '[心配そうに]': '🥺',
+    '[得意げに]': '😎',
+  }),
+  /**
+   * Irodori-TTS v5 reads Japanese tags aloud and ignores emoji, so on v5 each
+   * plugin tag maps to an English tag from its tags.csv (all tier 1). A `<name>`
+   * value wraps the rest of that sentence in `<name>` … `</name>`. Unmapped tags are stripped.
+   */
+  tagMap: /** @type {Record<string, string>} */ ({
+    '[甘えるように]': '[cutesy tone]',
+    '[優しく]': '[gentle]',
+    '[からかうように]': '[playfully teasing]',
+    '[呆れたように]': '[playfully exasperated]',
+    '[囁き]': '<whisper>',
+    '[心配そうに]': '[concerned]',
+    '[得意げに]': '[playfully smug]',
+  }),
+};
+
+export const DEFAULTS = {
+  speech: SPEECH_DEFAULT.posix,
+  /** TTS engine family: `'auto'` detects `'irodori'` from the model name, otherwise `'drama'`. */
+  engine: /** @type {'auto' | 'drama' | 'irodori'} */ ('auto'),
+  /** Optional `speech serve --device` value (`auto`, `gpu`, `cpu`, or a `speech devices` name); null omits the flag. */
+  device: /** @type {string | null} */ (null),
+  model: '~/Models/drama-3-japanese/Drama-35B-A3B-Japanese-v3-Q4_K.gguf',
+  voiceFile: 'voices/echan.voice.gguf',
+  voice: 'echan',
+  port: 8199,
+  irodori: IRODORI_DEFAULTS,
+  maxChars: 600,
+  /**
+   * Max characters per synthesis request. Keeping takes <= 50 chars lowers
+   * Drama-3-Japanese early-EOS / dropped-word rates and reduces wait time.
+   */
+  chunkChars: 50,
+  /**
+   * Sentences with the same tag are joined while a request is shorter than this
+   * (and within chunkChars). 0: off.
+   */
+  packChars: 45,
+  /**
+   * Keep the very first request short (unpacked beyond this) so first audio
+   * starts quickly while subsequent requests synthesize in the background. 0: off.
+   */
+  firstChunkChars: 35,
+  /** Silence after each take: 250 ms sounded rushed and clipped; the user picked 500 ms (2026-12-04). */
+  gapMs: 500,
+  /** Silence before the first audio of a reply, so a Bluetooth output is awake for the first sound. */
+  leadMs: 400,
+  /** Edge fade-in/out in milliseconds applied to each PCM take to prevent clicks at boundaries. */
+  fadeMs: 12,
+  /** Per-request timeout for `/v1/audio/speech` so a stalled engine never leaves say.js wedged. */
+  synthTimeoutMs: 45000,
+  verifyTakes: true,
+  /**
+   * ASR model the engine also loads to check each take for lost words (design §6):
+   * `qwen3-asr-0.6b` or `cohere-transcribe-2.0` (any `speech models` name passes
+   * through); null or false: off, so takes play without waiting for the check.
+   * A check that takes longer than asrTimeoutMs gives no answer, and the take plays.
+   */
+  asr: /** @type {string | null} */ ('qwen3-asr-0.6b'),
+  asrTimeoutMs: 3000,
+  /** Minimum normalized character length ratio (heard / expected) for takes >= 8 chars. */
+  asrMinCoverage: 0.65,
+  /**
+   * When true (default), short replies and progress notes use Jev for fast
+   * tagging and direct speech. When false, Jev is disabled and every reply
+   * (including short replies and progress notes) is rewritten into natural
+   * spoken Japanese by the harness's low-tier LLM (Haiku / Luna / Hydrogen).
+   */
+  jev: true,
+  /** Long replies (design §5.4): "summary" (one call), "chunks" (1-2 sentences per part), or "full" (read as shaped). */
+  speak: 'summary',
+  spoken: {
+    /** "agent" (follows harness), "agy" (Antigravity CLI stream-json), or "local" (llama-server). */
+    writer: 'agent',
+    minChars: 200,
+    maxChars: 200,
+    chunkChars: 200,
+    inputChars: 6000,
+    timeoutMs: 20000,
+  },
+  /**
+   * Optional playback of intermediate progress notes spoken before tool calls
+   * (PostToolUse / PostInvocation). Opt-in; set `progress: true` or
+   * `progress: { enabled: true, ... }` in config.json. Always uses the fast
+   * direct path (Jev/rules -> Drama, no LLM summary) and yields to Stop replies.
+   */
+  progress: {
+    enabled: false,
+    cooldownMs: 4000,
+    skipWhilePlaying: true,
+    maxChars: 140,
+  },
+  player: /** @type {string[] | null} */ (null),
+  /** voice.js make: the caption that designs the voice and the neutral line it reads (no tags). */
+  make: {
+    caption: '若い女の子の、甘くてかわいいアニメ声。近い距離感で、やわらかく親しげに話している。',
+    line: 'おはよう。今日もいっしょにがんばろうね。わからないところがあったら、なんでも聞いてくれていいんだよ。',
+  },
+  /** @type {typeof STYLE_DEFAULTS | null} */
+  style: STYLE_DEFAULTS,
+  tagger: {
+    jev: { url: 'https://api.typesafe.ai', model: 'jev-1.14.0' },
+    agy: { bin: 'agy', model: 'gemini-4-hydrogen-low' },
+    local: {
+      url: 'http://127.0.0.1:8198',
+      server: 'llama-server',
+      model: '~/Models/llm/Qwen3.5-4B-Q4_K_M.gguf',
+    },
+  },
+};
+
+/** @typedef {Omit<typeof DEFAULTS, 'engine'> & { engine: 'drama' | 'irodori' }} VoiceConfig */
+
+/**
+ * Resolve the TTS engine family (`'drama'` or `'irodori'`) from an explicit
+ * setting or the model name/path.
+ *
+ * @param {string} model
+ * @param {string} [explicit]
+ * @returns {'drama' | 'irodori'}
+ */
+export function detectEngine(model, explicit = 'auto') {
+  if (explicit === 'irodori' || explicit === 'drama') return explicit;
+  return /irodori/i.test(path.basename(model)) ? 'irodori' : 'drama';
+}
+
+/**
+ * The Irodori-TTS generation a model runs: `5` when its name or file name
+ * contains `v5` (`irodori-tts-v5`, `irodori-tts-v5:q4_k`, a local `…v5….gguf`),
+ * else `4` (v4 and v4.1). Tags and voice design differ between them.
+ *
+ * @param {string} model
+ * @returns {4 | 5}
+ */
+export function irodoriVersion(model) {
+  return /v5/i.test(path.basename(model)) ? 5 : 4;
+}
+
+/**
+ * Whether `model` is a filesystem path rather than a `speech models` catalog
+ * name such as `irodori-tts-mf` or `irodori-tts:q8_0`.
+ *
+ * @param {string} model
+ */
+function isModelPath(model) {
+  return (
+    model === '~' ||
+    model.startsWith('~/') ||
+    model.includes('/') ||
+    model.includes('\\') ||
+    /\.gguf$/i.test(model)
+  );
+}
+
+/**
+ * @param {string} p
+ * @param {string} dir
+ * @param {string} home
+ */
+function resolvePath(p, dir, home) {
+  if (p === '~' || p.startsWith('~/')) return path.join(home, p.slice(1));
+  return path.isAbsolute(p) ? p : path.join(dir, p);
+}
+
+/**
+ * @param {string} dir the plugin folder
+ * @param {(file: string, enc: 'utf8') => string} [read]
+ * @param {string} [home]
+ * @param {NodeJS.Platform} [platform]
+ * @returns {VoiceConfig}
+ */
+export function loadConfig(
+  dir,
+  read = (f, e) => fs.readFileSync(f, e),
+  home = os.homedir(),
+  platform = process.platform
+) {
+  /** @type {Partial<typeof DEFAULTS>} */
+  let user = {};
+  try {
+    user = JSON.parse(read(path.join(dir, 'config.json'), 'utf8'));
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') {
+      throw error;
+    }
+  }
+  const style = user.style === null ? null : { ...STYLE_DEFAULTS, ...(user.style ?? {}) };
+  const tagger = {
+    jev: { ...DEFAULTS.tagger.jev, ...(user.tagger?.jev ?? {}) },
+    agy: { ...DEFAULTS.tagger.agy, ...(user.tagger?.agy ?? {}) },
+    local: { ...DEFAULTS.tagger.local, ...(user.tagger?.local ?? {}) },
+  };
+  const make = { ...DEFAULTS.make, ...(user.make ?? {}) };
+  const spoken = { ...DEFAULTS.spoken, ...(user.spoken ?? {}) };
+  const rawModelInput = user.model ?? DEFAULTS.model;
+  const presetMatch = Object.hasOwn(MODEL_PRESETS, rawModelInput.toLowerCase())
+    ? MODEL_PRESETS[/** @type {keyof typeof MODEL_PRESETS} */ (rawModelInput.toLowerCase())]
+    : null;
+  const rawModel = presetMatch ? presetMatch.model : rawModelInput;
+  const engine = detectEngine(
+    rawModel,
+    user.engine ?? (presetMatch ? presetMatch.engine : DEFAULTS.engine)
+  );
+  const irodori = {
+    ...IRODORI_DEFAULTS,
+    ...(presetMatch?.steps !== null && presetMatch?.steps !== undefined
+      ? { steps: presetMatch.steps }
+      : {}),
+    ...(user.irodori ?? {}),
+    tagEmoji: {
+      ...IRODORI_DEFAULTS.tagEmoji,
+      ...(user.irodori?.tagEmoji ?? {}),
+    },
+    tagMap: {
+      ...IRODORI_DEFAULTS.tagMap,
+      ...(user.irodori?.tagMap ?? {}),
+    },
+  };
+  const rawProgress = /** @type {unknown} */ (user.progress);
+  const progress =
+    typeof rawProgress === 'boolean'
+      ? { ...DEFAULTS.progress, enabled: rawProgress }
+      : rawProgress === null || rawProgress === undefined
+        ? { ...DEFAULTS.progress }
+        : {
+            ...DEFAULTS.progress,
+            .../** @type {Partial<typeof DEFAULTS.progress>} */ (rawProgress),
+          };
+  const speech = platform === 'win32' ? SPEECH_DEFAULT.win32 : SPEECH_DEFAULT.posix;
+  const voice = user.voice ?? DEFAULTS.voice;
+  const voiceKey = typeof voice === 'string' ? voice.trim().toLowerCase() : '';
+  const voicePreset = Object.hasOwn(VOICE_PRESETS, voiceKey)
+    ? VOICE_PRESETS[/** @type {keyof typeof VOICE_PRESETS} */ (voiceKey)]
+    : VOICE_PRESETS.echan;
+  const defaultVoiceFile = voicePreset[engine];
+  const config = {
+    ...DEFAULTS,
+    speech,
+    voiceFile: defaultVoiceFile,
+    ...user,
+    model: rawModel,
+    engine,
+    irodori,
+    style,
+    tagger,
+    make,
+    spoken,
+    progress,
+  };
+  if (/** @type {unknown} */ (config.asr) === false) config.asr = null;
+  if (config.jev === false && config.style && (config.style.tagger ?? 'jev') === 'jev') {
+    config.style = { ...config.style, tagger: 'agent' };
+  }
+  config.speech =
+    config.speech.includes('/') || config.speech.includes('\\')
+      ? resolvePath(config.speech, dir, home)
+      : config.speech;
+  config.model = isModelPath(config.model) ? resolvePath(config.model, dir, home) : config.model;
+  config.voiceFile = resolvePath(config.voiceFile, dir, home);
+  config.tagger.local.model = resolvePath(config.tagger.local.model, dir, home);
+  return config;
+}

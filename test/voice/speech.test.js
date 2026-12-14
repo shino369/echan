@@ -1,0 +1,253 @@
+import { describe, expect, test } from 'vitest';
+import { japaneseShare, splitRequests, toSpeech } from '../../src/voice/speech.js';
+
+const config = { maxChars: 600, chunkChars: 80 };
+
+describe('toSpeech', () => {
+  test('drops fenced code blocks, tables, HTML, and images', () => {
+    const text = [
+      '設計書を直したよ。',
+      '```js',
+      'const a = 1;',
+      '```',
+      '| a | b |',
+      '| - | - |',
+      '| 1 | 2 |',
+      '<div>あいう</div>',
+      '![図](https://example.com/a.png)',
+      'これで終わり。',
+    ].join('\n');
+    expect(toSpeech(text, config)).toEqual(['設計書を直したよ。', 'これで終わり。']);
+  });
+
+  test('drops a table without outer pipes, kept apart from prose that has a pipe', () => {
+    const text = [
+      '結果はこれ。',
+      '',
+      'ファイル | 長さ',
+      ':--- | ---:',
+      'T-s12-O1 | 14.6 秒',
+      '',
+      'A | B の順だよ。',
+    ].join('\n');
+    expect(toSpeech(text, config)).toEqual(['結果はこれ。', 'A | B の順だよ。']);
+  });
+
+  test('drops ASCII and box-drawing tables and trees', () => {
+    const text = [
+      '構成はこう。',
+      '+------+------+',
+      '| 名前 | 長さ |',
+      '+------+------+',
+      '┌──────┬──────┐',
+      '│ 名前 │ 長さ │',
+      '├──────┼──────┤',
+      '┃ 声   ┃ 14秒 ┃',
+      '║ 声   ║ 14秒 ║',
+      '└──────┴──────┘',
+      'voices/',
+      '├── 声ファイル',
+      'いい感じでしょ？',
+    ].join('\n');
+    expect(toSpeech(text, config)).toEqual(['構成はこう。', 'いい感じでしょ？']);
+  });
+
+  test('keeps a sentence with a box-drawing dash and one after a horizontal rule', () => {
+    expect(toSpeech('それは──ないしょ。\n\n---\n\nまたね。', config)).toEqual([
+      'それは──ないしょ。',
+      'またね。',
+    ]);
+  });
+
+  test('keeps backtick pairs when inline code looks like a TOKEN= secret', () => {
+    const text = '表は（`-ot per_layer_token_embd=CPU`）で読めるよ。精度は `UD-IQ3_XXS` が一番。';
+    expect(toSpeech(text, config)).toEqual(['表はで読めるよ。', '精度は UD-IQ3 XXS が一番。']);
+  });
+
+  test('ends a sentence at a heart that runs straight into the next words', () => {
+    expect(toSpeech('作業はほぼ終わったよ♡手で叩いたら動いたの。', config)).toEqual([
+      '作業はほぼ終わったよ。',
+      '手で叩いたら動いたの。',
+    ]);
+  });
+
+  test('keeps a sentence whole when a heart is named after punctuation', () => {
+    expect(toSpeech('直したのは、♡のあとの句点だよ。', config)).toEqual([
+      '直したのは、のあとの句点だよ。',
+    ]);
+  });
+
+  test('drops a heart before punctuation without adding a stop', () => {
+    expect(toSpeech('えらいね♡。すごいよ♡！', config)).toEqual(['えらいね。', 'すごいよ！']);
+  });
+
+  test('joins a number to its counter and keeps spaces around Latin words', () => {
+    expect(toSpeech('作った 5 つの音声を 6 行ずつ Claude Code で 20 秒試したよ。', config)).toEqual(
+      ['作った 5つの音声を 6行ずつ Claude Code で 20秒試したよ。']
+    );
+  });
+
+  test('keeps link text and drops URLs', () => {
+    expect(
+      toSpeech(
+        '詳しくは[公式の説明](https://docs.example.com/a)を読んでね。https://x.example.com も見てね。',
+        config
+      )
+    ).toEqual(['詳しくは公式の説明を読んでね。', 'も見てね。']);
+  });
+
+  test('says what pnpm check does and removes POSIX and Windows file paths', () => {
+    expect(
+      toSpeech(
+        '`pnpm check` が通ったよ。docs/DESIGN.md:12 と C:\\Users\\me\\proj\\src\\a.js を直したの。',
+        config
+      )
+    ).toEqual(['チェック が通ったよ。', 'と を直したの。']);
+  });
+
+  test('keeps the subject when reporting the task verification result', () => {
+    expect(toSpeech('`pnpm task verify` は通過。次は Windows での実機テストね。', config)).toEqual([
+      'タスクの検証 は通過。',
+      '次は Windows での実機テストね。',
+    ]);
+  });
+
+  test('does not turn an English check result into Japanese speech', () => {
+    expect(toSpeech('`pnpm task verify` passed. `pnpm check` also passed.', config)).toEqual([]);
+  });
+
+  test('keeps a short identifier in inline code and drops a long command', () => {
+    expect(
+      toSpeech(
+        '既定は `"jev"` にしたよ。`pnpm exec vitest run --config a.js` で確かめたの。',
+        config
+      )
+    ).toEqual(['既定は jev にしたよ。', 'で確かめたの。']);
+  });
+
+  test('keeps fractions and numbers with slashes', () => {
+    expect(toSpeech('6 行ずつで **20/24** だったよ。', config)).toEqual([
+      '6行ずつで 20/24 だったよ。',
+    ]);
+  });
+
+  test('should turn underscores inside a name into spaces, which Drama reads whole', () => {
+    expect(toSpeech('Q4_K_M で 19.4 GB だよ。', config)).toEqual(['Q4 K M で 19.4 GB だよ。']);
+  });
+
+  test('should drop # before a number so it is not read as a hashtag', () => {
+    expect(toSpeech('PR #81 をマージしたよ。', config)).toEqual(['PR 81 をマージしたよ。']);
+  });
+
+  test('should upper-case a lowercase word with no vowel so it is spelled out', () => {
+    expect(toSpeech('`pnpm` と llm と ffmpeg を使うよ。', config)).toEqual([
+      'PNPM と LLM と ffmpeg を使うよ。',
+    ]);
+  });
+
+  test('drops brackets and leading punctuation left empty', () => {
+    expect(
+      toSpeech(
+        'キーを発行したら（https://console.example.com/keys）、教えてね。\n- `jev`：1 行ずつ聞くの。',
+        config
+      )
+    ).toEqual(['キーを発行したら、教えてね。', 'jev：1行ずつ聞くの。']);
+    expect(toSpeech('- `jev-batch --all-lines-at-once --flag`：まとめて聞くの。', config)).toEqual([
+      'まとめて聞くの。',
+    ]);
+  });
+
+  test('drops markdown symbols, hearts, and emoji', () => {
+    expect(toSpeech('## 結果\n- **えらい**よ♡\n> 引用だよ🎉', config)).toEqual([
+      '結果',
+      'えらいよ',
+      '引用だよ',
+    ]);
+  });
+
+  test('treats a heart or emoji before a space as a sentence end', () => {
+    expect(toSpeech('おまたせ、おじさん♡ 設計書を直したよ🎉 えらいでしょ', config)).toEqual([
+      'おまたせ、おじさん',
+      '設計書を直したよ',
+      'えらいでしょ',
+    ]);
+  });
+
+  test('removes secrets', () => {
+    const out = toSpeech('キーは ghp_abcdefghijklmnopqrstuvwxyz0123456789AB だよ。', config).join(
+      ''
+    );
+    expect(out).not.toMatch(/ghp_/);
+    expect(out).toContain('キーは');
+  });
+
+  test('skips a reply that is mostly not Japanese', () => {
+    expect(
+      toSpeech('I fixed the design and updated section five of the document.', config)
+    ).toEqual([]);
+  });
+
+  test('drops sentences with no Japanese inside a Japanese reply', () => {
+    expect(toSpeech('テストを足したよ。All tests pass now. 次は実装ね。', config)).toEqual([
+      'テストを足したよ。',
+      '次は実装ね。',
+    ]);
+  });
+
+  test('keeps English words inside a Japanese sentence', () => {
+    expect(toSpeech('Jev の結果がよかったよ。', config)).toEqual(['Jev の結果がよかったよ。']);
+  });
+
+  test('caps the reply at maxChars on a sentence end', () => {
+    const text = 'あいうえお。'.repeat(10);
+    const out = toSpeech(text, { ...config, maxChars: 20 });
+    expect(out.join('').length).toBeLessThanOrEqual(20);
+    expect(out).toEqual(['あいうえお。', 'あいうえお。', 'あいうえお。']);
+  });
+
+  test('returns nothing for empty or non-string input', () => {
+    expect(toSpeech('', config)).toEqual([]);
+    expect(toSpeech(undefined, config)).toEqual([]);
+  });
+});
+
+describe('splitRequests', () => {
+  test('splits at 。！？ and line breaks', () => {
+    expect(splitRequests('よしよし！がんばったね。次は？\nやろうね', 80)).toEqual([
+      'よしよし！',
+      'がんばったね。',
+      '次は？',
+      'やろうね',
+    ]);
+  });
+
+  test('cuts a sentence over chunkChars at 、', () => {
+    expect(splitRequests('あいうえおかきくけこ、さしすせそたちつてと、なにぬねの。', 12)).toEqual([
+      'あいうえおかきくけこ、',
+      'さしすせそたちつてと、',
+      'なにぬねの。',
+    ]);
+  });
+
+  test('keeps closing quotes with their sentence', () => {
+    expect(splitRequests('「見よ？」の 1 行だけ。『だめ！』って言ったの。', 80)).toEqual([
+      '「見よ？」の 1行だけ。',
+      '『だめ！』って言ったの。',
+    ]);
+  });
+
+  test('hard-cuts a long sentence without 、 at chunkChars', () => {
+    expect(splitRequests('あ'.repeat(20) + '。', 10)).toEqual([
+      'あ'.repeat(10),
+      'あ'.repeat(10),
+      '。',
+    ]);
+  });
+});
+
+describe('japaneseShare', () => {
+  test('counts kana and kanji among letters', () => {
+    expect(japaneseShare('あいab')).toBe(0.5);
+    expect(japaneseShare('123 !!')).toBe(0);
+  });
+});

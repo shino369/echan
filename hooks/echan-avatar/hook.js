@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // kyoten hook: tells E-chan what the agent is doing (tool call, failed tool, end of turn). The app
 // maps the event through motions.json `hooks`, honours the hooks switch, and rate-limits. This file
-// is copied into kyoten's plugins/ folder, so it imports nothing from the echan-desktop repo.
+// is copied into kyoten's plugins/ folder, so it imports nothing from the echan repo.
 // Silent and fail-open: it never prints, and gives up after 400 ms.
 import http from 'node:http';
 import os from 'node:os';
@@ -31,7 +31,7 @@ export function eventFor(input) {
 }
 
 /**
- * The app's control endpoint; the same rule as echan-desktop src/shared/paths.js (a test keeps
+ * The app's control endpoint; the same rule as echan src/shared/paths.js (a test keeps
  * them equal).
  * @param {{ env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, home?: string }} [ctx]
  */
@@ -54,8 +54,8 @@ export function controlSocket({
   const dir = env.ECHAN_HOME
     ? path.resolve(env.ECHAN_HOME)
     : platform === 'darwin'
-      ? path.join(home, 'Library', 'Application Support', 'echan-desktop')
-      : path.join(env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'echan-desktop');
+      ? path.join(home, 'Library', 'Application Support', 'echan')
+      : path.join(env.XDG_CONFIG_HOME ?? path.join(home, '.config'), 'echan');
   return path.join(dir, 'control.sock');
 }
 

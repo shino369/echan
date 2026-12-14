@@ -1,0 +1,202 @@
+/**
+ * Shape an agent reply into the requests the TTS engine speaks (design §5, §5.2, §5.3).
+ *
+ * Pure functions: no I/O, so the Stop hook can call them inside its time limit.
+ */
+import { REDACTED, redactSecrets } from '../agents/redact.js';
+
+/** A reply is spoken only when this share of its letters is kana or kanji (the language guard's MIN_SHARE). */
+export const MIN_JAPANESE_SHARE = 0.2;
+
+const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー]/gu;
+const LETTER = /\p{L}/gu;
+/** Inline code kept as a word: one short token with no path in it (`"jev"`, `Q4_K`). */
+const SHORT_CODE = /^[\w.-]{1,24}$/;
+const SPOKEN_CHECKS = new Map([
+  ['pnpm check', 'チェック'],
+  ['pnpm task verify', 'タスクの検証'],
+]);
+const OPEN = '「『（(【［[';
+const CLOSE = '」』）)】］]';
+const END = '。！？';
+/**
+ * A space between a number and its counter ("5 通り", "6 行", "5 つ"): Drama dropped or
+ * garbled the number with it and read it without (measured 2026-12-04). Spaces around Latin words
+ * stay: without them Drama cut "PNPM と LLM と ffmpeg を使うよ" short.
+ */
+const COUNTER_SPACE = /(?<=\p{N})[ \t]+(?=[\p{Script=Han}つ])/gu;
+const LEADING_PUNCT = /^[\s：:・、，,。」』）)】］\]]+/;
+/** A markdown table's delimiter row, with or without outer pipes (`--- | :---:`). */
+const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
+/** Box-drawing walls, corners, and joints: rows of a drawn table or a file tree. Lone ─ stays (a Japanese dash). */
+const BOX_FRAME = /[│┃║├┤┬┴┼└┘┌┐┏┓┗┛┣┫┳┻╋╔╗╚╝╠╣╦╩╬]/;
+// One code point each: pictographs, card-suit hearts, and the emoji joiners (VS16 U+FE0F, ZWJ U+200D).
+const PICTOGRAPHS = /(?:[\p{Extended_Pictographic}♡♢♤♧]|\uFE0F|\u200D)/gu;
+
+/**
+ * Share of letters that are kana or kanji; 0 when there are no letters.
+ *
+ * @param {string} text
+ * @returns {number}
+ */
+export function japaneseShare(text) {
+  const letters = text.match(LETTER)?.length ?? 0;
+  if (letters === 0) return 0;
+  return (text.match(JAPANESE)?.length ?? 0) / letters;
+}
+
+/** @param {string} text */
+const hasJapanese = (text) => new RegExp(JAPANESE.source, 'u').test(text);
+
+/**
+ * Remove everything that is not prose: code, tables, HTML, images, URLs, paths,
+ * markdown symbols, pictographs, and secrets.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+function stripMarkup(text) {
+  const kept = [];
+  let fence = null;
+  let table = false;
+  for (const line of text.split(/\r?\n/)) {
+    const open = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fence) {
+      if (open && open[1][0] === fence[0] && open[1].length >= fence.length) fence = null;
+      continue;
+    }
+    if (open) {
+      fence = open[1];
+      continue;
+    }
+    if (/^\s*\|/.test(line) || BOX_FRAME.test(line)) continue;
+    if (TABLE_DELIMITER.test(line)) {
+      if (kept.at(-1)?.includes('|')) kept.pop();
+      table = true;
+      continue;
+    }
+    if (table && line.includes('|')) continue;
+    table = false;
+    kept.push(line);
+  }
+  // Inline code first: a secret-like `TOKEN=value` inside it must not eat the closing
+  // backtick, or every later pair flips and prose is dropped while code is read.
+  const prose = kept
+    .join('\n')
+    .replace(/`+([^`\n]*)`+([ \t]*[はがをでにともへ])?/g, (_, code, particle = '') => {
+      const word = code.trim().replace(/^["']|["']$/g, '');
+      // A Japanese particle makes the command part of the sentence.
+      const spoken = particle ? SPOKEN_CHECKS.get(word.replace(/[ \t]+/g, ' ')) : undefined;
+      return `${spoken ?? (SHORT_CODE.test(word) ? word : ' ')}${particle}`;
+    });
+  return (
+    redactSecrets(prose)
+      .split(REDACTED)
+      .join(' ')
+      .replace(/<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/https?:\/\/[^\s()（）「」、。]+/g, ' ')
+      .replace(
+        /(?:~|\.{1,2}|[A-Za-z]:)?[\\/]?[\w.-]+(?:[\\/][\w.-]+)+(?::\d+(?::\d+)?)?/g,
+        (path) => (/[A-Za-z]/.test(path) ? ' ' : path)
+      )
+      .replace(/\b[\w-]+\.[a-z]{1,5}:\d+\b/gi, ' ')
+      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, '')
+      .replace(/(\*\*|~~|\*)(?=\S)([^\n]*?\S)\1/g, '$2')
+      .replace(new RegExp(`(?:${PICTOGRAPHS.source})+[ \\t]+`, 'gu'), '\n')
+      // A heart ends the persona's sentence: "終わったよ♡手で" would run together once it is dropped.
+      .replace(
+        /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー])[♡♥❤💕💖💗]+️?(?=[\p{L}\p{N}])/gu,
+        '。'
+      )
+      .replace(PICTOGRAPHS, '')
+      // Forms Drama reads badly (measured, voice-plugin task s1): "#81" as a
+      // hashtag, "Q4_K_M" mumbled, a vowel-less word such as "pnpm" cut short.
+      .replace(/#(?=\d)/g, '')
+      .replace(/(?<=[A-Za-z0-9])_(?=[A-Za-z0-9])/g, ' ')
+      .replace(/\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g, (word) => word.toUpperCase())
+      .replace(/[（(「『[]\s*[）)」』\]]/g, '')
+  );
+}
+
+/**
+ * Cut one line after 。！？ outside brackets, keeping the closing brackets and
+ * repeated marks that follow with the sentence.
+ *
+ * @param {string} line
+ * @returns {string[]}
+ */
+function sentencesOf(line) {
+  const out = [];
+  let current = '';
+  let depth = 0;
+  let ended = false;
+  for (const ch of line) {
+    if (ended && !END.includes(ch) && !(CLOSE.includes(ch) && depth === 0)) {
+      out.push(current);
+      current = '';
+      ended = false;
+    }
+    current += ch;
+    if (OPEN.includes(ch)) depth += 1;
+    else if (CLOSE.includes(ch)) depth = Math.max(0, depth - 1);
+    else if (END.includes(ch) && depth === 0) ended = true;
+  }
+  if (current) out.push(current);
+  return out;
+}
+
+/**
+ * Split text into requests: one per sentence (cut at 。！？, at . ! ? before a
+ * space, and at line breaks); a sentence over `chunkChars` is cut at 、.
+ *
+ * @param {string} text
+ * @param {number} chunkChars
+ * @returns {string[]}
+ */
+export function splitRequests(text, chunkChars) {
+  const sentences = text
+    .split(/\n+/)
+    .flatMap(sentencesOf)
+    .flatMap((part) => part.split(/(?<=[.!?])\s+/))
+    .map((s) => s.replace(/\s+/g, ' ').replace(LEADING_PUNCT, '').replace(COUNTER_SPACE, '').trim())
+    .filter((s) => /[\p{L}\p{N}]/u.test(s));
+  return sentences.flatMap((sentence) => {
+    if (sentence.length <= chunkChars) return [sentence];
+    const pieces = sentence.match(/[^、]+(?:、|$)/g) ?? [sentence];
+    const out = [];
+    for (const piece of pieces) {
+      for (let i = 0; i < piece.length; i += chunkChars) {
+        const part = piece.slice(i, i + chunkChars);
+        const last = out.length - 1;
+        if (last >= 0 && out[last].length + part.length <= chunkChars) out[last] += part;
+        else out.push(part);
+      }
+    }
+    return out.map((s) => s.trim()).filter(Boolean);
+  });
+}
+
+/**
+ * The requests to speak for one reply, untagged; empty when nothing should be spoken.
+ *
+ * @param {unknown} text the agent's reply
+ * @param {{ maxChars: number, chunkChars: number }} config
+ * @returns {string[]}
+ */
+export function toSpeech(text, config) {
+  if (typeof text !== 'string' || text.trim() === '') return [];
+  const prose = stripMarkup(text);
+  if (japaneseShare(prose) < MIN_JAPANESE_SHARE) return [];
+  const out = [];
+  let total = 0;
+  for (const request of splitRequests(prose, config.chunkChars)) {
+    if (!hasJapanese(request)) continue;
+    if (total + request.length > config.maxChars) break;
+    out.push(request);
+    total += request.length;
+  }
+  return out;
+}

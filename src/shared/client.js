@@ -42,7 +42,7 @@ export function request({ socketPath, path, method = 'GET', json, raw, stream, t
     req.on('error', (error) => {
       const code = /** @type {NodeJS.ErrnoException} */ (error).code;
       if (code === 'ENOENT' || code === 'ECONNREFUSED') {
-        reject(new NotRunningError('E-chan is not running. Fix: pnpm start (in echan-desktop)'));
+        reject(new NotRunningError('E-chan is not running. Fix: pnpm start (in the echan clone)'));
       } else reject(error);
     });
     // Read the stream only once connected, so a caller that falls back (app not running) still

@@ -7,19 +7,17 @@ const home = '/home/u';
 describe('dataDir', () => {
   it('follows each platform convention', () => {
     expect(dataDir({ env: {}, platform: 'darwin', home })).toBe(
-      path.join(home, 'Library', 'Application Support', 'echan-desktop')
+      path.join(home, 'Library', 'Application Support', 'echan')
     );
     expect(
       dataDir({ env: { APPDATA: 'C:/Users/u/AppData/Roaming' }, platform: 'win32', home })
-    ).toBe(path.join('C:/Users/u/AppData/Roaming', 'echan-desktop'));
+    ).toBe(path.join('C:/Users/u/AppData/Roaming', 'echan'));
     expect(dataDir({ env: {}, platform: 'win32', home })).toBe(
-      path.join(home, 'AppData', 'Roaming', 'echan-desktop')
+      path.join(home, 'AppData', 'Roaming', 'echan')
     );
-    expect(dataDir({ env: {}, platform: 'linux', home })).toBe(
-      path.join(home, '.config', 'echan-desktop')
-    );
+    expect(dataDir({ env: {}, platform: 'linux', home })).toBe(path.join(home, '.config', 'echan'));
     expect(dataDir({ env: { XDG_CONFIG_HOME: '/x' }, platform: 'linux', home })).toBe(
-      path.join('/x', 'echan-desktop')
+      path.join('/x', 'echan')
     );
   });
 
