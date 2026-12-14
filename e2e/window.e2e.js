@@ -49,6 +49,8 @@ test('the window is transparent, frameless and on top, and E-chan renders', asyn
 });
 
 test('exits with an error when the control server cannot start', async () => {
+  // Named pipes have no path length limit, so this way of failing exists only on Unix.
+  test.skip(process.platform === 'win32', 'Unix socket path limit only');
   // A data folder this deep makes the socket path longer than Unix sockets allow.
   const deep = path.join(
     realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-e2e-'))),
