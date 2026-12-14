@@ -1,10 +1,10 @@
 {
   "schema": 1,
   "model": {
-    "version": "2.2",
-    "name": "echan-model-2.2.tar.gz",
-    "tag": "model-v2.2",
-    "sha256": "c56b8940c6a7dad5051b0fcdad09d0e3538947f9ca91ff1c8245bd20e83e7513",
-    "bytes": 33156862
+    "version": "2.3",
+    "name": "echan-model-2.3.tar.gz",
+    "tag": "model-v2.3",
+    "sha256": "4d9b872fd4740cee82c4ab71cf23b285825a08461bc924c8f62048bbf8bc248a",
+    "bytes": 33131672
   }
 }

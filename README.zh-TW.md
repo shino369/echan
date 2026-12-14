@@ -21,7 +21,7 @@
 - **雙層式代理程式控制** — 提供簡短的動作提示（cue）名稱（`echan cue teasing`、`echan state outfit=pop`），讓小型模型也能穩定操作；同時支援直接控制任意綁定參數、表情、動作片段或時間軸。
 - **四種獨立運作模式** — 可自由切換「語音＋桌面角色」、僅語音、僅桌面角色，或全部關閉。
 - **僅限本機的 IPC 通訊** — 使用依使用者隔離的 Unix socket（權限 0600）或 Windows 具名管線（named pipe），並以個別使用者的 `auth.token` 權杖進行驗證。不開啟 TCP 連接埠，也不依賴雲端託管服務。
-- **自訂模型與語音** — 可用 `echan fetch` 安裝指定版本的 E-chan v2.2 模型，或改用任意 [live2d-from-image](https://github.com/shino369/live2d-from-image) 的 WebGL 匯出檔與自訂參考音訊。
+- **自訂模型與語音** — 可用 `echan fetch` 安裝指定版本的 E-chan v2.3 模型，或改用任意 [live2d-from-image](https://github.com/shino369/live2d-from-image) 的 WebGL 匯出檔與自訂參考音訊。
 
 ## 系統需求
 
@@ -37,13 +37,13 @@
 ```bash
 git clone https://github.com/shino369/echan.git && cd echan
 pnpm install
-node cli/echan.js fetch          # E-chan v2.2 model (verified against assets.json)
+node cli/echan.js fetch          # E-chan v2.3 model (verified against assets.json)
 node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
 node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
 node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 ```
 
-`fetch` 會下載指定版本的 E-chan 模型發布資產（`model-v2.2`），並依 [assets.json](assets.json) 驗證其位元組大小與 SHA-256 雜湊值。此模型僅供個人非商業本機使用，詳見 [LICENSE](LICENSE)。
+`fetch` 會下載指定版本的 E-chan 模型發布資產（`model-v2.3`），並依 [assets.json](assets.json) 驗證其位元組大小與 SHA-256 雜湊值。此模型僅供個人非商業本機使用，詳見 [LICENSE](LICENSE)。
 
 <a id="bring-your-own-model-and-voice"></a>
 
@@ -157,8 +157,8 @@ pnpm test:e2e # Playwright against Electron; needs an imported model (or ECHAN_E
 ### 發布模型（維護者）
 
 ```bash
-node cli/echan.js pack-model --version 2.2 --out /tmp   # pins name, size, SHA-256 in assets.json
-gh release create model-v2.2 /tmp/echan-model-2.2.tar.gz -R shino369/echan
+node cli/echan.js pack-model --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
+gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
 ```
 
 請將更新後的 `assets.json` 隨該次發布一併提交，以確保 `fetch` 只接受該份壓縮檔。

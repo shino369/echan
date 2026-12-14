@@ -34,7 +34,7 @@ Voice internals: [docs/voice.md](docs/voice.md).
 - **Four independent modes** — run voice + avatar, voice only, avatar only, or both off.
 - **Local-only IPC** — per-user Unix socket (mode 0600) or Windows named pipe authenticated with a
   per-user `auth.token`. No TCP port and no hosted service.
-- **Bring your own model & voice** — install the pinned E-chan v2.2 model with `echan fetch`, or
+- **Bring your own model & voice** — install the pinned E-chan v2.3 model with `echan fetch`, or
   bring any [live2d-from-image](https://github.com/shino369/live2d-from-image) WebGL export and
   custom reference audio.
 
@@ -51,13 +51,13 @@ Voice internals: [docs/voice.md](docs/voice.md).
 ```bash
 git clone https://github.com/shino369/echan.git && cd echan
 pnpm install
-node cli/echan.js fetch          # E-chan v2.2 model (verified against assets.json)
+node cli/echan.js fetch          # E-chan v2.3 model (verified against assets.json)
 node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
 node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
 node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 ```
 
-`fetch` downloads the pinned E-chan model release asset (`model-v2.2`) and verifies its byte size
+`fetch` downloads the pinned E-chan model release asset (`model-v2.3`) and verifies its byte size
 and SHA-256 against [assets.json](assets.json). The model is for personal, non-commercial local use
 only; see [LICENSE](LICENSE).
 
@@ -202,8 +202,8 @@ run locally after `node cli/echan.js fetch` (or with `ECHAN_E2E_MODEL`).
 ### Releasing the model (maintainer)
 
 ```bash
-node cli/echan.js pack-model --version 2.2 --out /tmp   # pins name, size, SHA-256 in assets.json
-gh release create model-v2.2 /tmp/echan-model-2.2.tar.gz -R shino369/echan
+node cli/echan.js pack-model --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
+gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
 ```
 
 Commit `assets.json` with the release so `fetch` accepts exactly that archive.

@@ -21,7 +21,7 @@
 - **2 段階のエージェント制御** — 小規模なモデルでも安定して扱える短いキュー名（`echan cue teasing`、`echan state outfit=pop`）に加え、任意のリグパラメーター、表情、クリップ、タイムラインを直接制御できます。
 - **4 通りの独立した動作モード** — 音声＋アバター、音声のみ、アバターのみ、両方オフの 4 通りから選べます。
 - **ローカル専用の IPC** — ユーザーごとの Unix ソケット（パーミッション 0600）または Windows 名前付きパイプを使用し、ユーザーごとの `auth.token` で認証します。TCP ポートや外部ホスティングサービスは使いません。
-- **独自のモデルと音声に対応** — `echan fetch` で固定版のエーちゃん v2.2 モデルを導入できるほか、任意の [live2d-from-image](https://github.com/shino369/live2d-from-image) WebGL 書き出しデータや独自のリファレンス音声を取り込めます。
+- **独自のモデルと音声に対応** — `echan fetch` で固定版のエーちゃん v2.3 モデルを導入できるほか、任意の [live2d-from-image](https://github.com/shino369/live2d-from-image) WebGL 書き出しデータや独自のリファレンス音声を取り込めます。
 
 ## 動作要件
 
@@ -37,13 +37,13 @@
 ```bash
 git clone https://github.com/shino369/echan.git && cd echan
 pnpm install
-node cli/echan.js fetch          # E-chan v2.2 model (verified against assets.json)
+node cli/echan.js fetch          # E-chan v2.3 model (verified against assets.json)
 node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
 node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
 node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 ```
 
-`fetch` はバージョン固定のエーちゃんモデルリリースアセット（`model-v2.2`）をダウンロードし、[assets.json](assets.json) と照合してバイトサイズと SHA-256 を検証します。このモデルは個人・非商用のローカル利用に限定されます。詳細は [LICENSE](LICENSE) を参照してください。
+`fetch` はバージョン固定のエーちゃんモデルリリースアセット（`model-v2.3`）をダウンロードし、[assets.json](assets.json) と照合してバイトサイズと SHA-256 を検証します。このモデルは個人・非商用のローカル利用に限定されます。詳細は [LICENSE](LICENSE) を参照してください。
 
 <a id="bring-your-own-model-and-voice"></a>
 
@@ -157,8 +157,8 @@ pnpm test:e2e # Playwright against Electron; needs an imported model (or ECHAN_E
 ### モデルのリリース手順（メンテナー向け）
 
 ```bash
-node cli/echan.js pack-model --version 2.2 --out /tmp   # pins name, size, SHA-256 in assets.json
-gh release create model-v2.2 /tmp/echan-model-2.2.tar.gz -R shino369/echan
+node cli/echan.js pack-model --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
+gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
 ```
 
 `fetch` がそのアーカイブのみを受け入れるよう、リリースに合わせて `assets.json` をコミットしてください。

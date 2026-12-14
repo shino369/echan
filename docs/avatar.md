@@ -7,7 +7,7 @@ voice engine is in [design.md](design.md); how to use and control her is in the
 [README](../README.md) and [skills/echan/SKILL.md](../skills/echan/SKILL.md). This page is the
 reference for the rig, the app's internals, and the protocol.
 
-## 1. The rig (E-chan v2.2)
+## 1. The rig (E-chan v2.3)
 
 The model comes from a PSD2Live single-file viewer (`Echan.html`), which inlines the PSD2Live web
 player (`P2LPlayer`, WebGL 1, MIT), its WebAssembly runtime (MIT), and the rig with its textures.
