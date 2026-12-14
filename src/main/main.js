@@ -490,6 +490,9 @@ async function start() {
   // No WebRTC route around the network block.
   win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Test windows render (the suite reads her pixels) but stay invisible, so an e2e run never puts
+  // extra E-chans next to the real one; ECHAN_E2E_SHOW=1 shows them for debugging.
+  if (E2E && process.env.ECHAN_E2E_SHOW !== '1') win.setOpacity(0);
   win.once('ready-to-show', () => (E2E ? win?.showInactive() : win?.show()));
   win.on('closed', () => (win = null));
   updateMouse();
