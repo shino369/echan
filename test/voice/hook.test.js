@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
@@ -11,9 +10,9 @@ import {
   lastReplyFromAgyTranscript,
   replyOf,
 } from '../../src/voice/hook.js';
+import { fresh } from '../support.js';
 
 const config = { maxChars: 600, chunkChars: 80, port: 8199 };
-const fresh = () => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'echan-vh-')));
 /** @param {string} file @param {unknown[]} lines */
 const jsonl = (file, lines) =>
   fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
@@ -94,34 +93,16 @@ describe('replyOf', () => {
 
 describe('lastReplyFromAgyTranscript', () => {
   test('should return the last final PLANNER_RESPONSE and skip tool-calling steps', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-agy-t-'));
-    try {
-      const compact = path.join(dir, 'transcript.jsonl');
-      const full = path.join(dir, 'transcript_full.jsonl');
-      fs.writeFileSync(
-        compact,
-        `${JSON.stringify({ type: 'PLANNER_RESPONSE', content: 'short' })}\n`
-      );
-      fs.writeFileSync(
-        full,
-        [
-          JSON.stringify({
-            type: 'PLANNER_RESPONSE',
-            content: '進捗だよ',
-            tool_calls: [{ name: 'run_command' }],
-          }),
-          JSON.stringify({ type: 'PLANNER_RESPONSE', content: japanese }),
-          JSON.stringify({
-            type: 'PLANNER_RESPONSE',
-            content: '途中経過',
-            tool_calls: [{ name: 'read_file' }],
-          }),
-        ].join('\n') + '\n'
-      );
-      expect(lastReplyFromAgyTranscript(compact)).toBe(japanese);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = fresh();
+    const compact = path.join(dir, 'transcript.jsonl');
+    const full = path.join(dir, 'transcript_full.jsonl');
+    jsonl(compact, [{ type: 'PLANNER_RESPONSE', content: 'short' }]);
+    jsonl(full, [
+      { type: 'PLANNER_RESPONSE', content: '進捗だよ', tool_calls: [{ name: 'run_command' }] },
+      { type: 'PLANNER_RESPONSE', content: japanese },
+      { type: 'PLANNER_RESPONSE', content: '途中経過', tool_calls: [{ name: 'read_file' }] },
+    ]);
+    expect(lastReplyFromAgyTranscript(compact)).toBe(japanese);
   });
 });
 
@@ -184,161 +165,127 @@ describe('handleStop', () => {
 
 describe('progress transcripts', () => {
   test('should extract the newest tool-calling PLANNER_RESPONSE with step id from agy transcript', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-agy-prog-'));
-    try {
-      const compact = path.join(dir, 'transcript.jsonl');
-      const full = path.join(dir, 'transcript_full.jsonl');
-      fs.writeFileSync(compact, '');
-      fs.writeFileSync(
-        full,
-        [
-          JSON.stringify({
-            type: 'PLANNER_RESPONSE',
-            step_index: 10,
-            content: '最初の進捗だよ。',
-            tool_calls: [{ name: 'read_file' }],
-          }),
-          JSON.stringify({
-            type: 'PLANNER_RESPONSE',
-            step_index: 12,
-            content: 'テストを回してるよ♡',
-            tool_calls: [{ name: 'run_command' }],
-          }),
-          JSON.stringify({
-            type: 'PLANNER_RESPONSE',
-            step_index: 14,
-            content: '最終返答だよ。',
-          }),
-        ].join('\n') + '\n'
-      );
-      expect(lastProgressFromAgyTranscript(compact)).toEqual({
-        id: 'step:12',
-        text: 'テストを回してるよ♡',
-      });
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = fresh();
+    const compact = path.join(dir, 'transcript.jsonl');
+    const full = path.join(dir, 'transcript_full.jsonl');
+    fs.writeFileSync(compact, '');
+    jsonl(full, [
+      {
+        type: 'PLANNER_RESPONSE',
+        step_index: 10,
+        content: '最初の進捗だよ。',
+        tool_calls: [{ name: 'read_file' }],
+      },
+      {
+        type: 'PLANNER_RESPONSE',
+        step_index: 12,
+        content: 'テストを回してるよ♡',
+        tool_calls: [{ name: 'run_command' }],
+      },
+      { type: 'PLANNER_RESPONSE', step_index: 14, content: '最終返答だよ。' },
+    ]);
+    expect(lastProgressFromAgyTranscript(compact)).toEqual({
+      id: 'step:12',
+      text: 'テストを回してるよ♡',
+    });
   });
 
   test('should keep block order in a packed text and tool_use entry', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-claude-prog-'));
-    try {
-      const file = path.join(dir, 'session.jsonl');
-      fs.writeFileSync(
-        file,
-        JSON.stringify({
-          type: 'assistant',
-          uuid: 'u-1',
-          message: {
-            content: [
-              { type: 'text', text: 'コードを確認するね。' },
-              { type: 'text', text: 'テストも回すよ。' },
-              { type: 'tool_use', name: 'Read' },
-            ],
-          },
-        }) + '\n'
-      );
-      expect(lastProgressFromClaudeTranscript(file)).toEqual({
-        id: 'uuid:u-1',
-        text: 'コードを確認するね。\nテストも回すよ。',
-      });
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = fresh();
+    const file = path.join(dir, 'session.jsonl');
+    jsonl(file, [
+      {
+        type: 'assistant',
+        uuid: 'u-1',
+        message: {
+          content: [
+            { type: 'text', text: 'コードを確認するね。' },
+            { type: 'text', text: 'テストも回すよ。' },
+            { type: 'tool_use', name: 'Read' },
+          ],
+        },
+      },
+    ]);
+    expect(lastProgressFromClaudeTranscript(file)).toEqual({
+      id: 'uuid:u-1',
+      text: 'コードを確認するね。\nテストも回すよ。',
+    });
   });
 
   test('should join text and tool_use entries split by message id into one progress note', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-claude-split-'));
-    try {
-      const file = path.join(dir, 'session.jsonl');
-      fs.writeFileSync(
-        file,
-        [
-          {
-            type: 'assistant',
-            uuid: 'u-1',
-            message: {
-              id: 'm-1',
-              content: [{ type: 'text', text: 'コードを確認するね。' }],
-            },
-          },
-          {
-            type: 'assistant',
-            uuid: 'u-2',
-            message: {
-              id: 'm-1',
-              content: [{ type: 'tool_use', name: 'Read' }],
-            },
-          },
-          {
-            type: 'assistant',
-            uuid: 'u-3',
-            message: {
-              id: 'm-1',
-              content: [{ type: 'tool_use', name: 'Bash' }],
-            },
-          },
-        ]
-          .map((entry) => JSON.stringify(entry))
-          .join('\n') + '\n'
-      );
-      expect(lastProgressFromClaudeTranscript(file)).toEqual({
-        id: 'uuid:u-1',
-        text: 'コードを確認するね。',
-      });
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = fresh();
+    const file = path.join(dir, 'session.jsonl');
+    jsonl(file, [
+      {
+        type: 'assistant',
+        uuid: 'u-1',
+        message: {
+          id: 'm-1',
+          content: [{ type: 'text', text: 'コードを確認するね。' }],
+        },
+      },
+      {
+        type: 'assistant',
+        uuid: 'u-2',
+        message: {
+          id: 'm-1',
+          content: [{ type: 'tool_use', name: 'Read' }],
+        },
+      },
+      {
+        type: 'assistant',
+        uuid: 'u-3',
+        message: {
+          id: 'm-1',
+          content: [{ type: 'tool_use', name: 'Bash' }],
+        },
+      },
+    ]);
+    expect(lastProgressFromClaudeTranscript(file)).toEqual({
+      id: 'uuid:u-1',
+      text: 'コードを確認するね。',
+    });
   });
 
   test('should stay silent when the newest message has no progress text', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-claude-stale-'));
-    try {
-      const file = path.join(dir, 'session.jsonl');
-      fs.writeFileSync(
-        file,
-        [
-          {
-            type: 'assistant',
-            uuid: 'u-1',
-            message: {
-              id: 'm-1',
-              content: [{ type: 'text', text: '前のターンの進捗メモ' }],
-            },
-          },
-          {
-            type: 'assistant',
-            uuid: 'u-2',
-            message: {
-              id: 'm-1',
-              content: [{ type: 'tool_use', name: 'Read' }],
-            },
-          },
-          { type: 'user', message: { content: 'next prompt' } },
-          {
-            type: 'assistant',
-            uuid: 'u-3',
-            message: {
-              id: 'm-2',
-              content: [{ type: 'text', text: '完了したよ' }],
-            },
-          },
-          {
-            type: 'assistant',
-            uuid: 'u-4',
-            message: {
-              id: 'm-3',
-              content: [{ type: 'tool_use', name: 'Bash' }],
-            },
-          },
-        ]
-          .map((entry) => JSON.stringify(entry))
-          .join('\n') + '\n'
-      );
-      expect(lastProgressFromClaudeTranscript(file)).toBeNull();
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    const dir = fresh();
+    const file = path.join(dir, 'session.jsonl');
+    jsonl(file, [
+      {
+        type: 'assistant',
+        uuid: 'u-1',
+        message: {
+          id: 'm-1',
+          content: [{ type: 'text', text: '前のターンの進捗メモ' }],
+        },
+      },
+      {
+        type: 'assistant',
+        uuid: 'u-2',
+        message: {
+          id: 'm-1',
+          content: [{ type: 'tool_use', name: 'Read' }],
+        },
+      },
+      { type: 'user', message: { content: 'next prompt' } },
+      {
+        type: 'assistant',
+        uuid: 'u-3',
+        message: {
+          id: 'm-2',
+          content: [{ type: 'text', text: '完了したよ' }],
+        },
+      },
+      {
+        type: 'assistant',
+        uuid: 'u-4',
+        message: {
+          id: 'm-3',
+          content: [{ type: 'tool_use', name: 'Bash' }],
+        },
+      },
+    ]);
+    expect(lastProgressFromClaudeTranscript(file)).toBeNull();
   });
 });
 
