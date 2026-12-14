@@ -1,0 +1,119 @@
+// `echan install` / `echan uninstall`: writes or removes echan's hook entries and skill copy for
+// each chosen CLI at one scope. Every file it changes is backed up first (`<file>.echan-backup-
+// <time>`); a file that is not valid JSON is left alone and reported.
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { addAgy, addClaude, hookCommand, withoutAgy, withoutClaude } from './hooks.js';
+import { target } from './targets.js';
+
+/** The file inside a skill folder that says echan put it there. */
+export const SKILL_MARK = '.echan-install';
+
+/**
+ * @typedef {import('./targets.js').Harness} Harness
+ * @typedef {import('./targets.js').Scope} Scope
+ * @typedef {{
+ *   harness: Harness, refused?: string, hooksFile?: string, changed?: boolean, backup?: string,
+ *   skill?: string, note?: string,
+ * }} Result
+ * @typedef {{
+ *   clone: string, harnesses: Harness[], scope: Scope, project: string,
+ *   home?: string, env?: NodeJS.ProcessEnv, now?: () => Date,
+ * }} Options
+ */
+
+/** @param {string} file @returns {{ ok: true, json: unknown } | { ok: false, error: string }} */
+function readConfig(file) {
+  if (!existsSync(file)) return { ok: true, json: {} };
+  try {
+    return { ok: true, json: JSON.parse(readFileSync(file, 'utf8')) };
+  } catch (error) {
+    return {
+      ok: false,
+      error: `${file} is not valid JSON (${/** @type {Error} */ (error).message})`,
+    };
+  }
+}
+
+/** @param {Date} date */
+const stamp = (date) => date.toISOString().replace(/[:.]/g, '-');
+
+/**
+ * Writes [next] when it differs from what is there, after a backup.
+ * @param {string} file @param {unknown} before @param {unknown} next @param {Date} now
+ */
+function save(file, before, next, now) {
+  const text = JSON.stringify(next, null, 2) + '\n';
+  if (existsSync(file) && JSON.stringify(before) === JSON.stringify(next))
+    return { changed: false };
+  /** @type {string | undefined} */
+  let backup;
+  if (existsSync(file)) {
+    backup = `${file}.echan-backup-${stamp(now)}`;
+    writeFileSync(backup, readFileSync(file));
+  }
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, text);
+  return { changed: true, ...(backup && { backup }) };
+}
+
+/**
+ * Copies skills/echan into [dir], unless a folder that echan did not make is already there.
+ * @param {string} clone @param {string} dir @returns {string} what happened
+ */
+function copySkill(clone, dir) {
+  if (existsSync(dir) && !existsSync(path.join(dir, SKILL_MARK))) {
+    return `kept ${dir} (not made by echan)`;
+  }
+  rmSync(dir, { recursive: true, force: true });
+  cpSync(path.join(clone, 'skills', 'echan'), dir, { recursive: true });
+  writeFileSync(path.join(dir, SKILL_MARK), JSON.stringify({ clone }) + '\n');
+  return `copied to ${dir}`;
+}
+
+/** @param {Options} options @returns {Result[]} */
+export function install({ clone, harnesses, scope, project, home, env, now = () => new Date() }) {
+  return harnesses.map((harness) => {
+    const t = target(harness, scope, { project, home, env });
+    if ('refused' in t) return { harness, refused: t.refused };
+    const current = readConfig(t.hooksFile);
+    if (!current.ok) return { harness, refused: current.error };
+    const entries = /** @type {const} */ (['stop', 'post_tool', 'pre_tool']).map((event) => ({
+      event,
+      name: t.events[event],
+      command: hookCommand(clone, harness, event),
+    }));
+    const next =
+      t.format === 'agy'
+        ? addAgy(withoutAgy(current.json).config, entries)
+        : addClaude(withoutClaude(current.json).config, entries);
+    return {
+      harness,
+      hooksFile: t.hooksFile,
+      ...save(t.hooksFile, current.json, next, now()),
+      skill: copySkill(clone, t.skillDir),
+      ...(t.note && { note: t.note }),
+    };
+  });
+}
+
+/** @param {Omit<Options, 'clone'>} options @returns {Result[]} */
+export function uninstall({ harnesses, scope, project, home, env, now = () => new Date() }) {
+  return harnesses.map((harness) => {
+    const t = target(harness, scope, { project, home, env });
+    if ('refused' in t) return { harness, refused: t.refused };
+    /** @type {Result} */
+    const result = { harness, hooksFile: t.hooksFile, changed: false };
+    if (existsSync(t.hooksFile)) {
+      const current = readConfig(t.hooksFile);
+      if (!current.ok) return { harness, refused: current.error };
+      const { config, removed } = (t.format === 'agy' ? withoutAgy : withoutClaude)(current.json);
+      if (removed > 0) Object.assign(result, save(t.hooksFile, current.json, config, now()));
+    }
+    if (existsSync(path.join(t.skillDir, SKILL_MARK))) {
+      rmSync(t.skillDir, { recursive: true, force: true });
+      result.skill = `removed ${t.skillDir}`;
+    }
+    return result;
+  });
+}

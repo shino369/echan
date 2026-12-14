@@ -1,0 +1,173 @@
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { main } from '../cli/echan.js';
+import { setup } from '../cli/setup.js';
+
+const fresh = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-ci-')));
+
+/** @param {Record<string, unknown>} [over] */
+function io(over = {}) {
+  const home = fresh();
+  const cwd = fresh();
+  /** @type {string[]} */
+  const out = [];
+  /** @type {string[]} */
+  const err = [];
+  return {
+    home,
+    cwd,
+    out,
+    err,
+    deps: /** @type {any} */ ({
+      out: (/** @type {string} */ s) => out.push(s),
+      err: (/** @type {string} */ s) => err.push(s),
+      home,
+      cwd,
+      env: {},
+      root: path.resolve('.'),
+      installFile: path.join(home, 'install.json'),
+      ...over,
+    }),
+  };
+}
+
+describe('echan install', () => {
+  it('installs for the CLIs it finds, at the scope given', async () => {
+    const t = io();
+    mkdirSync(path.join(t.home, '.claude'));
+    mkdirSync(path.join(t.home, '.codex'));
+    expect(await main(['install', '--scope', 'global'], t.deps)).toBe(0);
+    expect(t.out[0]).toMatch(/^claude: .*\.claude\/settings\.json updated; skill copied to /);
+    expect(t.out[1]).toMatch(/^codex: .*hooks\.json updated/);
+    expect(t.out[2]).toMatch(/\/hooks/);
+    expect(JSON.parse(readFileSync(t.deps.installFile, 'utf8')).clone).toBe(path.resolve('.'));
+    t.out.length = 0;
+    expect(await main(['install', '--scope', 'global'], t.deps)).toBe(0);
+    expect(t.out[0]).toMatch(/settings\.json unchanged/);
+  });
+
+  it('asks for the scope when it is not given, and names the project', async () => {
+    const t = io();
+    const ask = vi.fn(async () => 'Project');
+    expect(await main(['install', '--harness', 'claude,agy'], { ...t.deps, ask })).toBe(0);
+    expect(/** @type {any} */ (ask).mock.calls[0][0]).toContain(`only ${t.cwd} (project)`);
+    expect(readFileSync(path.join(t.cwd, '.claude', 'settings.local.json'), 'utf8')).toContain(
+      '--event stop'
+    );
+    const g = io();
+    mkdirSync(path.join(g.home, '.gemini'));
+    expect(await main(['install'], { ...g.deps, ask: async () => 'g' })).toBe(1);
+    expect(g.out[0]).toMatch(/^agy: skipped: .*project scope/);
+    expect(
+      await main(['install', '--harness', 'claude'], { ...g.deps, ask: async () => 'maybe' })
+    ).toBe(2);
+  });
+
+  it('backs up a changed file and reports it', async () => {
+    const t = io();
+    const settings = path.join(t.cwd, '.claude', 'settings.local.json');
+    mkdirSync(path.dirname(settings), { recursive: true });
+    writeFileSync(settings, '{"permissions":{}}');
+    await main(['install', '--harness', 'claude', '--scope', 'project'], t.deps);
+    expect(t.out[0]).toMatch(/updated \(backup: .*settings\.local\.json\.echan-backup-/);
+  });
+
+  it('refuses usage errors and the kyoten path', async () => {
+    const t = io();
+    expect(await main(['install', '--harness', 'vim', '--scope', 'global'], t.deps)).toBe(2);
+    expect(await main(['install', '--scope', 'global'], t.deps)).toBe(2);
+    expect(t.err.at(-1)).toMatch(/no agent CLI found/);
+    expect(await main(['install', '--harness', 'claude'], t.deps)).toBe(2);
+    expect(t.err.at(-1)).toMatch(/pass --scope/);
+    expect(await main(['install', '--harness', 'claude', '--scope', 'everywhere'], t.deps)).toBe(2);
+    expect(await main(['install'], { ...t.deps, env: { ECHAN_VIA_KYOTEN: '1' } })).toBe(1);
+    expect(t.err.at(-1)).toMatch(/kyoten already runs the echan hook/);
+  });
+
+  it('notes dsh without failing', async () => {
+    const t = io();
+    expect(await main(['install', '--harness', 'dsh', '--scope', 'global'], t.deps)).toBe(0);
+    expect(t.out[0]).toMatch(/^dsh: skipped: .*bridge/);
+  });
+});
+
+describe('echan uninstall', () => {
+  it('removes what install added', async () => {
+    const t = io();
+    await main(['install', '--harness', 'codex', '--scope', 'project'], t.deps);
+    t.out.length = 0;
+    expect(await main(['uninstall', '--harness', 'codex', '--scope', 'project'], t.deps)).toBe(0);
+    expect(t.out[0]).toMatch(/^codex: .*hooks\.json updated .*; skill removed /);
+    expect(JSON.parse(readFileSync(path.join(t.cwd, '.codex', 'hooks.json'), 'utf8'))).toEqual({});
+    const ask = vi.fn(async () => 'global');
+    expect(await main(['uninstall', '--harness', 'claude'], { ...t.deps, ask })).toBe(0);
+    expect(/** @type {any} */ (ask).mock.calls[0][0]).toMatch(/^Uninstall from/);
+    expect(t.out.at(-1)).toMatch(/unchanged$/);
+  });
+});
+
+describe('echan setup', () => {
+  it('records the clone, copies a voice config, and lists checks with fixes', async () => {
+    const root = fresh();
+    mkdirSync(path.join(root, 'src', 'voice'), { recursive: true });
+    const voice = path.join(root, 'kyoten-voice.json');
+    writeFileSync(voice, '{"voice":"echan-calm"}');
+    const t = io({
+      root,
+      setupOptions: {
+        has: () => false,
+        resolve: () => 'x',
+        nodeVersion: '24.1.0',
+        speech: () => '/nowhere/speech',
+      },
+    });
+    expect(await main(['setup', '--voice-config', voice], t.deps)).toBe(0);
+    expect(readFileSync(path.join(root, 'src', 'voice', 'config.json'), 'utf8')).toBe(
+      '{"voice":"echan-calm"}'
+    );
+    expect(t.out).toContain('✓ Node.js 24 or later: found 24.1.0');
+    expect(t.out.find((l) => l.startsWith('✗ ffplay'))).toMatch(/Fix: brew install ffmpeg/);
+    expect(t.out.find((l) => l.startsWith('✗ voice engine'))).toMatch(/docs\/voice\.md/);
+    expect(t.out.at(-1)).toMatch(/^Next:/);
+    t.out.length = 0;
+    await main(['setup', '--voice-config', voice], t.deps);
+    expect(t.out[1]).toMatch(/^kept .*config\.json/);
+  });
+
+  it('fails when Node or the dependencies are missing', () => {
+    const root = fresh();
+    const { checks } = setup({
+      root,
+      installFile: path.join(root, 'install.json'),
+      modelDir: root,
+      nodeVersion: '20.0.0',
+      has: (cmd) => cmd === 'speech',
+      resolve: () => {
+        throw new Error('not found');
+      },
+    });
+    expect(checks.filter((c) => !c.ok).map((c) => c.name)).toEqual([
+      'Node.js 24 or later',
+      'dependencies',
+      'avatar model',
+      'ffplay (voice without the avatar)',
+    ]);
+  });
+
+  it('exits 1 when a required check fails', async () => {
+    const t = io({
+      root: fresh(),
+      setupOptions: { nodeVersion: '18.0.0', has: () => true, resolve: () => 'x' },
+    });
+    expect(await main(['setup'], t.deps)).toBe(1);
+  });
+
+  it('uses the real checks by default', () => {
+    const root = fresh();
+    const { checks } = setup({ root, installFile: path.join(root, 'i.json'), modelDir: root });
+    expect(checks[0].ok).toBe(true);
+    expect(checks[1].ok).toBe(true);
+  });
+});

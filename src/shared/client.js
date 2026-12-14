@@ -62,7 +62,6 @@ export function request({
         if (socket.connecting) socket.once('connect', () => stream.pipe(req));
         else stream.pipe(req);
       });
-    }
-    else req.end(body);
+    } else req.end(body);
   });
 }

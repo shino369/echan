@@ -80,12 +80,34 @@ time: a new reply stops the one playing. `node cli/echan.js daemon status` shows
 settings are kyoten-voice's, in `src/voice/config.json` (git-ignored); see
 [docs/voice.md](docs/voice.md).
 
+## Agent CLIs (from the clone)
+
+```bash
+node cli/echan.js setup                   # checks, with a Fix line for anything missing
+node cli/echan.js install                 # asks: global (every project) or this project
+node cli/echan.js install --harness claude,codex --scope global
+node cli/echan.js uninstall --scope global
+```
+
+| CLI         | Global                                        | Project                                                     |
+| ----------- | --------------------------------------------- | ----------------------------------------------------------- |
+| Claude Code | `~/.claude/settings.json`, `~/.claude/skills` | `.claude/settings.local.json`, `.claude/skills`             |
+| Codex       | `$CODEX_HOME/hooks.json`, `skills`            | `.codex/hooks.json`, `.agents/skills` (trust with `/hooks`) |
+| agy         | not offered yet                               | `.agents/hooks.json`, `.agents/skills`                      |
+| dsh         | through your Claude hooks bridge              | same                                                        |
+
+Every file install changes is backed up first (`<file>.echan-backup-<time>`), a file that is not
+valid JSON is left alone, and uninstall removes only echan's own entries and skill copy.
+
 ## kyoten hook and skill
 
 ```bash
-pnpm plugin add --dir <echan> --hook echan --skill echan
-node <echan>/cli/echan.js voice on    # once from the clone: records it for the copied hook
+pnpm plugin add --url shino369/echan --hook echan --skill echan   # or --dir <echan>
+pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
+pnpm plugin run echan voice on              # and/or avatar on
 ```
+
+kyoten wires the hook into its CLIs itself, so `install` refuses on this path.
 
 The hook is silent and fail-open, and returns in about 60 ms. The skill teaches agents the avatar
 commands, run as `pnpm plugin run echan <command>`.

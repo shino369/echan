@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // echan: the one client for the E-chan desktop app. Hooks, kyoten-voice, and agents all use it.
 import { spawn as nodeSpawn } from 'node:child_process';
-import { realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, realpathSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import path from 'node:path';
@@ -15,6 +16,10 @@ import {
 } from '../src/shared/paths.js';
 import { setSwitch } from '../src/shared/settings.js';
 import { startApp } from '../src/daemon/app.js';
+import { install, uninstall } from '../install/index.js';
+import { HARNESSES } from '../install/targets.js';
+import { setup } from './setup.js';
+import { loadConfig } from '../src/voice/config.js';
 import { saveJson } from '../src/shared/store.js';
 import { importViewer } from '../src/tools/import-viewer.js';
 
@@ -52,6 +57,13 @@ out of it, such as the kyoten plugin)
   daemon status|stop              The background process that speaks: show it, or stop it
 
 Setup
+  setup [--voice-config <kyoten-voice config.json>]
+                                  Record this clone, check what each mode needs (with Fix lines)
+  install [--harness claude,codex,agy,dsh] [--scope global|project] [--project <dir>]
+                                  Add the echan hook and skill to each CLI (asks for the scope;
+                                  every changed file is backed up first)
+  uninstall [--harness …] [--scope …] [--project <dir>]
+                                  Remove exactly what install added
   import <viewer.html> [--model3 <model3.json>] [--out <dir>] [--force]
       Extract a live2d-from-image single-file viewer into the app's model folder
 
@@ -63,7 +75,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  * @typedef {{
  *   out: (s: string) => void, err: (s: string) => void,
  *   settingsFile?: string, installFile?: string, daemonSocket?: string, root?: string,
- *   startApp?: () => void,
+ *   startApp?: () => void, home?: string, cwd?: string, env?: NodeJS.ProcessEnv,
+ *   ask?: (question: string) => Promise<string>, setupOptions?: Partial<import('./setup.js').SetupOptions>,
  *   importViewer?: typeof importViewer, request?: typeof request, socketPath?: string,
  *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void,
  *   spawn?: typeof nodeSpawn
@@ -274,6 +287,120 @@ async function runVoice(args, deps) {
   return voiceCli([sub], deps);
 }
 
+/**
+ * The CLIs that look installed: a config folder in the home folder.
+ * @param {string} home @param {NodeJS.ProcessEnv} env
+ * @returns {import('../install/targets.js').Harness[]}
+ */
+function detectHarnesses(home, env) {
+  return /** @type {const} */ (['claude', 'codex', 'agy']).filter((h) =>
+    existsSync(
+      h === 'claude'
+        ? path.join(home, '.claude')
+        : h === 'codex'
+          ? (env.CODEX_HOME ?? path.join(home, '.codex'))
+          : path.join(home, '.gemini')
+    )
+  );
+}
+
+/** @param {string[]} args @param {Deps} deps @param {'install' | 'uninstall'} mode */
+async function runInstall(args, deps, mode) {
+  /* c8 ignore next -- the real environment */
+  const env = deps.env ?? process.env;
+  if (env.ECHAN_VIA_KYOTEN === '1') {
+    deps.err(
+      `Error: kyoten already runs the echan hook for every CLI it manages.\nFix: run ${mode} from the clone only for CLIs outside kyoten (node <clone>/cli/echan.js ${mode})`
+    );
+    return 1;
+  }
+  const { values } = parseArgs({
+    args,
+    options: {
+      harness: { type: 'string' },
+      scope: { type: 'string' },
+      project: { type: 'string' },
+    },
+  });
+  /* c8 ignore next 2 -- the real home and folder */
+  const home = deps.home ?? os.homedir();
+  const cwd = deps.cwd ?? process.cwd();
+  const harnesses = values.harness
+    ? values.harness.split(',').map((h) => h.trim())
+    : detectHarnesses(home, env);
+  for (const h of harnesses) {
+    if (!HARNESSES.includes(/** @type {any} */ (h)))
+      throw new UsageError(`unknown harness "${h}" (claude, codex, agy, dsh)`);
+  }
+  if (harnesses.length === 0) {
+    throw new UsageError('no agent CLI found in your home folder; pass --harness claude,codex,agy');
+  }
+  let scope = values.scope;
+  if (scope === undefined) {
+    if (!deps.ask) throw new UsageError('pass --scope global or --scope project');
+    const project = path.resolve(values.project ?? cwd);
+    const answer = (
+      await deps.ask(
+        `${mode === 'install' ? 'Install for' : 'Uninstall from'} every project (global) or only ${project} (project)? [global/project] `
+      )
+    )
+      .trim()
+      .toLowerCase();
+    scope = answer.startsWith('g') ? 'global' : answer.startsWith('p') ? 'project' : undefined;
+    if (!scope) throw new UsageError(`expected global or project, got "${answer}"`);
+  }
+  if (scope !== 'global' && scope !== 'project') {
+    throw new UsageError(`--scope is global or project, got "${scope}"`);
+  }
+  const options = {
+    harnesses: /** @type {import('../install/targets.js').Harness[]} */ (harnesses),
+    scope: /** @type {'global' | 'project'} */ (scope),
+    project: path.resolve(values.project ?? cwd),
+    home,
+    env,
+  };
+  const root = deps.root ?? ROOT;
+  if (mode === 'install') saveJson(deps.installFile ?? installPath(), { schema: 1, clone: root });
+  const results = mode === 'install' ? install({ ...options, clone: root }) : uninstall(options);
+  let failed = false;
+  for (const r of results) {
+    if (r.refused) {
+      deps.out(`${r.harness}: skipped: ${r.refused}`);
+      failed ||= r.harness !== 'dsh';
+      continue;
+    }
+    const file = r.changed
+      ? `${r.hooksFile} updated${r.backup ? ` (backup: ${r.backup})` : ''}`
+      : `${r.hooksFile} unchanged`;
+    deps.out(`${r.harness}: ${file}${r.skill ? `; skill ${r.skill}` : ''}`);
+    if (r.note) deps.out(`  ${r.note}`);
+  }
+  return failed ? 1 : 0;
+}
+
+/** @param {string[]} args @param {Deps} deps */
+async function runSetup(args, deps) {
+  const { values } = parseArgs({ args, options: { 'voice-config': { type: 'string' } } });
+  const root = deps.root ?? ROOT;
+  const { checks, notes } = setup({
+    root,
+    installFile: deps.installFile ?? installPath(),
+    modelDir: modelDir(),
+    // After a copied voice config, so its "speech" path counts.
+    speech: () => loadConfig(path.join(root, 'src', 'voice')).speech,
+    ...(values['voice-config'] && { voiceConfig: path.resolve(values['voice-config']) }),
+    ...deps.setupOptions,
+  });
+  for (const note of notes) deps.out(note);
+  for (const c of checks) {
+    deps.out(`${c.ok ? '✓' : '✗'} ${c.name}: ${c.detail}${c.ok ? '' : `\n  Fix: ${c.fix}`}`);
+  }
+  deps.out(
+    'Next: node cli/echan.js voice on and/or avatar on, then node cli/echan.js install (or the kyoten plugin)'
+  );
+  return checks.some((c) => c.required && !c.ok) ? 1 : 0;
+}
+
 /** @param {string[]} args @param {Deps} deps */
 async function runAvatar(args, deps) {
   const [sub] = args;
@@ -391,6 +518,9 @@ export async function main(argv, deps = { out: console.log, err: console.error }
     ...QUERIES,
     import: runImport,
     avatar: runAvatar,
+    install: (args, d) => runInstall(args, d, 'install'),
+    uninstall: (args, d) => runInstall(args, d, 'uninstall'),
+    setup: runSetup,
     voice: runVoice,
     daemon: runDaemon,
     help: async (_args, d) => (d.out(USAGE), 0),
@@ -423,6 +553,20 @@ export async function main(argv, deps = { out: console.log, err: console.error }
 /* c8 ignore start -- process entry point */
 const invoked = process.argv[1] && realpathSync(process.argv[1]);
 if (invoked === fileURLToPath(import.meta.url)) {
-  process.exitCode = await main(process.argv.slice(2));
+  /** @param {string} question */
+  const ask = async (question) => {
+    const { createInterface } = await import('node:readline/promises');
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      return await rl.question(question);
+    } finally {
+      rl.close();
+    }
+  };
+  process.exitCode = await main(process.argv.slice(2), {
+    out: console.log,
+    err: console.error,
+    ...(process.stdin.isTTY && { ask }),
+  });
 }
 /* c8 ignore stop */

@@ -1,0 +1,157 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { install, SKILL_MARK, uninstall } from '../../install/index.js';
+import { target } from '../../install/targets.js';
+
+const CLONE = path.resolve('.');
+const fresh = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-inst-')));
+const read = (/** @type {string} */ f) => JSON.parse(readFileSync(f, 'utf8'));
+const now = () => new Date('2026-12-14T10:00:00.000Z');
+
+function setup() {
+  const home = fresh();
+  const project = fresh();
+  return { home, project, base: { clone: CLONE, home, project, env: {}, now } };
+}
+
+describe('targets', () => {
+  it('name the P0-checked files per CLI and scope', () => {
+    const ctx = { project: '/p', home: '/h', env: {} };
+    expect(target('claude', 'global', ctx)).toMatchObject({
+      hooksFile: '/h/.claude/settings.json',
+      skillDir: '/h/.claude/skills/echan',
+    });
+    expect(target('claude', 'project', ctx)).toMatchObject({
+      hooksFile: '/p/.claude/settings.local.json',
+    });
+    expect(target('codex', 'global', ctx)).toMatchObject({
+      hooksFile: '/h/.codex/hooks.json',
+      skillDir: '/h/.codex/skills/echan',
+    });
+    expect(target('codex', 'global', { ...ctx, env: { CODEX_HOME: '/c' } })).toMatchObject({
+      hooksFile: '/c/hooks.json',
+    });
+    expect(target('codex', 'project', ctx)).toMatchObject({
+      hooksFile: '/p/.codex/hooks.json',
+      skillDir: '/p/.agents/skills/echan',
+    });
+    expect(target('agy', 'project', ctx)).toMatchObject({
+      format: 'agy',
+      hooksFile: '/p/.agents/hooks.json',
+    });
+    expect(target('agy', 'global', ctx)).toHaveProperty('refused');
+    expect(target('dsh', 'global', ctx)).toHaveProperty('refused', expect.stringMatching(/bridge/));
+  });
+});
+
+describe('install and uninstall', () => {
+  it('install Claude Code globally: hooks, skill copy, and a backup of the old settings', () => {
+    const { home, base } = setup();
+    const settings = path.join(home, '.claude', 'settings.json');
+    mkdirSync(path.dirname(settings), { recursive: true });
+    writeFileSync(
+      settings,
+      JSON.stringify({
+        model: 'opus',
+        hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node mine.js' }] }] },
+      })
+    );
+    const [result] = install({ ...base, harnesses: ['claude'], scope: 'global' });
+    expect(result).toMatchObject({ harness: 'claude', changed: true, hooksFile: settings });
+    expect(result.backup).toBe(`${settings}.echan-backup-2026-12-14T10-00-00-000Z`);
+    expect(read(/** @type {string} */ (result.backup)).model).toBe('opus');
+    const next = read(settings);
+    expect(next.model).toBe('opus');
+    expect(next.hooks.Stop).toHaveLength(2);
+    expect(next.hooks.Stop[1].hooks[0].command).toBe(
+      `node "${path.join(CLONE, 'hooks', 'echan', 'hook.js')}" --harness claude --event stop`
+    );
+    expect(Object.keys(next.hooks)).toEqual(['Stop', 'PostToolUse', 'PreToolUse']);
+    const skill = path.join(home, '.claude', 'skills', 'echan');
+    expect(readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toMatch(/^---\nname: echan\n/);
+    expect(read(path.join(skill, SKILL_MARK))).toEqual({ clone: CLONE });
+  });
+
+  it('is idempotent: a second install changes nothing and makes no backup', () => {
+    const { home, base } = setup();
+    install({ ...base, harnesses: ['claude'], scope: 'global' });
+    const [again] = install({ ...base, harnesses: ['claude'], scope: 'global' });
+    expect(again.changed).toBe(false);
+    expect(readdirSync(path.join(home, '.claude')).filter((f) => f.includes('backup'))).toEqual([]);
+  });
+
+  it('install Codex and agy in a project with the trust note', () => {
+    const { project, base } = setup();
+    const results = install({ ...base, harnesses: ['codex', 'agy', 'dsh'], scope: 'project' });
+    expect(results[0]).toMatchObject({
+      harness: 'codex',
+      changed: true,
+      note: expect.stringMatching(/\/hooks/),
+    });
+    expect(read(path.join(project, '.codex', 'hooks.json')).hooks.PostToolUse).toHaveLength(1);
+    expect(
+      read(path.join(project, '.agents', 'hooks.json')).echan.PostInvocation[0].command
+    ).toMatch(/--harness agy --event post_tool$/);
+    expect(existsSync(path.join(project, '.agents', 'skills', 'echan', 'SKILL.md'))).toBe(true);
+    expect(results[2]).toMatchObject({ harness: 'dsh', refused: expect.any(String) });
+  });
+
+  it('leaves invalid JSON and foreign skill folders alone', () => {
+    const { home, base } = setup();
+    const settings = path.join(home, '.claude', 'settings.json');
+    mkdirSync(path.join(home, '.claude', 'skills', 'echan'), { recursive: true });
+    writeFileSync(settings, '{ broken');
+    const [broken] = install({ ...base, harnesses: ['claude'], scope: 'global' });
+    expect(broken.refused).toMatch(/not valid JSON/);
+    writeFileSync(settings, '{}');
+    const [ok] = install({ ...base, harnesses: ['claude'], scope: 'global' });
+    expect(ok.skill).toMatch(/^kept .* \(not made by echan\)$/);
+    writeFileSync(settings, '{ broken');
+    expect(uninstall({ ...base, harnesses: ['claude'], scope: 'global' })[0].refused).toMatch(
+      /JSON/
+    );
+  });
+
+  it('uninstall removes only echan entries and its own skill copy', () => {
+    const { home, project, base } = setup();
+    const settings = path.join(home, '.claude', 'settings.json');
+    mkdirSync(path.dirname(settings), { recursive: true });
+    writeFileSync(
+      settings,
+      JSON.stringify({
+        hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node mine.js' }] }] },
+      })
+    );
+    install({ ...base, harnesses: ['claude'], scope: 'global' });
+    install({ ...base, harnesses: ['agy'], scope: 'project' });
+    const [claude] = uninstall({ ...base, harnesses: ['claude'], scope: 'global' });
+    expect(claude).toMatchObject({ changed: true, skill: expect.stringMatching(/^removed /) });
+    expect(read(settings)).toEqual({
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node mine.js' }] }] },
+    });
+    expect(existsSync(path.join(home, '.claude', 'skills', 'echan'))).toBe(false);
+    const [agy] = uninstall({ ...base, harnesses: ['agy'], scope: 'project' });
+    expect(agy.changed).toBe(true);
+    expect(read(path.join(project, '.agents', 'hooks.json'))).toEqual({});
+    const [again] = uninstall({ ...base, harnesses: ['codex', 'dsh'], scope: 'global' });
+    expect(again).toMatchObject({ changed: false });
+    expect(uninstall({ ...base, harnesses: ['dsh'], scope: 'global' })[0].refused).toBeTruthy();
+  });
+
+  it('works with the default clock', () => {
+    const { home, project } = setup();
+    const rest = { clone: CLONE, home, project, env: {} };
+    expect(install({ ...rest, harnesses: ['codex'], scope: 'global' })[0].changed).toBe(true);
+    expect(uninstall({ ...rest, harnesses: ['codex'], scope: 'global' })[0].changed).toBe(true);
+  });
+});

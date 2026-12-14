@@ -311,47 +311,97 @@ describe('main', () => {
 });
 
 describe('cli forward', () => {
-  it('runs the clone CLI with the arguments', async () => {
+  /** A spawn that records calls and closes each child with the next code. @param {(number | null | Error)[]} codes */
+  function spawner(codes = []) {
+    /** @type {any[][]} */
+    const calls = [];
+    const spawn = vi.fn(
+      (/** @type {string} */ cmd, /** @type {string[]} */ args, /** @type {any} */ options) => {
+        calls.push([cmd, args, options]);
+        const child = new EventEmitter();
+        const code = codes.length ? codes.shift() : 0;
+        setImmediate(() =>
+          code instanceof Error ? child.emit('error', code) : child.emit('close', code)
+        );
+        return child;
+      }
+    );
+    return { spawn: /** @type {any} */ (spawn), calls };
+  }
+  const quiet = { err: () => {}, out: () => {} };
+
+  it('runs the clone CLI with the arguments, marked as the kyoten path', async () => {
     const { forward } = await import('../../hooks/echan/cli.js');
-    const child = new EventEmitter();
-    const spawn = /** @type {any} */ (vi.fn(() => child));
-    const done = forward(['voice', 'status'], {
-      hookDir: path.resolve('hooks/echan'),
-      dir: fresh(),
-      spawn,
-    });
-    await Promise.resolve();
-    child.emit('close', 0);
-    expect(await done).toBe(0);
-    expect(spawn.mock.calls[0][1]).toEqual([
-      realpathSync(path.resolve('cli/echan.js')),
-      'voice',
-      'status',
-    ]);
-    const failing = new EventEmitter();
-    const again = forward([], {
-      hookDir: path.resolve('hooks/echan'),
-      dir: fresh(),
-      spawn: /** @type {any} */ (() => failing),
-    });
-    await Promise.resolve();
-    failing.emit('error', new Error('x'));
-    expect(await again).toBe(1);
-    const nulled = new EventEmitter();
-    const third = forward([], {
-      hookDir: path.resolve('hooks/echan'),
-      dir: fresh(),
-      spawn: /** @type {any} */ (() => nulled),
-    });
-    await Promise.resolve();
-    nulled.emit('close', null);
-    expect(await third).toBe(1);
+    const { spawn, calls } = spawner([0, 2, null, new Error('x')]);
+    const deps = { hookDir: path.resolve('hooks/echan'), dir: fresh(), spawn, ...quiet };
+    expect(await forward(['voice', 'status'], deps)).toBe(0);
+    expect(calls[0][1]).toEqual([realpathSync(path.resolve('cli/echan.js')), 'voice', 'status']);
+    expect(calls[0][2].env.ECHAN_VIA_KYOTEN).toBe('1');
+    expect(await forward(['x'], deps)).toBe(2);
+    expect(await forward(['x'], deps)).toBe(1);
+    expect(await forward(['x'], deps)).toBe(1);
+    expect(
+      await forward(['setup', '--clone', '/elsewhere', '--voice-config', 'c.json'], deps)
+    ).toBe(0);
+    expect(calls.at(-1)?.[1].slice(1)).toEqual(['setup', '--voice-config', 'c.json']);
+    expect(await forward(['setup'], deps)).toBe(0);
+    expect(calls.at(-1)?.[1].slice(1)).toEqual(['setup']);
   });
 
-  it('says how to fix a missing clone', async () => {
+  it('says how to start without a clone', async () => {
     const { forward } = await import('../../hooks/echan/cli.js');
     const err = vi.fn();
-    expect(await forward([], { hookDir: fresh(), dir: fresh(), err })).toBe(1);
-    expect(err.mock.calls[0][0]).toMatch(/Fix: clone shino369\/echan/);
+    expect(await forward(['voice', 'on'], { hookDir: fresh(), dir: fresh(), err })).toBe(1);
+    expect(err.mock.calls[0][0]).toMatch(/Fix: pnpm plugin run echan setup --clone <dir>/);
+    expect(await forward(['setup'], { hookDir: fresh(), dir: fresh(), err, out: () => {} })).toBe(
+      2
+    );
+  });
+
+  it('setup --clone adopts an existing clone: install, then its setup', async () => {
+    const { forward } = await import('../../hooks/echan/cli.js');
+    const { spawn, calls } = spawner();
+    const clone = path.resolve('.');
+    const code = await forward(['setup', '--clone', clone, '--voice-config', 'v.json'], {
+      hookDir: fresh(),
+      dir: fresh(),
+      spawn,
+      platform: 'win32',
+      ...quiet,
+    });
+    expect(code).toBe(0);
+    expect(calls.map((c) => c[0])).toEqual(['pnpm', process.execPath]);
+    expect(calls[0][2]).toMatchObject({ cwd: clone, shell: true });
+    expect(calls[1][1]).toEqual([
+      path.join(clone, 'cli', 'echan.js'),
+      'setup',
+      '--voice-config',
+      'v.json',
+    ]);
+  });
+
+  it('setup --clone clones into an empty folder, and stops when a step fails', async () => {
+    const { forward, REPO_URL } = await import('../../hooks/echan/cli.js');
+    const target = path.join(fresh(), 'echan');
+    const ok = spawner();
+    const base = {
+      hookDir: fresh(),
+      dir: fresh(),
+      platform: /** @type {const} */ ('darwin'),
+      ...quiet,
+    };
+    expect(await forward(['setup', '--clone', target], { ...base, spawn: ok.spawn })).toBe(0);
+    expect(ok.calls[0]).toEqual(['git', ['clone', REPO_URL, target], { stdio: 'inherit' }]);
+    expect(ok.calls[1][2]).toMatchObject({ shell: false });
+    const cloneFails = spawner([128]);
+    expect(await forward(['setup', '--clone', target], { ...base, spawn: cloneFails.spawn })).toBe(
+      1
+    );
+    expect(cloneFails.calls).toHaveLength(1);
+    const installFails = spawner([0, 1]);
+    expect(
+      await forward(['setup', '--clone', target], { ...base, spawn: installFails.spawn })
+    ).toBe(1);
+    expect(installFails.calls).toHaveLength(2);
   });
 });
