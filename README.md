@@ -103,3 +103,8 @@ pnpm check    # format, lint, typecheck, unit tests with coverage (95 % floor), 
 pnpm test     # unit tests only
 pnpm test:e2e # Playwright against Electron; needs an imported model (or ECHAN_E2E_MODEL)
 ```
+
+## License
+
+The program is MIT. The E-chan model and artwork are not covered: all rights reserved by shino369,
+based on ZipZipPipe's original character design. See [LICENSE](LICENSE).
