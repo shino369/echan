@@ -206,15 +206,32 @@ export function cloneFile(hookDir, dir, ...parts) {
 /** The daemon to start. @param {string} hookDir @param {string} dir */
 export const daemonEntry = (hookDir, dir) => cloneFile(hookDir, dir, 'src', 'daemon', 'main.js');
 
-/** At most this many names of one kind go into the reminder, each cut to NAME_CHARS. */
+/** At most this many names of one kind go into the reminder. */
 const MAX_NAMES = 60;
-const NAME_CHARS = 40;
+/**
+ * A name the reminder may show: one plain word. The motion set can come with a downloaded model,
+ * and the reminder is context the agent trusts, so a name with spaces, quotes, or line breaks
+ * (room for an instruction) is left out.
+ */
+const PLAIN_NAME = /^[\p{L}\p{N}_.-]{1,40}$/u;
+/** The cue list and the state list each stay within this many characters. */
+const LIST_CHARS = 800;
+/** As many items as fit in LIST_CHARS, joined. @param {string[]} items @param {string} sep */
+function fit(items, sep) {
+  let out = '';
+  for (const item of items) {
+    const next = out ? out + sep + item : item;
+    if (next.length > LIST_CHARS) break;
+    out = next;
+  }
+  return out;
+}
 /** @param {unknown} v */
 const names = (v) =>
   isObject(v)
     ? Object.keys(v)
+        .filter((k) => PLAIN_NAME.test(k))
         .slice(0, MAX_NAMES)
-        .map((k) => k.slice(0, NAME_CHARS))
     : [];
 
 /**
@@ -223,17 +240,20 @@ const names = (v) =>
  */
 export function reminder(motions, cli) {
   const set = isObject(motions) ? motions : {};
-  const cues = names(set.cues);
+  const cues = fit(names(set.cues), ' ');
   const states = isObject(set.states)
     ? Object.entries(set.states)
-        .filter(([, s]) => isObject(s) && isObject(s.options))
+        .filter(([group, s]) => PLAIN_NAME.test(group) && isObject(s) && isObject(s.options))
+        .map(([group, s]) => [group, names(s.options)])
+        .filter(([, options]) => options.length)
         .slice(0, MAX_NAMES)
-        .map(([group, s]) => `${group.slice(0, NAME_CHARS)}=${names(s.options).join('|')}`)
+        .map(([group, options]) => `${group}=${/** @type {string[]} */ (options).join('|')}`)
     : [];
+  const stateList = fit(states, ' ');
   return [
     `[E-chan] Her desktop avatar is on; react to your work with ${cli} <command> (the echan skill has more).`,
-    cues.length ? `cue <name> [--for <s>]: ${cues.join(' ')}.` : 'cue <name> [--for <s>].',
-    ...(states.length ? [`state <group>=<option>: ${states.join(' ')}.`] : []),
+    cues ? `cue <name> [--for <s>]: ${cues}.` : 'cue <name> [--for <s>].',
+    ...(stateList ? [`state <group>=<option>: ${stateList}.`] : []),
     'text "<line>" shows a line in her bubble; params <Id>=<value> poses any rig parameter;',
     'cues and rig list them.',
   ].join(' ');
