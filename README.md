@@ -5,10 +5,9 @@
 </p>
 
 E-chan's voice and body for coding agents. Voice: the agent's replies spoken by a local
-Drama-3-Japanese or Irodori-TTS engine (from kyoten-voice). Avatar: a transparent, always-on-top
-Live2D window with vowel lip sync, a dialogue box, and reactions to the agent's work, controlled
-with short cue names (for small models) or any rig parameter. Voice and avatar switch on and off
-independently.
+Drama-3-Japanese or Irodori-TTS engine. Avatar: a transparent, always-on-top Live2D window with
+vowel lip sync, a dialogue box, and reactions to the agent's work, controlled with short cue names
+(for small models) or any rig parameter. Voice and avatar switch on and off independently.
 
 The E-chan model is not in this repository: it is a release asset under personal-use terms
 (see [LICENSE](LICENSE)), or you bring your own live2d-from-image export.
@@ -61,18 +60,16 @@ and pick it with `voice voice <name>`.
 
 ## Control
 
-`node cli/echan.js help` lists every command. Exit codes: 0 done, 1 refused (with a `Fix:` line
-naming the valid values), 2 usage error, 3 app not running.
-
 ```bash
 node cli/echan.js cue teasing                 # a predefined cue (echan cues lists them)
 node cli/echan.js state outfit=pop arms=up    # persistent props
-node cli/echan.js look user
-node cli/echan.js text "やっほー、おじさん♡"     # dialogue box line without voice
 node cli/echan.js params ParamAngleX=15 --fade 0.3 --hold 3
-node cli/echan.js send '{"op":"timeline","duration":2,"tracks":{"ParamAngleZ":[[0,0],[0.5,12,"easeOut"],[2,0]]}}'
-node cli/echan.js snapshot pose.png --scale 0.5
 ```
+
+`node cli/echan.js help` lists every command; [skills/echan/SKILL.md](skills/echan/SKILL.md) is
+the agents' guide to the cues, states, and direct controls, and [docs/avatar.md](docs/avatar.md)
+the protocol. Exit codes: 0 done, 1 refused (with a `Fix:` line naming the valid values), 2 usage
+error, 3 app not running.
 
 The cues, looks, states, voice-tag and hook mappings are in [motions.json](motions.json). Cues an
 agent defines with `{"op":"define",…,"save":true}` go to `motions.user.json` in the data folder.
@@ -98,14 +95,13 @@ node cli/echan.js voice off    # or avatar off; any of the four mixes works
 Hooks hand each event to a small background process (the daemon), which speaks one reply at a
 time: a new reply stops the one playing. With voice on and the engine stopped, it starts the
 engine first (that reply waits for the model to load; after a failed start it waits a minute
-before trying again, using the dialogue box meanwhile). `node cli/echan.js daemon status` shows it. The voice
-settings are kyoten-voice's, in `src/voice/config.json` (git-ignored); see
+before trying again, using the dialogue box meanwhile). `node cli/echan.js daemon status` shows
+it. The voice settings are in `src/voice/config.json` (git-ignored); see
 [docs/voice.md](docs/voice.md).
 
 ## Agent CLIs (from the clone)
 
 ```bash
-node cli/echan.js setup                   # checks, with a Fix line for anything missing
 node cli/echan.js install                 # asks: global (every project) or this project
 node cli/echan.js install --harness claude,codex --scope global
 node cli/echan.js uninstall --scope global
