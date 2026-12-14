@@ -20,6 +20,8 @@ const GAZE_PARAMS = /^Param(Angle[XYZ]|EyeBall[XY]|BodyAngle[XYZ])$/;
 const SPEECH_FADE = 0.15;
 const LOOK_TIME = 0.15;
 const DEFAULT_RELEASE = 0.3;
+/** Hook cues come at most this often (stop excepted). */
+const HOOK_GAP = 2;
 
 /**
  * @typedef {import('./motions.js').MotionSet} MotionSet
@@ -87,6 +89,8 @@ export class Mixer {
     this.direct = new Map();
     this.breathTime = 0;
     this.speechWeight = 0;
+    this.time = 0;
+    this.lastHook = -Infinity;
     /** @type {Speech | null} */
     this.lastSpeech = null;
     /** @type {{ left: number } | null} */
@@ -125,7 +129,7 @@ export class Mixer {
   /**
    * Applies one parsed op. Returns the cue a `define` op added, so the caller can save it.
    * @param {Op} op
-   * @returns {{ defined?: Cue, save?: boolean }}
+   * @returns {{ defined?: Cue, save?: boolean, note?: string }}
    */
   apply(op) {
     switch (op.kind) {
@@ -190,8 +194,38 @@ export class Mixer {
       case 'define':
         this.set = { ...this.set, cues: { ...this.set.cues, [op.cue.name]: op.cue } };
         return { defined: op.cue, save: op.save };
+      case 'hook':
+        return { note: `hook ${op.event}: ${this.hook(op.event)}` };
     }
     return {};
+  }
+
+  /**
+   * A kyoten hook event: plays its mapped cue unless hooks are off, she is speaking (voice tags
+   * lead then), another cue is playing (pre_tool), or one came less than 2 s ago. A repeat of the
+   * playing cue extends it instead of restarting it. Returns what happened.
+   * @param {string} event
+   */
+  hook(event) {
+    if (!this.ui.hooks) return 'skipped (hooks off)';
+    const name = this.set.hooks[event];
+    if (!name) return 'no cue';
+    if (this.speechWeight > 0) return 'skipped (speaking)';
+    const cue = this.set.cues[name];
+    const active = this.active.cue.name;
+    if (event !== 'stop') {
+      if (active === name) {
+        if (this.active.seconds > 0) this.active.seconds = this.active.t + cue.duration;
+        this.lastHook = this.time;
+        return name;
+      }
+      if (this.time - this.lastHook < HOOK_GAP) return 'skipped (rate limit)';
+      if (event === 'pre_tool' && active !== 'idle') return `skipped (busy with ${active})`;
+    }
+    this.queue = [];
+    this.startCue(cue, cue.duration);
+    this.lastHook = this.time;
+    return name;
   }
 
   /** @param {string} id @param {number} to @param {number} fade @param {number | null} hold */
@@ -222,6 +256,7 @@ export class Mixer {
    */
   tick(dt, inputs = {}) {
     if (inputs.cursor) this.cursor = inputs.cursor;
+    this.time += dt;
     this.advanceCue(dt);
 
     /** @type {Record<string, Weighted>} */

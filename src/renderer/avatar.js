@@ -101,6 +101,7 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
     const { ops, notes } = parseCommand(command, { set: mixer.set, rig });
     for (const op of ops) {
       const result = mixer.apply(op);
+      if (result.note) notes.push(result.note);
       if (result.defined && result.save) {
         const { name, ...spec } = result.defined;
         host.defined({ name, spec });

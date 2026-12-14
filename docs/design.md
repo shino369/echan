@@ -370,17 +370,21 @@ a gaze parameter (`ParamAngleX/Y/Z`, `ParamEyeBallX/Y`, `ParamBodyAngle*`), the 
 
 ## 8. Hook plugin `echan-avatar` and the skill
 
-- `hook.json` (schema 1, harnesses `claude codex dsh agy`): `pre_tool` (shell, edit, read) →
-  `echan hook`, `post_tool` → `echan hook`, `stop` → `echan hook`. One script reads the event JSON,
-  maps it through `motions.json` `hooks`, and sends one command; ≤ 100 ms, fail-open, rate-limited
-  (one cue per 2 s; `pre_tool` only re-sends `focus` when she is idle).
-- `stop` with kyoten-voice active does nothing (tags drive the cues). Without voice it picks a cue
-  from the final reply by kyoten-voice-style keyword rules; an optional cheap model (Haiku via
-  `pnpm agent ask`-style headless call, off by default) chooses one name from `echan cues`. This is
-  the "predefined protocol for a lower-level model" path: the model only outputs a cue name.
-- Skill `echan-avatar` (in the same repo, added with `pnpm plugin add --dir`): when the agent may
-  move her, the commands, the cue list, the direct ops, ranges of the main parameters, and "take a
-  snapshot to check". The persona already says she is E-chan; the skill adds no per-turn tokens.
+- `hooks/echan-avatar/hook.json` (schema 1, harnesses `claude codex dsh agy`): `pre_tool`,
+  `post_tool`, and `stop` run `hook.js`, which sends `{"hook":"<event>"}` (`post_tool_error` when
+  the tool response reports a failure) and exits; silent, fail-open, 400 ms timeout. The app maps
+  the event through `motions.json` `hooks` and gates it: hooks switch off, speaking (voice tags
+  lead), at most one cue per 2 s (`stop` excepted), `pre_tool` only from idle, and a repeat of the
+  playing cue extends it. `hook.js` imports nothing from the repository because kyoten copies the
+  folder; a unit test keeps its socket rule equal to `src/shared/paths.js`.
+- `stop` returns her to `idle`. Picking a cue from the final reply (keyword rules or a cheap model)
+  is left for later: with kyoten-voice on, tags already drive her face.
+- Skill `skills/echan-avatar` (added with `pnpm plugin add --dir <echan-desktop> --hook
+echan-avatar --skill echan-avatar`): the commands, the cue list, the direct ops, ranges of the
+  main parameters, and "take a snapshot to check". Agents run `pnpm plugin run echan-avatar
+<command>`; the hook's `cli.js` asks the running app for its CLI path (`/v1/health` `cli`) and
+  forwards, so no path to the checkout is needed. The persona already says she is E-chan; the
+  skill adds no per-turn tokens.
 
 ## 9. Security
 

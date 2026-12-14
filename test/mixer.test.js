@@ -348,3 +348,71 @@ describe('Mixer', () => {
     expect(mixer.tick(0).play).toBeUndefined();
   });
 });
+
+describe('hook cues', () => {
+  const HOOKED = {
+    ...RAW,
+    cues: {
+      ...RAW.cues,
+      focus: { description: 'working', look: 'away', duration: 6 },
+      worried: { description: 'oops', expression: 'smug', duration: 3 },
+    },
+    hooks: { pre_tool: 'focus', post_tool_error: 'worried', stop: 'idle' },
+  };
+  function hooked() {
+    const set = loadMotionSet(HOOKED, RIG_WITH_MOUTH);
+    const mixer = new Mixer({ set, rig: RIG_WITH_MOUTH });
+    const hook = (/** @type {string} */ event) => {
+      const [op] = parseCommand({ hook: event }, { set, rig: RIG_WITH_MOUTH }).ops;
+      return mixer.apply(op).note;
+    };
+    const wait = (/** @type {number} */ s, inputs = {}) => {
+      for (let t = 0; t < s - 1e-9; t += 1 / 60) mixer.tick(1 / 60, inputs);
+    };
+    return { mixer, hook, wait };
+  }
+
+  it('plays the mapped cue and skips events without one', () => {
+    const { mixer, hook } = hooked();
+    expect(hook('pre_tool')).toBe('hook pre_tool: focus');
+    expect(mixer.state().cue).toBe('focus');
+    expect(hook('post_tool')).toBe('hook post_tool: no cue');
+  });
+
+  it('keeps focus going while tools run, without restarting it', () => {
+    const { mixer, hook, wait } = hooked();
+    hook('pre_tool');
+    wait(5);
+    expect(hook('pre_tool')).toBe('hook pre_tool: focus');
+    wait(5);
+    expect(mixer.state().cue).toBe('focus');
+    expect(mixer.active.t).toBeGreaterThan(5);
+  });
+
+  it('rate-limits to one cue per 2 s, except stop', () => {
+    const { mixer, hook, wait } = hooked();
+    hook('pre_tool');
+    wait(0.5);
+    expect(hook('post_tool_error')).toBe('hook post_tool_error: skipped (rate limit)');
+    wait(2);
+    expect(hook('post_tool_error')).toBe('hook post_tool_error: worried');
+    expect(hook('stop')).toBe('hook stop: idle');
+    expect(mixer.state().cue).toBe('idle');
+  });
+
+  it('leaves a cue an agent asked for alone on pre_tool', () => {
+    const { mixer, hook } = hooked();
+    mixer.apply(parseCommand({ cue: 'smile' }, { set: mixer.set, rig: RIG_WITH_MOUTH }).ops[0]);
+    expect(hook('pre_tool')).toBe('hook pre_tool: skipped (busy with smile)');
+    expect(mixer.state().cue).toBe('smile');
+  });
+
+  it('does nothing while she speaks or when hooks are off', () => {
+    const { mixer, hook, wait } = hooked();
+    wait(0.1, { speech: { open: 0.5 } });
+    expect(hook('pre_tool')).toBe('hook pre_tool: skipped (speaking)');
+    wait(1);
+    mixer.apply({ kind: 'ui', changes: { hooks: false } });
+    expect(hook('stop')).toBe('hook stop: skipped (hooks off)');
+  });
+});

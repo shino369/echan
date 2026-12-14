@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "name": "echan-avatar",
+  "description": "Move the E-chan desktop avatar with the agent's work: focus on tool calls, worry on failures, rest at the end of a turn (echan-desktop must be running)",
+  "harnesses": ["claude", "codex", "dsh", "agy"],
+  "hooks": [
+    {
+      "event": "pre_tool",
+      "run": ["node", "hook.js"]
+    },
+    {
+      "event": "post_tool",
+      "run": ["node", "hook.js"]
+    },
+    {
+      "event": "stop",
+      "run": ["node", "hook.js"]
+    }
+  ],
+  "cli": ["node", "cli.js"]
+}

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { inflateSync } from 'node:zlib';
 import path from 'node:path';
@@ -142,4 +143,28 @@ test('returns a transparent PNG snapshot', async () => {
   const corner = firstPixel(png);
   expect(corner.alpha).toBe(0);
   expect(corner.width).toBeGreaterThan(100);
+});
+
+test('answers kyoten hook events through the plugin script', async () => {
+  await command({ cue: 'idle' });
+  const run = (/** @type {object} */ input) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, ['hooks/echan-avatar/hook.js'], {
+        env: { ...process.env, ECHAN_HOME: ctx.home },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+      let out = '';
+      child.stdout.on('data', (d) => (out += d));
+      child.on('close', (code) => resolve({ code, out }));
+      child.stdin.end(JSON.stringify(input));
+    });
+  expect(await run({ event: 'pre_tool', tool: { kind: 'shell' } })).toEqual({ code: 0, out: '' });
+  expect((await get('/v1/state')).json.cue).toBe('focus');
+  await command({ op: 'ui', hooks: false });
+  await pause(2100);
+  await run({ event: 'stop' });
+  expect((await get('/v1/state')).json.cue).toBe('focus');
+  await command({ op: 'ui', hooks: true });
+  await run({ event: 'stop' });
+  expect((await get('/v1/state')).json.cue).toBe('idle');
 });

@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["src/**/*.js", "cli/**/*.js", "test/**/*.js", "e2e/**/*.js"]
+  "include": ["src/**/*.js", "cli/**/*.js", "hooks/**/*.js", "test/**/*.js", "e2e/**/*.js"]
 }

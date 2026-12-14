@@ -32,12 +32,15 @@ export const LIMITS = {
  *   | { kind: 'behaviors', changes: Record<string, boolean> }
  *   | { kind: 'ui', changes: Record<string, boolean> }
  *   | { kind: 'define', cue: Cue, save: boolean }
+ *   | { kind: 'hook', event: string }
  * )} Op
  * @typedef {{ set: MotionSet, rig: Rig }} Context
  */
 
 const OPS = ['params', 'timeline', 'release', 'expression', 'clip', 'behaviors', 'define', 'ui'];
-const CUE_FORMS = ['cue', 'cues', 'state', 'look', 'text', 'op', 'batch'];
+const CUE_FORMS = ['cue', 'cues', 'state', 'look', 'text', 'hook', 'op', 'batch'];
+/** kyoten hook events; `motions.json` `hooks` maps them to cues. */
+export const HOOK_EVENTS = ['pre_tool', 'post_tool', 'post_tool_error', 'stop'];
 
 /** @param {unknown} x */
 const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
@@ -135,6 +138,15 @@ function parseCueForm(ctx, c, notes) {
       throw new MotionError(`text must be 1..${LIMITS.textChars} characters`);
     }
     return [{ kind: 'text', text: c.text, seconds: seconds(c.for, 'for', 0.5, 30, 4) }];
+  }
+  if ('hook' in c) {
+    onlyKeys(c, ['hook']);
+    if (!HOOK_EVENTS.includes(c.hook))
+      throw new MotionError(
+        `unknown hook event "${c.hook}"`,
+        `Use one of: ${HOOK_EVENTS.join(', ')}`
+      );
+    return [{ kind: 'hook', event: c.hook }];
   }
   return parseOp(ctx, c, notes);
 }

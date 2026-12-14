@@ -373,7 +373,13 @@ async function start() {
   const server = await startControlServer({
     socketPath: socketPath(),
     handlers: {
-      health: async () => ({ ok: true, version: VERSION, pid: process.pid, model: MODEL_DIR }),
+      health: async () => ({
+        ok: true,
+        version: VERSION,
+        pid: process.pid,
+        model: MODEL_DIR,
+        cli: path.join(REPO_DIR, 'cli', 'echan.js'),
+      }),
       rig: () => ask('rig'),
       cues: () => ask('cues'),
       state: async () => {

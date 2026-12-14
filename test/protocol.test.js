@@ -221,3 +221,15 @@ describe('batch', () => {
     expect(() => parse({ batch: [{ cue: 'nope' }] })).toThrow(/batch\[0\].*nope/);
   });
 });
+
+describe('hook events', () => {
+  it('accepts the kyoten hook events', () => {
+    for (const event of ['pre_tool', 'post_tool', 'post_tool_error', 'stop'])
+      expect(parse({ hook: event }).ops).toEqual([{ kind: 'hook', event }]);
+  });
+
+  it('refuses other events and keys', () => {
+    expect(() => parse({ hook: 'session_start' })).toThrow(/pre_tool, post_tool/);
+    expect(() => parse({ hook: 'stop', cue: 'smile' })).toThrow(/unknown key/);
+  });
+});
