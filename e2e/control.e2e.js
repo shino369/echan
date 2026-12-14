@@ -220,3 +220,23 @@ test('toggles Follow cursor from the tray menu and reflects look commands', asyn
   await pause(150);
   expect((await get('/v1/state')).json.look).toBe('cursor');
 });
+
+test('keeps Lock position and Always click through checkboxes in sync', async () => {
+  const toggleAndRead = (/** @type {string} */ label) =>
+    ctx.app.evaluate((_e, lbl) => {
+      const before = /** @type {any} */ (globalThis).__echanTrayBuilds();
+      const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+      items.find((i) => i.label === lbl)?.click();
+      const after = /** @type {any} */ (globalThis).__echanTrayBuilds();
+      const updated = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+      return { checked: updated.find((i) => i.label === lbl)?.checked, rebuilt: after > before };
+    }, label);
+
+  expect(await toggleAndRead('Lock position')).toEqual({ checked: true, rebuilt: true });
+  expect((await get('/v1/state')).json.window.locked).toBe(true);
+  expect(await toggleAndRead('Lock position')).toEqual({ checked: false, rebuilt: true });
+
+  expect(await toggleAndRead('Always click through')).toEqual({ checked: true, rebuilt: true });
+  expect((await get('/v1/state')).json.window.clickThrough).toBe(true);
+  expect(await toggleAndRead('Always click through')).toEqual({ checked: false, rebuilt: true });
+});

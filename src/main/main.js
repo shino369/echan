@@ -396,6 +396,7 @@ function menuTemplate() {
       click: () => {
         store.locked = !store.locked;
         persist();
+        buildMenu();
       },
     },
     {
@@ -406,6 +407,7 @@ function menuTemplate() {
         store.clickThrough = !store.clickThrough;
         updateMouse();
         persist();
+        buildMenu();
       },
     },
     {
@@ -494,13 +496,16 @@ function runVoice(args) {
   child.once('close', done);
 }
 
+let trayBuilds = 0;
 function buildMenu() {
+  trayBuilds += 1;
   tray?.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
 }
 // The e2e suite reads and clicks the tray items here (a native tray menu cannot be driven).
 if (E2E) {
   Object.assign(globalThis, {
     __echanTray: menuTemplate,
+    __echanTrayBuilds: () => trayBuilds,
     __echanTrayIcon: () => ({
       empty: trayIcon.isEmpty(),
       template: trayIcon.isTemplateImage(),
