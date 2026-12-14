@@ -1,0 +1,175 @@
+import { mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { Readable } from 'node:stream';
+import { afterEach, describe, expect, it } from 'vitest';
+import { NotRunningError, request } from '../src/shared/client.js';
+import { MotionError } from '../src/shared/motions.js';
+import { MAX_JSON_BYTES, ROUTES, startControlServer } from '../src/main/server.js';
+
+/** @type {(() => Promise<void>)[]} */
+const cleanups = [];
+afterEach(async () => {
+  while (cleanups.length) await /** @type {() => Promise<void>} */ (cleanups.pop())();
+});
+
+const socketIn = () =>
+  path.join(realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-srv-'))), 'control.sock');
+
+/** @param {Partial<import('../src/main/server.js').Handlers>} handlers */
+async function serve(handlers, socketPath = socketIn()) {
+  const server = await startControlServer({
+    socketPath,
+    handlers: {
+      health: async () => ({ ok: true }),
+      rig: async () => ({ ok: true, rig: 'r' }),
+      state: async () => ({ ok: true, state: 's' }),
+      cues: async () => ({ ok: true, cues: [] }),
+      snapshot: async () => Buffer.from('PNG'),
+      command: async (body) => ({ ok: true, echo: body }),
+      chunk: async (body) => ({ ok: true, chunk: body }),
+      audio: async (stream, query) => {
+        let n = 0;
+        for await (const part of stream) n += part.length;
+        return { ok: true, bytes: n, rate: query.get('rate') };
+      },
+      ...handlers,
+    },
+  });
+  cleanups.push(() => server.close());
+  return { server, socketPath };
+}
+
+describe('control server and client', () => {
+  it('answers every GET route', async () => {
+    const { socketPath } = await serve({});
+    expect(await request({ socketPath, path: '/v1/health' })).toEqual({
+      status: 200,
+      json: { ok: true },
+    });
+    expect((await request({ socketPath, path: '/v1/rig' })).json).toEqual({ ok: true, rig: 'r' });
+    expect((await request({ socketPath, path: '/v1/state' })).json.state).toBe('s');
+    expect((await request({ socketPath, path: '/v1/cues' })).json.cues).toEqual([]);
+    const snap = await request({ socketPath, path: '/v1/snapshot?scale=0.5' });
+    expect(snap.status).toBe(200);
+    expect(snap.body?.toString()).toBe('PNG');
+  });
+
+  it('makes the socket private to the user', async () => {
+    const { socketPath } = await serve({});
+    expect(statSync(socketPath).mode & 0o077).toBe(0);
+  });
+
+  it('relays commands and chunks as JSON', async () => {
+    const { socketPath } = await serve({});
+    const res = await request({
+      socketPath,
+      method: 'POST',
+      path: '/v1/command',
+      json: { cue: 'smile' },
+    });
+    expect(res).toEqual({ status: 200, json: { ok: true, echo: { cue: 'smile' } } });
+    const chunk = await request({
+      socketPath,
+      method: 'POST',
+      path: '/v1/chunk',
+      json: { text: 'a' },
+    });
+    expect(chunk.json.chunk).toEqual({ text: 'a' });
+  });
+
+  it('streams audio to the handler', async () => {
+    const { socketPath } = await serve({});
+    const res = await request({
+      socketPath,
+      method: 'POST',
+      path: '/v1/audio?rate=44100',
+      stream: Readable.from([Buffer.alloc(1000), Buffer.alloc(24)]),
+    });
+    expect(res.json).toEqual({ ok: true, bytes: 1024, rate: '44100' });
+  });
+
+  it('turns motion errors into 400 with the fix', async () => {
+    const { socketPath } = await serve({
+      command: async () => {
+        throw new MotionError('unknown cue "dance"', 'Use one of: idle');
+      },
+    });
+    const res = await request({
+      socketPath,
+      method: 'POST',
+      path: '/v1/command',
+      json: { cue: 'dance' },
+    });
+    expect(res).toEqual({
+      status: 400,
+      json: { ok: false, error: 'unknown cue "dance"', fix: 'Use one of: idle' },
+    });
+  });
+
+  it('reports other failures as 500 without a stack', async () => {
+    const { socketPath } = await serve({
+      state: async () => {
+        throw new Error('renderer gone');
+      },
+    });
+    expect(await request({ socketPath, path: '/v1/state' })).toEqual({
+      status: 500,
+      json: { ok: false, error: 'renderer gone' },
+    });
+  });
+
+  it('refuses bad JSON, oversized bodies, unknown routes, and wrong methods', async () => {
+    const { socketPath } = await serve({});
+    const bad = await request({
+      socketPath,
+      method: 'POST',
+      path: '/v1/command',
+      raw: Buffer.from('{oops'),
+    });
+    expect(bad).toMatchObject({ status: 400, json: { ok: false, error: 'invalid JSON' } });
+    const big = await request({
+      socketPath,
+      method: 'POST',
+      path: '/v1/command',
+      raw: Buffer.alloc(MAX_JSON_BYTES + 1, 0x20),
+    });
+    expect(big.status).toBe(413);
+    const missing = await request({ socketPath, path: '/v1/dance' });
+    expect(missing.status).toBe(404);
+    expect(missing.json.fix).toContain('/v1/command');
+    const method = await request({ socketPath, method: 'POST', path: '/v1/state', json: {} });
+    expect(method.status).toBe(405);
+    expect(Object.keys(ROUTES)).toContain('POST /v1/audio');
+  });
+
+  it('replaces a stale socket file but refuses a live server', async () => {
+    const socketPath = socketIn();
+    writeFileSync(socketPath, '');
+    await serve({}, socketPath);
+    expect((await request({ socketPath, path: '/v1/health' })).status).toBe(200);
+    await expect(
+      startControlServer({ socketPath, handlers: /** @type {any} */ ({}) })
+    ).rejects.toThrow(/already running/);
+  });
+
+  it('tells the client when the app is not running', async () => {
+    await expect(request({ socketPath: socketIn(), path: '/v1/health' })).rejects.toBeInstanceOf(
+      NotRunningError
+    );
+  });
+
+  it('times out a hung request', async () => {
+    const { socketPath } = await serve({ state: () => new Promise(() => {}) });
+    await expect(request({ socketPath, path: '/v1/state', timeoutMs: 100 })).rejects.toThrow(
+      /timed out/
+    );
+  });
+
+  it('returns raw bodies that are not JSON', async () => {
+    const { socketPath } = await serve({ snapshot: async () => Buffer.from([1, 2, 3]) });
+    const res = await request({ socketPath, path: '/v1/snapshot' });
+    expect(res.json).toBeUndefined();
+    expect([...(res.body ?? [])]).toEqual([1, 2, 3]);
+  });
+});

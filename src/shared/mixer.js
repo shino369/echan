@@ -8,6 +8,7 @@
 //   5 direct       params and timelines, until released
 // The runtime's own Idle clip, expressions, blink, breath, and gaze sit under the overrides.
 import { applyState, defaultState, stateParams } from './motions.js';
+import { breathValue } from './procedural.js';
 import { sampleTrack } from './timeline.js';
 
 export const BLINK = 1;
@@ -84,6 +85,7 @@ export class Mixer {
     this.fading = [];
     /** @type {Map<string, Direct>} */
     this.direct = new Map();
+    this.breathTime = 0;
     this.speechWeight = 0;
     /** @type {Speech | null} */
     this.lastSpeech = null;
@@ -275,10 +277,15 @@ export class Mixer {
           this.lookAt[1] + (target[1] - this.lookAt[1]) * k,
         ];
 
-    const behaviors =
-      (this.flags.blink ? BLINK : 0) | (this.flags.breath ? BREATH : 0) | (gazeHeld ? 0 : GAZE);
+    // The runtime BREATH behavior also rolls the head and body, so breathing is driven here.
+    const behaviors = (this.flags.blink ? BLINK : 0) | (gazeHeld ? 0 : GAZE);
+    const base = stateParams(this.set, this.states);
+    if (this.rig.parameters.some((p) => p.id === 'ParamBreath')) {
+      if (this.flags.breath) this.breathTime += dt;
+      base.ParamBreath = this.flags.breath ? breathValue(this.breathTime) : 0;
+    }
     const frame = {
-      base: stateParams(this.set, this.states),
+      base,
       overrides,
       lookAt: /** @type {[number, number]} */ ([...this.lookAt]),
       behaviors,

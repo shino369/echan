@@ -1,32 +1,305 @@
-// Electron main process: one transparent, always-on-top window that shows the avatar.
+// Electron main process: the transparent, always-on-top avatar window, its tray menu, mouse and
+// drag handling, cursor gaze, persistence, and the control server that forwards commands to the
+// renderer (where the mixer runs).
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, protocol, screen, session } from 'electron';
+import {
+  BrowserWindow,
+  Menu,
+  Tray,
+  app,
+  ipcMain,
+  nativeImage,
+  protocol,
+  screen,
+  session,
+  shell,
+} from 'electron';
 import { resolveAsset } from '../shared/assets.js';
-import { dataDir, modelDir } from '../shared/paths.js';
+import { clampScale, gazeFromCursor, placeWindow, resizeAnchored } from '../shared/geometry.js';
+import { MotionError } from '../shared/motions.js';
+import { dataDir, modelDir, socketPath, statePath, userMotionsPath } from '../shared/paths.js';
+import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
+import { startControlServer } from './server.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const RENDERER_DIR = path.join(HERE, '..', 'renderer');
-const PRELOAD = path.join(HERE, '..', 'preload', 'preload.cjs');
+const SRC_DIR = path.join(HERE, '..');
+const REPO_DIR = path.join(SRC_DIR, '..');
+const PRELOAD = path.join(SRC_DIR, 'preload', 'preload.cjs');
 const E2E = process.env.ECHAN_E2E === '1';
-
-/** Window size in logical pixels: a 9:16 avatar area plus room above for the dialogue box. */
-export const WINDOW = { width: 480, height: 760, margin: 16 };
+const MODEL_DIR = process.env.ECHAN_MODEL || modelDir();
+const VERSION = JSON.parse(readFileSync(path.join(REPO_DIR, 'package.json'), 'utf8')).version;
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'echan', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 app.setPath('userData', dataDir());
 
+/**
+ * @typedef {{
+ *   window?: { x: number, y: number }, scale: number, locked: boolean, clickThrough: boolean,
+ *   avatar: { state?: Record<string, string>, ui?: Record<string, boolean> }
+ * }} Store
+ */
+
+/** @type {Store} */
+const store = {
+  scale: 1,
+  locked: false,
+  clickThrough: false,
+  avatar: {},
+  ...loadJson(statePath(), {}),
+};
+store.scale = clampScale(store.scale);
+const persist = debounce(() => saveJson(statePath(), store), 500);
+
+/** @type {BrowserWindow | null} */
+let win = null;
+/** @type {Tray | null} */
+let tray = null;
+/** What the renderer last reported, mirrored for the tray menu. */
+let avatar = {
+  state: {},
+  ui: { bubble: true, hooks: true, mute: false },
+  options: /** @type {Record<string, string[]>} */ ({}),
+};
+/** @type {(info: { ok: boolean, error?: string }) => void} */
+let markReady = () => {};
+const ready = new Promise((resolve) => (markReady = resolve));
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.whenReady().then(start);
+  app.whenReady().then(start, (error) => {
+    console.error(error);
+    app.exit(1);
+  });
 }
 
-function start() {
-  const roots = { appDir: RENDERER_DIR, modelDir: process.env.ECHAN_MODEL || modelDir() };
+// ---- renderer bridge ----
+
+let nextId = 1;
+/** @type {Map<number, { resolve: (v: any) => void, reject: (e: Error) => void, timer: NodeJS.Timeout }>} */
+const pending = new Map();
+
+/**
+ * Asks the renderer and waits for its answer.
+ * @param {string} kind @param {unknown} [payload] @param {number} [timeoutMs]
+ * @returns {Promise<any>}
+ */
+async function ask(kind, payload, timeoutMs = 3000) {
+  const info = /** @type {{ ok: boolean, error?: string }} */ (await ready);
+  if (!info.ok) throw new Error(`the avatar did not load: ${info.error}`);
+  if (!win || win.isDestroyed()) throw new Error('the avatar window is closed');
+  const target = win;
+  return new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`the avatar did not answer "${kind}" within ${timeoutMs} ms`));
+    }, timeoutMs);
+    pending.set(id, { resolve, reject, timer });
+    target.webContents.send('avatar:request', { id, kind, payload });
+  });
+}
+
+/** Only the avatar window may talk to main. @param {Electron.IpcMainEvent | Electron.IpcMainInvokeEvent} event */
+const fromAvatar = (event) => win !== null && event.sender === win.webContents;
+
+ipcMain.on('avatar:reply', (event, msg) => {
+  if (!fromAvatar(event)) return;
+  const entry = pending.get(msg?.id);
+  if (!entry) return;
+  pending.delete(msg.id);
+  clearTimeout(entry.timer);
+  entry.resolve(msg.result);
+});
+ipcMain.on('avatar:ready', (event, info) => {
+  if (fromAvatar(event)) markReady({ ok: info?.ok === true, error: String(info?.error ?? '') });
+});
+ipcMain.handle('avatar:config', (event) => {
+  if (!fromAvatar(event)) return null;
+  const own = path.join(MODEL_DIR, 'motions.json');
+  return {
+    motions: loadJson(existsSync(own) ? own : path.join(REPO_DIR, 'motions.json'), null),
+    userMotions: loadJson(userMotionsPath(), null),
+    saved: store.avatar,
+    e2e: E2E,
+  };
+});
+ipcMain.on('avatar:changed', (event, info) => {
+  if (!fromAvatar(event) || typeof info !== 'object' || info === null) return;
+  avatar = { ...avatar, ...info };
+  store.avatar = { state: avatar.state, ui: avatar.ui };
+  persist();
+  buildMenu();
+});
+ipcMain.on('avatar:define', (event, cue) => {
+  if (fromAvatar(event) && typeof cue?.name === 'string')
+    saveUserCue(userMotionsPath(), cue.name, cue.spec);
+});
+
+// ---- mouse, drag, scale ----
+
+let over = false;
+/** @type {NodeJS.Timeout | undefined} */
+let dragTimer;
+function updateMouse() {
+  win?.setIgnoreMouseEvents(store.clickThrough || !over, { forward: true });
+}
+ipcMain.on('pointer:over', (event, value) => {
+  if (!fromAvatar(event)) return;
+  over = value === true;
+  updateMouse();
+});
+ipcMain.on('drag:start', (event) => {
+  if (!fromAvatar(event) || !win || store.locked) return;
+  const start = screen.getCursorScreenPoint();
+  const [x, y] = win.getPosition();
+  clearInterval(dragTimer);
+  dragTimer = setInterval(() => {
+    const p = screen.getCursorScreenPoint();
+    win?.setPosition(x + p.x - start.x, y + p.y - start.y);
+  }, 16);
+});
+ipcMain.on('drag:end', (event) => {
+  if (!fromAvatar(event) || !win) return;
+  clearInterval(dragTimer);
+  dragTimer = undefined;
+  const [x, y] = win.getPosition();
+  store.window = { x, y };
+  persist();
+});
+ipcMain.on('window:scale', (event, direction) => {
+  if (fromAvatar(event) && typeof direction === 'number')
+    setScale(store.scale + 0.1 * Math.sign(direction));
+});
+ipcMain.on('window:menu', (event) => {
+  if (fromAvatar(event)) Menu.buildFromTemplate(menuTemplate()).popup();
+});
+ipcMain.on('tray:icon', (event, url) => {
+  if (
+    !fromAvatar(event) ||
+    !tray ||
+    typeof url !== 'string' ||
+    !url.startsWith('data:image/png;base64,')
+  )
+    return;
+  const size = process.platform === 'darwin' ? 18 : 16;
+  tray.setImage(nativeImage.createFromDataURL(url).resize({ width: size, height: size }));
+  if (process.platform === 'darwin') tray.setTitle('');
+});
+
+/** @param {number} scale */
+function setScale(scale) {
+  if (!win) return;
+  store.scale = clampScale(scale);
+  win.setBounds(resizeAnchored(win.getBounds(), store.scale));
+  const [x, y] = win.getPosition();
+  store.window = { x, y };
+  persist();
+  buildMenu();
+}
+
+// ---- tray ----
+
+/** Sends a command as if from the CLI, for tray items. @param {unknown} command */
+function send(command) {
+  ask('command', command).catch((error) => console.error('tray command failed:', error.message));
+}
+
+/** @returns {Electron.MenuItemConstructorOptions[]} */
+function menuTemplate() {
+  const ui = avatar.ui;
+  const outfits = avatar.options.outfit ?? [];
+  return [
+    {
+      label: win?.isVisible() ? 'Hide E-chan' : 'Show E-chan',
+      click: () => (win?.isVisible() ? win.hide() : win?.showInactive()),
+    },
+    { type: 'separator' },
+    {
+      label: 'Dialogue box',
+      type: 'checkbox',
+      checked: ui.bubble,
+      click: () => send({ op: 'ui', bubble: !ui.bubble }),
+    },
+    {
+      label: 'Hook reactions',
+      type: 'checkbox',
+      checked: ui.hooks,
+      click: () => send({ op: 'ui', hooks: !ui.hooks }),
+    },
+    {
+      label: 'Mute',
+      type: 'checkbox',
+      checked: ui.mute,
+      click: () => send({ op: 'ui', mute: !ui.mute }),
+    },
+    {
+      label: 'Outfit',
+      enabled: outfits.length > 0,
+      submenu: outfits.map((o) => ({
+        label: o,
+        type: 'radio',
+        checked: /** @type {Record<string, string>} */ (avatar.state).outfit === o,
+        click: () => send({ state: { outfit: o } }),
+      })),
+    },
+    {
+      label: 'Size',
+      submenu: [0.5, 0.75, 1, 1.25, 1.5, 2].map((s) => ({
+        label: `${Math.round(s * 100)}%`,
+        type: 'radio',
+        checked: Math.abs(store.scale - s) < 0.01,
+        click: () => setScale(s),
+      })),
+    },
+    { type: 'separator' },
+    {
+      label: 'Lock position',
+      type: 'checkbox',
+      checked: store.locked,
+      click: () => {
+        store.locked = !store.locked;
+        persist();
+      },
+    },
+    {
+      label: 'Always click through',
+      type: 'checkbox',
+      checked: store.clickThrough,
+      click: () => {
+        store.clickThrough = !store.clickThrough;
+        updateMouse();
+        persist();
+      },
+    },
+    {
+      label: 'Reset position',
+      click: () => {
+        delete store.window;
+        const primary = screen.getPrimaryDisplay().workArea;
+        win?.setBounds(placeWindow(undefined, [primary], primary, store.scale));
+        persist();
+      },
+    },
+    { label: 'Open data folder', click: () => shell.openPath(dataDir()) },
+    { type: 'separator' },
+    { label: 'Quit E-chan', click: () => app.quit() },
+  ];
+}
+
+function buildMenu() {
+  tray?.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
+}
+
+// ---- start ----
+
+async function start() {
+  const roots = { srcDir: SRC_DIR, modelDir: MODEL_DIR };
   protocol.handle('echan', async (request) => {
     const asset = resolveAsset(request.url, roots);
     if (!asset) return new Response('Not found', { status: 404 });
@@ -40,13 +313,17 @@ function start() {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
     callback(false)
   );
+  if (process.platform === 'darwin' && !E2E) app.dock?.hide();
 
-  const { workArea } = screen.getPrimaryDisplay();
-  const win = new BrowserWindow({
-    width: WINDOW.width,
-    height: WINDOW.height,
-    x: workArea.x + workArea.width - WINDOW.width - WINDOW.margin,
-    y: workArea.y + workArea.height - WINDOW.height,
+  const displays = screen.getAllDisplays().map((d) => d.workArea);
+  const bounds = placeWindow(
+    store.window,
+    displays,
+    screen.getPrimaryDisplay().workArea,
+    store.scale
+  );
+  win = new BrowserWindow({
+    ...bounds,
     transparent: true,
     backgroundColor: '#00000000',
     frame: false,
@@ -69,9 +346,71 @@ function start() {
   win.setVisibleOnAllWorkspaces(true);
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.once('ready-to-show', () => (E2E ? win.showInactive() : win.show()));
-  win.loadURL('echan://app/index.html' + (E2E ? '?e2e=1' : ''));
-  app.on('second-instance', () => win.show());
+  win.once('ready-to-show', () => (E2E ? win?.showInactive() : win?.show()));
+  win.on('closed', () => (win = null));
+  updateMouse();
+  win.loadURL('echan://app/renderer/index.html' + (E2E ? '?e2e=1' : ''));
+
+  tray = new Tray(nativeImage.createEmpty());
+  tray.setToolTip('E-chan');
+  if (process.platform === 'darwin') tray.setTitle('E');
+  buildMenu();
+
+  // Cursor gaze: where the mouse is relative to her face, anywhere on the screen.
+  /** @type {[number, number]} */
+  let lastGaze = [0, 0];
+  setInterval(() => {
+    if (!win || !win.isVisible()) return;
+    const p = screen.getCursorScreenPoint();
+    const gaze = gazeFromCursor(p, win.getBounds(), screen.getDisplayNearestPoint(p).bounds);
+    if (gaze[0] !== lastGaze[0] || gaze[1] !== lastGaze[1]) {
+      lastGaze = gaze;
+      win.webContents.send('cursor', gaze);
+    }
+  }, 33).unref();
+
+  const server = await startControlServer({
+    socketPath: socketPath(),
+    handlers: {
+      health: async () => ({ ok: true, version: VERSION, pid: process.pid, model: MODEL_DIR }),
+      rig: () => ask('rig'),
+      cues: () => ask('cues'),
+      state: async () => {
+        const result = await ask('state');
+        return {
+          ...result,
+          window: {
+            bounds: win?.getBounds(),
+            scale: store.scale,
+            visible: win?.isVisible(),
+            locked: store.locked,
+            clickThrough: store.clickThrough,
+          },
+        };
+      },
+      snapshot: async (query) => {
+        const result = await ask('snapshot', { scale: Number(query.get('scale') ?? 1) });
+        return Buffer.from(String(result.png).replace(/^data:image\/png;base64,/, ''), 'base64');
+      },
+      command: async (body) => {
+        const result = await ask('command', body);
+        if (!result.ok) throw new MotionError(result.error, result.fix);
+        return result;
+      },
+      chunk: async () => {
+        throw new MotionError('chunk events arrive in a later version');
+      },
+      audio: async (stream) => {
+        stream.resume();
+        throw new MotionError('audio arrives in a later version');
+      },
+    },
+  });
+  app.on('before-quit', () => {
+    persist.flush();
+    server.close();
+  });
+  app.on('second-instance', () => win?.showInactive());
 }
 
 app.on('window-all-closed', () => app.quit());

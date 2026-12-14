@@ -1,9 +1,11 @@
-// Maps echan:// URLs to files. `echan://app/model/<file>` is one of a fixed list of model files;
-// any other `echan://app/…` path is the renderer folder. One origin keeps the CSP at 'self'.
-// Anything else, including traversal, is refused.
+// Maps echan://app/ URLs to files on one origin, so the renderer CSP stays at 'self':
+//   echan://app/renderer/…  and  echan://app/shared/…  files under src/ (the UI and the pure modules)
+//   echan://app/model/<file> one of a fixed list of files in the model folder
+// Everything else (main process, preload, tools, traversal, other hosts) is refused.
 import path from 'node:path';
 
 export const MODEL_FILES = ['p2l.js', 'p2l_runtime.wasm', 'rig.p2lrt', 'web_ui.json', 'rig.json'];
+const PUBLIC_DIRS = ['renderer', 'shared'];
 
 /** @type {Record<string, string>} */
 const TYPES = {
@@ -17,10 +19,10 @@ const TYPES = {
 
 /**
  * @param {string} url
- * @param {{ appDir: string, modelDir: string }} roots
+ * @param {{ srcDir: string, modelDir: string }} roots
  * @returns {{ file: string, type: string } | null}
  */
-export function resolveAsset(url, { appDir, modelDir }) {
+export function resolveAsset(url, { srcDir, modelDir }) {
   let parsed;
   let relative;
   try {
@@ -29,16 +31,17 @@ export function resolveAsset(url, { appDir, modelDir }) {
   } catch {
     return null;
   }
-  if (parsed.protocol !== 'echan:') return null;
+  if (parsed.protocol !== 'echan:' || parsed.host !== 'app') return null;
   const type = TYPES[path.extname(relative)];
   if (!type || relative.includes('\\')) return null;
-  if (parsed.host !== 'app') return null;
-  if (relative.startsWith('model/')) {
-    const name = relative.slice('model/'.length);
-    return MODEL_FILES.includes(name) ? { file: path.join(modelDir, name), type } : null;
-  }
   // new URL() has already removed dot segments, including encoded ones; refuse empty segments.
   const parts = relative.split('/');
   if (parts.includes('')) return null;
-  return { file: path.join(appDir, ...parts), type };
+  const [dir, ...rest] = parts;
+  if (dir === 'model') {
+    const name = rest.join('/');
+    return MODEL_FILES.includes(name) ? { file: path.join(modelDir, name), type } : null;
+  }
+  if (!PUBLIC_DIRS.includes(dir) || rest.length === 0) return null;
+  return { file: path.join(srcDir, ...parts), type };
 }

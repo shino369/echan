@@ -1,0 +1,145 @@
+import { readFileSync } from 'node:fs';
+import { inflateSync } from 'node:zlib';
+import path from 'node:path';
+import { expect, test } from '@playwright/test';
+import { request } from '../src/shared/client.js';
+import { socketPath } from '../src/shared/paths.js';
+import { launch } from './helpers.js';
+
+test.describe.configure({ mode: 'serial' });
+
+/** @type {Awaited<ReturnType<typeof launch>>} */
+let ctx;
+/** @type {string} */
+let sock;
+
+test.beforeAll(async () => {
+  ctx = await launch();
+  sock = socketPath({ env: { ECHAN_HOME: ctx.home } });
+});
+test.afterAll(async () => ctx?.app.close());
+
+/** @param {unknown} json */
+const command = (json) => request({ socketPath: sock, method: 'POST', path: '/v1/command', json });
+const get = (/** @type {string} */ p) => request({ socketPath: sock, path: p });
+const pause = (/** @type {number} */ ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The width and the alpha of the top-left pixel of an 8-bit RGBA PNG. The first pixel of the
+ * first row is stored raw under every PNG filter, so inflating IDAT is enough.
+ * @param {Buffer} png
+ */
+function firstPixel(png) {
+  let at = 8;
+  let width = 0;
+  /** @type {Buffer[]} */
+  const data = [];
+  while (at < png.length) {
+    const length = png.readUInt32BE(at);
+    const type = png.toString('latin1', at + 4, at + 8);
+    const body = png.subarray(at + 8, at + 8 + length);
+    if (type === 'IHDR') {
+      width = body.readUInt32BE(0);
+      expect([body[8], body[9]]).toEqual([8, 6]);
+    }
+    if (type === 'IDAT') data.push(body);
+    at += 12 + length;
+  }
+  const raw = inflateSync(Buffer.concat(data));
+  return { width, alpha: raw[1 + 3] };
+}
+
+test('answers health, cues, and rig over the socket', async () => {
+  expect((await get('/v1/health')).json).toMatchObject({ ok: true, version: '0.1.0' });
+  const cues = (await get('/v1/cues')).json.cues.map((/** @type {any} */ c) => c.name);
+  expect(cues).toEqual(expect.arrayContaining(['idle', 'teasing', 'pat', 'proud']));
+  const rig = (await get('/v1/rig')).json;
+  expect(rig.parameters).toHaveLength(77);
+  expect(rig.clips).toEqual(['Idle', 'Blink', 'Nod', 'Shake', 'Talk']);
+  expect(rig.states.outfit).toEqual(['default', 'kareshirt', 'pop']);
+});
+
+test('plays a cue and reports it in the state', async () => {
+  const res = await command({ cue: 'teasing' });
+  expect(res).toMatchObject({ status: 200, json: { ok: true, cue: 'teasing' } });
+  await pause(600);
+  const state = (await get('/v1/state')).json;
+  expect(state.cue).toBe('teasing');
+  expect(state.values.ParamEarTilt).toBeCloseTo(0.3, 1);
+});
+
+test('holds a direct value over the Idle clip, then releases it', async () => {
+  await command({ op: 'params', values: { ParamAngleZ: 12, ParamEyeLOpen: 1.6 }, fade: 0 });
+  await pause(300);
+  const held = (await get('/v1/state')).json;
+  expect(held.held).toEqual(expect.arrayContaining(['ParamAngleZ', 'ParamEyeLOpen']));
+  expect(held.values.ParamEyeLOpen).toBeCloseTo(1.6, 2);
+  expect(held.values.ParamAngleZ).toBeGreaterThan(11);
+  expect(held.behaviors).toBeTruthy();
+  await command({ op: 'release', params: 'all', fade: 0 });
+  await pause(200);
+  expect((await get('/v1/state')).json.held).toEqual([]);
+});
+
+test('refuses an unknown cue with the valid names', async () => {
+  const res = await command({ cue: 'dance' });
+  expect(res.status).toBe(400);
+  expect(res.json.error).toBe('unknown cue "dance"');
+  expect(res.json.fix).toMatch(/teasing/);
+});
+
+test('changes and saves persistent states', async () => {
+  await command({ state: { outfit: 'pop' } });
+  await pause(800);
+  expect((await get('/v1/state')).json.values.ParamOutfit).toBe(2);
+  const saved = JSON.parse(readFileSync(path.join(ctx.home, 'state.json'), 'utf8'));
+  expect(saved.avatar.state.outfit).toBe('pop');
+  await command({ state: { outfit: 'default' } });
+});
+
+test('saves a defined cue to motions.user.json and plays it', async () => {
+  const res = await command({
+    op: 'define',
+    cue: 'wink2',
+    spec: {
+      description: 'test wink',
+      expression: 'smile',
+      params: { ParamEyeLOpen: 0 },
+      duration: 1,
+    },
+    save: true,
+  });
+  expect(res.status).toBe(200);
+  await pause(200);
+  const user = JSON.parse(readFileSync(path.join(ctx.home, 'motions.user.json'), 'utf8'));
+  expect(user.cues.wink2).toMatchObject({ description: 'test wink', expression: 'smile' });
+  expect((await command({ cue: 'wink2' })).json.cue).toBe('wink2');
+});
+
+test('shows a text line in the dialogue box and hides it when switched off', async () => {
+  await command({ text: 'ざこざこ、おじさん♡', for: 2 });
+  await ctx.page.waitForFunction(
+    () => document.getElementById('bubble')?.textContent === 'ざこざこ、おじさん♡'
+  );
+  await command({ op: 'ui', bubble: false });
+  expect(
+    await ctx.page.evaluate(
+      () => /** @type {HTMLElement} */ (document.getElementById('bubble')).hidden
+    )
+  ).toBe(true);
+  await command({ text: 'hidden line' });
+  await pause(200);
+  expect(await ctx.page.evaluate(() => document.getElementById('bubble')?.textContent)).toBe('');
+  await command({ op: 'ui', bubble: true });
+});
+
+test('returns a transparent PNG snapshot', async () => {
+  const res = await get('/v1/snapshot?scale=0.5');
+  expect(res.status).toBe(200);
+  const png = /** @type {Buffer} */ (res.body);
+  expect(png.subarray(1, 4).toString()).toBe('PNG');
+  expect(png.length).toBeGreaterThan(10_000);
+  const corner = firstPixel(png);
+  expect(corner.alpha).toBe(0);
+  expect(corner.width).toBeGreaterThan(100);
+});

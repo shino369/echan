@@ -86,7 +86,7 @@ describe('Mixer', () => {
     const first = mixer.tick(0, { cursor: [0.5, 0.5] });
     expect(first.base).toEqual({ ParamOutfit: 0, ParamArmPose: 0, ParamPaws: 0 });
     expect(first.play).toBe('modifier:m29:x');
-    expect(first.behaviors).toBe(BLINK | BREATH | GAZE);
+    expect(first.behaviors).toBe(BLINK | GAZE);
     expect(first.overrides).toEqual({});
     const later = run(1, { cursor: [0.5, 0.5] });
     expect(later.play).toBeUndefined();
@@ -311,6 +311,20 @@ describe('Mixer', () => {
       if (f.play !== undefined) plays.push(f.play);
     }
     expect(plays).toEqual([null]);
+  });
+
+  it('drives ParamBreath itself and never the runtime BREATH behavior', () => {
+    const rig = {
+      ...RIG_WITH_MOUTH,
+      parameters: [...RIG_WITH_MOUTH.parameters, { id: 'ParamBreath', min: 0, max: 1, default: 0 }],
+    };
+    const mixer = new Mixer({ set: loadMotionSet(RAW, rig), rig });
+    let f = mixer.tick(0);
+    for (let i = 0; i < 144; i++) f = mixer.tick(1 / 60);
+    expect(f.base.ParamBreath).toBeCloseTo(1, 1);
+    expect(f.behaviors & BREATH).toBe(0);
+    mixer.apply({ kind: 'behaviors', changes: { breath: false } });
+    expect(mixer.tick(1).base.ParamBreath).toBe(0);
   });
 
   it('accepts restored ui and state', () => {

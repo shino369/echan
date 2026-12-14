@@ -8,13 +8,50 @@ body {
   user-select: none;
 }
 
-/* The avatar area: 9:16, anchored to the bottom right; the space above holds the bubble. */
+/* The avatar area: 9:16 at the bottom right (360 x 640 of a 480 x 760 window at scale 1). The
+   space above and to the left holds the dialogue box. */
 #stage {
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 360px;
-  height: 640px;
+  width: 75vw;
+  height: 84.21vh;
+}
+
+#bubble {
+  position: absolute;
+  left: 2vw;
+  top: 2vh;
+  max-width: 62vw;
+  padding: 1.6vh 3.2vw;
+  border-radius: 2.4vh;
+  background: rgb(255 255 255 / 0.95);
+  color: #2b2233;
+  font:
+    500 2.4vh/1.45 'Hiragino Maru Gothic ProN',
+    'Yu Gothic UI',
+    system-ui,
+    sans-serif;
+  box-shadow: 0 0.4vh 1.6vh rgb(80 40 120 / 0.25);
+  border: 0.25vh solid #c9a7f0;
+  pointer-events: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* The tail points down-right toward her face. */
+#bubble::after {
+  content: '';
+  position: absolute;
+  right: 4vw;
+  bottom: -1.4vh;
+  border: 0.9vh solid transparent;
+  border-top: 1.2vh solid #c9a7f0;
+}
+
+#bubble[hidden],
+#error[hidden] {
+  display: none;
 }
 
 #error {

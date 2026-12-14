@@ -1,27 +1,222 @@
 #!/usr/bin/env node
 // echan: the one client for the E-chan desktop app. Hooks, kyoten-voice, and agents all use it.
-import { realpathSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { modelDir } from '../src/shared/paths.js';
+import { NotRunningError, request } from '../src/shared/client.js';
+import { modelDir, socketPath } from '../src/shared/paths.js';
 import { importViewer } from '../src/tools/import-viewer.js';
 
 export const USAGE = `Usage: echan <command> [options]
 
-Commands
+Cue level (names from the motion set; list them with: echan cues)
+  cue <name> [--for <s>]          Play a cue, e.g. echan cue teasing
+  cues                            List cue names with descriptions
+  state <group>=<option>…         Persistent props, e.g. echan state outfit=pop arms=up
+  look <mode>                     cursor, user, screen, left, right, up, down, away
+  text <line> [--for <s>]         Show a line in the dialogue box, without voice
+  ui <key>=on|off…                bubble, hooks, mute
+
+Direct level (any rig parameter; list them with: echan rig)
+  params <Id>=<value>… [--fade <s>] [--hold <s>]   Hold values until released (or for --hold)
+  release [<Id>…|all] [--fade <s>]                 Give parameters back (default: all)
+  expression <id|none>            Fade a runtime expression in or out
+  clip <name|none>                Play a clip (Idle, Blink, Nod, Shake, Talk)
+  behaviors <key>=on|off…         blink, breath, idle
+  send <json|->                   Send any protocol command (timeline, define, batch); - reads stdin
+
+Queries
+  status                          Current cue, state, held parameters, all values (JSON)
+  rig                             Parameters with ranges, expressions, clips, cues, states (JSON)
+  snapshot <out.png> [--scale <0.1..1>]   Save a transparent PNG of her current pose
+  ping                            Exit 0 when the app is running
+
+Setup
   import <viewer.html> [--model3 <model3.json>] [--out <dir>] [--force]
       Extract a live2d-from-image single-file viewer into the app's model folder
-  help
-      Show this help`;
+
+Exit codes: 0 done, 1 refused or failed (with a Fix line), 2 usage error, 3 app not running.`;
 
 /**
- * @typedef {{ out: (s: string) => void, err: (s: string) => void, importViewer?: typeof importViewer }} Deps
+ * @typedef {{
+ *   out: (s: string) => void, err: (s: string) => void,
+ *   importViewer?: typeof importViewer, request?: typeof request, socketPath?: string,
+ *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void
+ * }} Deps
  */
 
+class UsageError extends Error {}
+
+/** @param {string} s */
+function onOff(s) {
+  if (s === 'on' || s === 'true') return true;
+  if (s === 'off' || s === 'false') return false;
+  throw new UsageError(`expected on or off, got "${s}"`);
+}
+
+/** @param {string[]} pairs @param {(v: string) => unknown} convert */
+function keyValues(pairs, convert) {
+  if (pairs.length === 0) throw new UsageError('expected one or more key=value pairs');
+  return Object.fromEntries(
+    pairs.map((pair) => {
+      const at = pair.indexOf('=');
+      if (at <= 0) throw new UsageError(`expected key=value, got "${pair}"`);
+      return [pair.slice(0, at), convert(pair.slice(at + 1))];
+    })
+  );
+}
+
+/** @param {string | undefined} s @param {string} name */
+function number(s, name) {
+  if (s === undefined) return undefined;
+  const n = Number(s);
+  if (!Number.isFinite(n)) throw new UsageError(`${name} must be a number, got "${s}"`);
+  return n;
+}
+
+/** @param {string} s */
+const noneToNull = (s) => (s === 'none' ? null : s);
+
 /**
+ * Turns a command line into one protocol command.
+ * @param {string} name
  * @param {string[]} args
- * @param {Deps} deps
+ * @param {() => Promise<string>} readStdin
  */
+export async function toCommand(name, args, readStdin) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: {
+      for: { type: 'string' },
+      fade: { type: 'string' },
+      hold: { type: 'string' },
+    },
+  });
+  const one = () => {
+    if (positionals.length !== 1) throw new UsageError(`${name} takes one argument`);
+    return positionals[0];
+  };
+  const extra = Object.fromEntries(
+    Object.entries({
+      for: number(values.for, '--for'),
+      fade: number(values.fade, '--fade'),
+      hold: number(values.hold, '--hold'),
+    }).filter(([, v]) => v !== undefined)
+  );
+  switch (name) {
+    case 'cue':
+      return { cue: one(), ...extra };
+    case 'state':
+      return { state: keyValues(positionals, String) };
+    case 'look':
+      return { look: one() };
+    case 'text':
+      if (positionals.length === 0) throw new UsageError('text takes the line to show');
+      return { text: positionals.join(' '), ...extra };
+    case 'ui':
+      return { op: 'ui', ...keyValues(positionals, onOff) };
+    case 'behaviors':
+      return { op: 'behaviors', ...keyValues(positionals, onOff) };
+    case 'params':
+      return { op: 'params', values: keyValues(positionals, (v) => number(v, 'value')), ...extra };
+    case 'release':
+      return {
+        op: 'release',
+        params: positionals.length === 0 || positionals.includes('all') ? 'all' : positionals,
+        ...extra,
+      };
+    case 'expression':
+      return { op: 'expression', id: noneToNull(one()) };
+    case 'clip':
+      return { op: 'clip', id: noneToNull(one()) };
+    default: {
+      const source = one();
+      const text = source === '-' ? await readStdin() : source;
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new UsageError('send takes one JSON command (or - to read it from stdin)');
+      }
+    }
+  }
+}
+
+/** @param {Deps} deps */
+const transport = (deps) => ({
+  call: deps.request ?? request,
+  socketPath: deps.socketPath ?? socketPath(),
+});
+
+/** @param {Deps} deps @param {{ status: number, json?: any }} res */
+function failed(deps, res) {
+  const json = res.json ?? {};
+  deps.err(`Error: ${json.error ?? `HTTP ${res.status}`}${json.fix ? `\nFix: ${json.fix}` : ''}`);
+  return 1;
+}
+
+/** @param {string} name @param {string[]} args @param {Deps} deps */
+async function runControl(name, args, deps) {
+  const command = await toCommand(name, args, deps.readStdin ?? readStdin);
+  const { call, socketPath: sp } = transport(deps);
+  const res = await call({ socketPath: sp, method: 'POST', path: '/v1/command', json: command });
+  if (res.status !== 200) return failed(deps, res);
+  for (const note of res.json.notes ?? []) deps.out(`note: ${note}`);
+  deps.out(`ok (cue: ${res.json.cue})`);
+  return 0;
+}
+
+/** @param {string} path @param {Deps} deps */
+async function get(path, deps) {
+  const { call, socketPath: sp } = transport(deps);
+  return call({ socketPath: sp, path });
+}
+
+/** @type {Record<string, (args: string[], deps: Deps) => Promise<number>>} */
+const QUERIES = {
+  async status(_args, deps) {
+    const res = await get('/v1/state', deps);
+    if (res.status !== 200) return failed(deps, res);
+    deps.out(JSON.stringify(res.json, null, 2));
+    return 0;
+  },
+  async rig(_args, deps) {
+    const res = await get('/v1/rig', deps);
+    if (res.status !== 200) return failed(deps, res);
+    deps.out(JSON.stringify(res.json, null, 2));
+    return 0;
+  },
+  async cues(_args, deps) {
+    const res = await get('/v1/cues', deps);
+    if (res.status !== 200) return failed(deps, res);
+    for (const c of res.json.cues) {
+      deps.out(`${c.name.padEnd(10)} ${c.description}${c.duration ? ` (${c.duration} s)` : ''}`);
+    }
+    return 0;
+  },
+  async ping(_args, deps) {
+    const res = await get('/v1/health', deps);
+    if (res.status !== 200) return failed(deps, res);
+    deps.out(`E-chan ${res.json.version} is running (pid ${res.json.pid})`);
+    return 0;
+  },
+  async snapshot(args, deps) {
+    const { values, positionals } = parseArgs({
+      args,
+      allowPositionals: true,
+      options: { scale: { type: 'string' } },
+    });
+    if (positionals.length !== 1) throw new UsageError('snapshot takes the output PNG path');
+    const scale = number(values.scale, '--scale') ?? 1;
+    const res = await get(`/v1/snapshot?scale=${scale}`, deps);
+    if (res.status !== 200) return failed(deps, res);
+    (deps.writeFile ?? writeFileSync)(positionals[0], /** @type {Buffer} */ (res.body));
+    deps.out(`Saved ${positionals[0]}`);
+    return 0;
+  },
+};
+
+/** @param {string[]} args @param {Deps} deps */
 async function runImport(args, deps) {
   const { values, positionals } = parseArgs({
     args,
@@ -48,26 +243,44 @@ async function runImport(args, deps) {
   return 0;
 }
 
-class UsageError extends Error {}
+const CONTROL = [
+  'cue',
+  'state',
+  'look',
+  'text',
+  'ui',
+  'behaviors',
+  'params',
+  'release',
+  'expression',
+  'clip',
+  'send',
+];
 
-/** @type {Record<string, (args: string[], deps: Deps) => Promise<number>>} */
-const COMMANDS = {
-  import: runImport,
-  help: async (_args, deps) => {
-    deps.out(USAGE);
-    return 0;
-  },
-};
+/* c8 ignore next 6 -- reads the real stdin */
+async function readStdin() {
+  /** @type {Buffer[]} */
+  const parts = [];
+  for await (const part of process.stdin) parts.push(part);
+  return Buffer.concat(parts).toString('utf8');
+}
 
 /**
- * Runs one CLI invocation and returns its exit code: 0 done, 1 failed, 2 usage error.
+ * Runs one CLI invocation and returns its exit code.
  * @param {string[]} argv
  * @param {Deps} [deps]
  */
 export async function main(argv, deps = { out: console.log, err: console.error }) {
   const [name, ...rest] = argv;
   const command = name === undefined || name === '--help' || name === '-h' ? 'help' : name;
-  const run = COMMANDS[command];
+  /** @type {((args: string[], deps: Deps) => Promise<number>) | undefined} */
+  const run = CONTROL.includes(command)
+    ? (args, d) => runControl(command, args, d)
+    : command === 'import'
+      ? runImport
+      : command === 'help'
+        ? async (_args, d) => (d.out(USAGE), 0)
+        : QUERIES[command];
   if (!run) {
     deps.err(`Unknown command: ${command}\nFix: echan help`);
     return 2;
@@ -75,6 +288,10 @@ export async function main(argv, deps = { out: console.log, err: console.error }
   try {
     return await run(rest, deps);
   } catch (error) {
+    if (error instanceof NotRunningError) {
+      deps.err(error.message);
+      return 3;
+    }
     const message = /** @type {Error} */ (error).message;
     const usage =
       error instanceof UsageError ||
