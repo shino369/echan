@@ -124,7 +124,8 @@ test('shows a text line in the dialogue box and hides it when switched off', asy
   // The bundled Yusei Magic font loads (CSP font-src, echan:// font type), and the bubble is
   // slightly see-through.
   const look = await ctx.page.evaluate(async () => {
-    await document.fonts.ready;
+    // Load it explicitly: right after the text is set, layout may not have asked for it yet.
+    await document.fonts.load('16px "Yusei Magic"', 'ざこ');
     const bubble = /** @type {HTMLElement} */ (document.getElementById('bubble'));
     const style = getComputedStyle(bubble);
     return {
@@ -138,6 +139,19 @@ test('shows a text line in the dialogue box and hides it when switched off', asy
   const alpha = Number(look.background.match(/rgba?\([^)]*[,/]\s*([\d.]+)\)/)?.[1] ?? 1);
   expect(alpha).toBeGreaterThan(0.6);
   expect(alpha).toBeLessThan(0.9);
+  // A long spoken chunk (three lines) still fits inside the window, heart included.
+  const long = 'おじさん、テスト全部通ったよ。まずコミットが残ってるかと、レビューの指摘を見るね。';
+  await command({ text: long, for: 3 });
+  await ctx.page.waitForFunction((t) => document.getElementById('bubble')?.textContent === t, long);
+  const fit = await ctx.page.evaluate(() => {
+    const bubble = /** @type {HTMLElement} */ (document.getElementById('bubble'));
+    return {
+      top: bubble.getBoundingClientRect().top,
+      heartTop: getComputedStyle(bubble, '::before').top,
+    };
+  });
+  expect(fit.top).toBeGreaterThanOrEqual(0);
+  expect(parseFloat(fit.heartTop)).toBeGreaterThanOrEqual(0); // the heart sits low, not above it
   await command({ op: 'ui', bubble: false });
   expect(
     await ctx.page.evaluate(
