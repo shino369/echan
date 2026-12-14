@@ -18,10 +18,9 @@ import { setSwitch } from '../src/shared/settings.js';
 import { startApp } from '../src/daemon/app.js';
 import { install, uninstall } from '../install/index.js';
 import { HARNESSES } from '../install/targets.js';
-import { setup } from './setup.js';
+import { recordClone, setup } from './setup.js';
 import { download, installModel, packModel, pinnedModel } from './assets.js';
 import { loadConfig } from '../src/voice/config.js';
-import { saveJson } from '../src/shared/store.js';
 import { importViewer } from '../src/tools/import-viewer.js';
 
 export const USAGE = `Usage: echan <command> [options]
@@ -187,11 +186,32 @@ export async function toCommand(name, args, readStdin) {
   }
 }
 
-/** @param {Deps} deps */
-const transport = (deps) => ({
-  call: deps.request ?? request,
-  socketPath: deps.socketPath ?? socketPath(),
-});
+/**
+ * One request to the app, or with `daemon` to the background daemon; a `json` body makes it a POST.
+ * @param {Deps} deps @param {string} route @param {{ json?: unknown, daemon?: boolean }} [o]
+ */
+function call(deps, route, { json, daemon = false } = {}) {
+  return (deps.request ?? request)({
+    socketPath: daemon
+      ? (deps.daemonSocket ?? daemonSocketPath())
+      : (deps.socketPath ?? socketPath()),
+    path: route,
+    ...(json !== undefined && { method: /** @type {const} */ ('POST'), json }),
+  });
+}
+
+/**
+ * Resolves undefined instead of rejecting when nothing is listening.
+ * @template T @param {Promise<T>} pending @returns {Promise<T | undefined>}
+ */
+const unlessDown = (pending) =>
+  pending.catch((error) => {
+    if (!(error instanceof NotRunningError)) throw error;
+    return undefined;
+  });
+
+/** Records this clone in install.json, for hooks copied out of it. @param {Deps} deps */
+const record = (deps) => recordClone(deps.installFile ?? installPath(), deps.root ?? ROOT);
 
 /** @param {Deps} deps @param {{ status: number, json?: any }} res */
 function failed(deps, res) {
@@ -203,48 +223,42 @@ function failed(deps, res) {
 /** @param {string} name @param {string[]} args @param {Deps} deps */
 async function runControl(name, args, deps) {
   const command = await toCommand(name, args, deps.readStdin ?? readStdin);
-  const { call, socketPath: sp } = transport(deps);
-  const res = await call({ socketPath: sp, method: 'POST', path: '/v1/command', json: command });
+  const res = await call(deps, '/v1/command', { json: command });
   if (res.status !== 200) return failed(deps, res);
   for (const note of res.json.notes ?? []) deps.out(`note: ${note}`);
   deps.out(`ok (cue: ${res.json.cue})`);
   return 0;
 }
 
-/** @param {string} path @param {Deps} deps */
-async function get(path, deps) {
-  const { call, socketPath: sp } = transport(deps);
-  return call({ socketPath: sp, path });
-}
+/** @param {any} json @param {Deps} deps */
+const printJson = (json, deps) => deps.out(JSON.stringify(json, null, 2));
+
+/**
+ * A query command: GET [route] and show the answer.
+ * @param {string} route @param {(json: any, deps: Deps) => void} [show]
+ * @returns {(args: string[], deps: Deps) => Promise<number>}
+ */
+const query =
+  (route, show = printJson) =>
+  async (_args, deps) => {
+    const res = await call(deps, route);
+    if (res.status !== 200) return failed(deps, res);
+    show(res.json, deps);
+    return 0;
+  };
 
 /** @type {Record<string, (args: string[], deps: Deps) => Promise<number>>} */
 const QUERIES = {
-  async status(_args, deps) {
-    const res = await get('/v1/state', deps);
-    if (res.status !== 200) return failed(deps, res);
-    deps.out(JSON.stringify(res.json, null, 2));
-    return 0;
-  },
-  async rig(_args, deps) {
-    const res = await get('/v1/rig', deps);
-    if (res.status !== 200) return failed(deps, res);
-    deps.out(JSON.stringify(res.json, null, 2));
-    return 0;
-  },
-  async cues(_args, deps) {
-    const res = await get('/v1/cues', deps);
-    if (res.status !== 200) return failed(deps, res);
-    for (const c of res.json.cues) {
+  status: query('/v1/state'),
+  rig: query('/v1/rig'),
+  cues: query('/v1/cues', (json, deps) => {
+    for (const c of json.cues) {
       deps.out(`${c.name.padEnd(10)} ${c.description}${c.duration ? ` (${c.duration} s)` : ''}`);
     }
-    return 0;
-  },
-  async ping(_args, deps) {
-    const res = await get('/v1/health', deps);
-    if (res.status !== 200) return failed(deps, res);
-    deps.out(`E-chan ${res.json.version} is running (pid ${res.json.pid})`);
-    return 0;
-  },
+  }),
+  ping: query('/v1/health', (json, deps) =>
+    deps.out(`E-chan ${json.version} is running (pid ${json.pid})`)
+  ),
   async snapshot(args, deps) {
     const { values, positionals } = parseArgs({
       args,
@@ -253,7 +267,7 @@ const QUERIES = {
     });
     if (positionals.length !== 1) throw new UsageError('snapshot takes the output PNG path');
     const scale = number(values.scale, '--scale') ?? 1;
-    const res = await get(`/v1/snapshot?scale=${scale}`, deps);
+    const res = await call(deps, `/v1/snapshot?scale=${scale}`);
     if (res.status !== 200) return failed(deps, res);
     (deps.writeFile ?? writeFileSync)(positionals[0], /** @type {Buffer} */ (res.body));
     deps.out(`Saved ${positionals[0]}`);
@@ -283,13 +297,8 @@ async function runVoice(args, deps) {
   if (sub !== 'on' && sub !== 'off') return voiceCli(args, deps);
   const on = sub === 'on';
   setSwitch(deps.settingsFile ?? settingsPath(), 'voice', on);
-  if (on) {
-    saveJson(deps.installFile ?? installPath(), { schema: 1, clone: deps.root ?? ROOT });
-  } else {
-    await daemonCall('/v1/stop', 'POST', deps).catch((error) => {
-      if (!(error instanceof NotRunningError)) throw error;
-    });
-  }
+  if (on) record(deps);
+  else await unlessDown(call(deps, '/v1/stop', { json: {}, daemon: true }));
   deps.out(`voice ${sub}`);
   return voiceCli([sub], deps);
 }
@@ -398,9 +407,9 @@ async function runInstall(args, deps, mode) {
     home,
     env,
   };
-  const root = deps.root ?? ROOT;
-  if (mode === 'install') saveJson(deps.installFile ?? installPath(), { schema: 1, clone: root });
-  const results = mode === 'install' ? install({ ...options, clone: root }) : uninstall(options);
+  if (mode === 'install') record(deps);
+  const results =
+    mode === 'install' ? install({ ...options, clone: deps.root ?? ROOT }) : uninstall(options);
   let failed = false;
   for (const r of results) {
     if (r.refused) {
@@ -495,16 +504,13 @@ async function runAvatar(args, deps) {
   const [sub] = args;
   if (sub !== 'on' && sub !== 'off') throw new UsageError('avatar takes on or off');
   setSwitch(deps.settingsFile ?? settingsPath(), 'avatar', sub === 'on');
-  const { call, socketPath: sp } = transport(deps);
   if (sub === 'off') {
-    await call({ socketPath: sp, method: 'POST', path: '/v1/quit', json: {} }).catch((error) => {
-      if (!(error instanceof NotRunningError)) throw error;
-    });
+    await unlessDown(call(deps, '/v1/quit', { json: {} }));
     deps.out('avatar off');
     return 0;
   }
-  saveJson(deps.installFile ?? installPath(), { schema: 1, clone: deps.root ?? ROOT });
-  const running = await call({ socketPath: sp, path: '/v1/health' }).then(
+  record(deps);
+  const running = await call(deps, '/v1/health').then(
     (res) => res.status === 200,
     () => false
   );
@@ -514,35 +520,22 @@ async function runAvatar(args, deps) {
   return 0;
 }
 
-/** @param {string} route @param {'GET' | 'POST'} method @param {Deps} deps */
-function daemonCall(route, method, deps) {
-  const call = deps.request ?? request;
-  return call({
-    socketPath: deps.daemonSocket ?? daemonSocketPath(),
-    path: route,
-    method,
-    ...(method === 'POST' && { json: {} }),
-  });
-}
-
 /** @param {string[]} args @param {Deps} deps */
 async function runDaemon(args, deps) {
   const [sub] = args;
   if (sub !== 'status' && sub !== 'stop') throw new UsageError('daemon takes status or stop');
-  try {
-    const res = await daemonCall(
-      sub === 'status' ? '/v1/status' : '/v1/exit',
-      sub === 'status' ? 'GET' : 'POST',
-      deps
-    );
-    if (res.status !== 200) return failed(deps, res);
-    deps.out(sub === 'status' ? JSON.stringify(res.json, null, 2) : 'daemon stopped');
-    return 0;
-  } catch (error) {
-    if (!(error instanceof NotRunningError)) throw error;
+  const res = await unlessDown(
+    sub === 'status'
+      ? call(deps, '/v1/status', { daemon: true })
+      : call(deps, '/v1/exit', { json: {}, daemon: true })
+  );
+  if (!res) {
     deps.out('daemon is not running (a hook starts it when voice or avatar is on)');
     return sub === 'status' ? 3 : 0;
   }
+  if (res.status !== 200) return failed(deps, res);
+  deps.out(sub === 'status' ? JSON.stringify(res.json, null, 2) : 'daemon stopped');
+  return 0;
 }
 
 /** @param {string[]} args @param {Deps} deps */

@@ -21,6 +21,12 @@ const HOOK_RUNS = [
   ['cli', 'echan.js'],
 ];
 
+/**
+ * Records [clone] in install.json, for hooks copied out of it (the kyoten plugin).
+ * @param {string} installFile @param {string} clone
+ */
+export const recordClone = (installFile, clone) => saveJson(installFile, { schema: 1, clone });
+
 /** True when [cmd] runs. @param {string} cmd */
 const runs = (cmd) =>
   spawnSync(cmd, ['-version'], { stdio: 'ignore', windowsHide: true }).status === 0;
@@ -31,7 +37,7 @@ export function setup(options) {
   const resolve = options.resolve ?? createRequire(import.meta.url).resolve;
   /** @type {string[]} */
   const notes = [];
-  saveJson(options.installFile, { schema: 1, clone: options.root });
+  recordClone(options.installFile, options.root);
   notes.push(`recorded this clone in ${options.installFile}`);
 
   /* c8 ignore next -- Windows has no mode bits */
