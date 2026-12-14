@@ -4,15 +4,11 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { main } from '../cli/echan.js';
 import { NotRunningError } from '../src/shared/client.js';
-import { fresh } from './support.js';
+import { captureIo, fresh } from './support.js';
 
 /** @param {Record<string, unknown>} [over] */
 function io(over = {}) {
   const dir = fresh();
-  /** @type {string[]} */
-  const out = [];
-  /** @type {string[]} */
-  const err = [];
   /** @type {any[][]} */
   const spawned = [];
   const spawn = vi.fn((bin, args) => {
@@ -22,24 +18,16 @@ function io(over = {}) {
     return child;
   });
   const request = vi.fn(async () => ({ status: 200, json: { ok: true, speaking: false } }));
-  return {
-    dir,
-    out,
-    err,
-    spawned,
+  const t = captureIo({
+    settingsFile: path.join(dir, 'config.json'),
+    installFile: path.join(dir, 'install.json'),
+    daemonSocket: path.join(dir, 'daemon.sock'),
+    root: '/clone',
+    spawn,
     request,
-    deps: /** @type {any} */ ({
-      out: (/** @type {string} */ s) => out.push(s),
-      err: (/** @type {string} */ s) => err.push(s),
-      settingsFile: path.join(dir, 'config.json'),
-      installFile: path.join(dir, 'install.json'),
-      daemonSocket: path.join(dir, 'daemon.sock'),
-      root: '/clone',
-      spawn,
-      request,
-      ...over,
-    }),
-  };
+    ...over,
+  });
+  return { ...t, dir, spawned, request };
 }
 
 const json = (/** @type {string} */ file) => JSON.parse(readFileSync(file, 'utf8'));

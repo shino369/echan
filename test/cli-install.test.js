@@ -3,32 +3,21 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { main } from '../cli/echan.js';
 import { setup } from '../cli/setup.js';
-import { fresh } from './support.js';
+import { captureIo, fresh } from './support.js';
 
 /** @param {Record<string, unknown>} [over] */
 function io(over = {}) {
   const home = fresh();
   const cwd = fresh();
-  /** @type {string[]} */
-  const out = [];
-  /** @type {string[]} */
-  const err = [];
-  return {
+  const t = captureIo({
     home,
     cwd,
-    out,
-    err,
-    deps: /** @type {any} */ ({
-      out: (/** @type {string} */ s) => out.push(s),
-      err: (/** @type {string} */ s) => err.push(s),
-      home,
-      cwd,
-      env: {},
-      root: path.resolve('.'),
-      installFile: path.join(home, 'install.json'),
-      ...over,
-    }),
-  };
+    env: {},
+    root: path.resolve('.'),
+    installFile: path.join(home, 'install.json'),
+    ...over,
+  });
+  return { ...t, home, cwd };
 }
 
 describe('echan install', () => {

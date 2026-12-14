@@ -1,37 +1,23 @@
 import { describe, expect, it, vi } from 'vitest';
 import { main, USAGE } from '../cli/echan.js';
-
-function io() {
-  /** @type {string[]} */
-  const out = [];
-  /** @type {string[]} */
-  const err = [];
-  return {
-    out,
-    err,
-    deps: {
-      out: (/** @type {string} */ s) => out.push(s),
-      err: (/** @type {string} */ s) => err.push(s),
-    },
-  };
-}
+import { captureIo } from './support.js';
 
 describe('echan CLI', () => {
   it('prints help without a command', async () => {
-    const t = io();
+    const t = captureIo();
     expect(await main([], t.deps)).toBe(0);
     expect(t.out).toEqual([USAGE]);
     expect(await main(['--help'], t.deps)).toBe(0);
   });
 
   it('rejects an unknown command with a fix', async () => {
-    const t = io();
+    const t = captureIo();
     expect(await main(['dance'], t.deps)).toBe(2);
     expect(t.err[0]).toMatch(/Unknown command: dance\nFix: echan help/);
   });
 
   it('imports a viewer and summarizes the rig', async () => {
-    const t = io();
+    const t = captureIo();
     const importViewer = vi.fn(async () => ({
       outDir: '/m',
       files: [],
@@ -57,7 +43,7 @@ describe('echan CLI', () => {
   });
 
   it('defaults the model folder and hints at --model3', async () => {
-    const t = io();
+    const t = captureIo();
     const importViewer = vi.fn(async (/** @type {any} */ o) => ({
       outDir: o.outDir,
       files: [],
@@ -71,14 +57,14 @@ describe('echan CLI', () => {
   });
 
   it('reports usage errors with exit 2', async () => {
-    const t = io();
+    const t = captureIo();
     expect(await main(['import'], t.deps)).toBe(2);
     expect(t.err[0]).toMatch(/one viewer HTML path\nFix: echan help/);
     expect(await main(['import', 'a', '--nope'], t.deps)).toBe(2);
   });
 
   it('reports failures with exit 1', async () => {
-    const t = io();
+    const t = captureIo();
     const importViewer = async () => {
       throw new Error('boom');
     };
@@ -95,7 +81,7 @@ describe('echan CLI', () => {
 describe('command lookup', () => {
   it('treats inherited object names as unknown commands', async () => {
     for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
-      const t = io();
+      const t = captureIo();
       expect(await main([name], t.deps)).toBe(2);
       expect(t.err[0]).toBe(`Unknown command: ${name}\nFix: echan help`);
     }

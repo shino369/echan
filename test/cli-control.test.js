@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { main, toCommand } from '../cli/echan.js';
 import { NotRunningError } from '../src/shared/client.js';
+import { captureIo } from './support.js';
 
 const stdin = async () => '{"cue":"smile"}';
 
@@ -77,10 +78,6 @@ describe('toCommand', () => {
 });
 
 function io(/** @type {any} */ responses = {}) {
-  /** @type {string[]} */
-  const out = [];
-  /** @type {string[]} */
-  const err = [];
   /** @type {any[]} */
   const calls = [];
   const request = vi.fn(async (/** @type {any} */ req) => {
@@ -89,19 +86,8 @@ function io(/** @type {any} */ responses = {}) {
     if (res instanceof Error) throw res;
     return res;
   });
-  return {
-    out,
-    err,
-    calls,
-    deps: {
-      out: (/** @type {string} */ s) => out.push(s),
-      err: (/** @type {string} */ s) => err.push(s),
-      request: /** @type {any} */ (request),
-      socketPath: '/tmp/x.sock',
-      readStdin: stdin,
-      writeFile: vi.fn(),
-    },
-  };
+  const t = captureIo({ request, socketPath: '/tmp/x.sock', readStdin: stdin, writeFile: vi.fn() });
+  return { ...t, calls };
 }
 
 describe('echan control commands', () => {

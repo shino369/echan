@@ -10,7 +10,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { download, installModel, packModel, pinnedModel, REQUIRED_FILES } from '../cli/assets.js';
 import { main } from '../cli/echan.js';
-import { fresh } from './support.js';
+import { captureIo, fresh } from './support.js';
 
 /** A fake imported model and a repo root with LICENSE and assets.json. */
 function world() {
@@ -230,23 +230,7 @@ describe('download', () => {
 
 describe('echan fetch and pack-model', () => {
   /** @param {string} root @param {string} model */
-  const io = (root, model, extra = {}) => {
-    /** @type {string[]} */
-    const out = [];
-    /** @type {string[]} */
-    const err = [];
-    return {
-      out,
-      err,
-      deps: /** @type {any} */ ({
-        out: (/** @type {string} */ s) => out.push(s),
-        err: (/** @type {string} */ s) => err.push(s),
-        root,
-        modelDir: model,
-        ...extra,
-      }),
-    };
-  };
+  const io = (root, model, extra = {}) => captureIo({ root, modelDir: model, ...extra });
 
   it('packs, then fetches from a file', async () => {
     const w = world();
