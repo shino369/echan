@@ -20,11 +20,25 @@ async function load() {
   const rig = await (await fetch('../model/rig.json')).json();
   const player = await P2LPlayer.create(canvas, '../model/p2l_runtime.wasm', '../model/rig.p2lrt');
   const bubble = createBubble(/** @type {HTMLElement} */ (document.getElementById('bubble')));
-  /** @type {{ mixer: import('../shared/mixer.js').Mixer } | null} */
+  /** @type {ReturnType<typeof createAvatar> | null} */
   let ref = null;
-  const audio = createAudio({ muted: () => ref?.mixer.ui.mute === true });
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let hideLater;
+  const audio = createAudio({
+    muted: () => ref?.mixer.ui.mute === true,
+    // A sentence is heard now: its line goes in the bubble and its tag's cue plays.
+    onChunk: (chunk) => {
+      clearTimeout(hideLater);
+      if (chunk.cue) ref?.run({ cue: chunk.cue });
+      if (chunk.text) bubble.say(chunk.text, 600);
+    },
+    onEnd: () => {
+      clearTimeout(hideLater);
+      hideLater = setTimeout(() => bubble.hide(), 1500);
+    },
+  });
   host.onAudio((/** @type {any} */ msg) => {
-    if (msg.type === 'start') audio.start(msg.id, msg.rate);
+    if (msg.type === 'start') audio.start(msg.id, msg.rate, msg.generation ?? null);
     else if (msg.type === 'data') audio.data(msg.id, msg.bytes);
     else if (msg.type === 'abort') audio.abort(msg.id);
   });

@@ -207,6 +207,29 @@ function fakeChild() {
   return child;
 }
 
+describe('echan chunk', () => {
+  it('forwards a kyoten-voice chunk event from stdin', async () => {
+    const t = io({ '*': { status: 200, json: { ok: true } } });
+    const line = '{"generation":"7","offset":17640,"rate":44100,"tag":"[囁き]","text":"ねぇ"}';
+    const deps = { ...t.deps, readStdin: async () => line + '\n' };
+    expect(await main(['chunk'], deps)).toBe(0);
+    expect(t.calls[0]).toMatchObject({ method: 'POST', path: '/v1/chunk', json: JSON.parse(line) });
+    expect(t.out).toEqual([]);
+  });
+
+  it('refuses stdin that is not JSON', async () => {
+    const t = io({});
+    expect(await main(['chunk'], { ...t.deps, readStdin: async () => 'nope' })).toBe(2);
+    expect(t.calls).toEqual([]);
+  });
+
+  it('prints the refusal from the app', async () => {
+    const t = io({ '*': { status: 400, json: { ok: false, error: 'bad offset' } } });
+    expect(await main(['chunk'], { ...t.deps, readStdin: async () => '{}' })).toBe(1);
+    expect(t.err[0]).toBe('Error: bad offset');
+  });
+});
+
 describe('echan play-pcm', () => {
   it('streams stdin into the app', async () => {
     const t = io({ '*': { status: 200, json: { ok: true, seconds: 1.5 } } });
@@ -217,6 +240,13 @@ describe('echan play-pcm', () => {
       path: '/v1/audio?rate=44100',
       stream: input,
     });
+  });
+
+  it('tells the app which kyoten-voice generation the stream is', async () => {
+    const t = io({ '*': { status: 200, json: { ok: true } } });
+    const deps = { ...t.deps, stdin: Readable.from([]), env: { KYOTEN_VOICE_GENERATION: '7' } };
+    expect(await main(['play-pcm', '--rate', '44100'], deps)).toBe(0);
+    expect(t.calls[0].path).toBe('/v1/audio?rate=44100&generation=7');
   });
 
   it('prints the refusal from the app', async () => {

@@ -35,12 +35,26 @@ describe('relayAudio', () => {
     stream.write(Buffer.from([1, 2, 3, 4]));
     stream.end(Buffer.from([5, 6]));
     const result = await done;
-    expect(r.sent[0]).toEqual({ type: 'start', id: r.sent[0].id, rate: 8000 });
+    expect(r.sent[0]).toEqual({ type: 'start', id: r.sent[0].id, rate: 8000, generation: null });
     const bytes = r.sent.filter((m) => m.type === 'data').flatMap((m) => [...m.bytes]);
     expect(bytes).toEqual([1, 2, 3, 4, 5, 6]);
     expect(r.sent.some((m) => m.type === 'abort')).toBe(false);
     expect(r.waits).toEqual([{ id: r.sent[0].id, timeoutMs: 1 + 10000 }]);
     expect(result).toEqual({ ok: true, seconds: 6 / 16000 });
+  });
+
+  it('passes the kyoten-voice generation and refuses a malformed one', async () => {
+    const r = recorder();
+    const stream = incoming();
+    const done = relayAudio(stream, new URLSearchParams('rate=8000&generation=42'), r);
+    stream.end();
+    await done;
+    expect(r.sent[0].generation).toBe('42');
+    const bad = incoming();
+    bad.end();
+    await expect(
+      relayAudio(bad, new URLSearchParams('rate=8000&generation=a/b'), r)
+    ).rejects.toThrow(/generation/);
   });
 
   it('gives each stream a new id', async () => {

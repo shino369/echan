@@ -398,8 +398,10 @@ async function start() {
         if (!result.ok) throw new MotionError(result.error, result.fix);
         return result;
       },
-      chunk: async () => {
-        throw new MotionError('chunk events arrive in a later version');
+      chunk: async (body) => {
+        const result = await ask('chunk', body);
+        if (!result.ok) throw new MotionError(result.error, result.fix);
+        return result;
       },
       audio: async (stream, query) => {
         const info = /** @type {{ ok: boolean, error?: string }} */ (await ready);

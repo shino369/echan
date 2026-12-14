@@ -216,6 +216,14 @@ export class StreamClock {
     return -1;
   }
 
+  /** How many samples have been heard by [time], gaps skipped. @param {number} time */
+  position(time) {
+    let heard = 0;
+    for (const s of this.segments)
+      heard += Math.min(s.length, Math.max(0, Math.floor((time - s.time) * this.rate + 1e-6)));
+    return heard;
+  }
+
   /** When stream sample [n] is heard, or null when it has not been scheduled. @param {number} n */
   timeOf(n) {
     const s = this.segments.find((seg) => n >= seg.sample && n < seg.sample + seg.length);

@@ -1,6 +1,7 @@
 // Plays PCM streams from the main process and listens to what is being heard for lip sync.
 // Chunks are scheduled back to back as AudioBufferSourceNodes after a 100 ms lead; the stream
 // clock says which sample plays now, and the analyser reads the window ending there.
+import { ChunkSchedule } from '../shared/chunks.js';
 import { LipSync, StreamClock, pcm16ToFloat } from '../shared/lipsync.js';
 
 const LEAD = 0.1;
@@ -8,14 +9,21 @@ const WINDOW = 2048;
 
 /**
  * @typedef {{
- *   id: number, rate: number, clock: StreamClock, lip: LipSync, carry: Uint8Array,
+ *   id: number, rate: number, generation: string | null, clock: StreamClock, lip: LipSync, carry: Uint8Array,
  *   chunks: { start: number, samples: Float32Array }[], sources: AudioBufferSourceNode[],
  *   ended: boolean, finish: () => void, done: Promise<void>
  * }} Stream
  */
 
-/** @param {{ muted: () => boolean }} options */
-export function createAudio({ muted }) {
+/**
+ * @param {{
+ *   muted: () => boolean,
+ *   onChunk: (chunk: import('../shared/chunks.js').Chunk) => void,
+ *   onEnd: () => void
+ * }} options
+ */
+export function createAudio({ muted, onChunk, onEnd }) {
+  const chunks = new ChunkSchedule();
   /** @type {AudioContext | null} */
   let ctx = null;
   /** @type {GainNode | null} */
@@ -48,17 +56,20 @@ export function createAudio({ muted }) {
     endTimer = null;
     stream.finish();
     stream = null;
+    onEnd();
   }
 
-  /** @param {number} id @param {number} rate */
-  function start(id, rate) {
+  /** @param {number} id @param {number} rate @param {string | null} generation */
+  function start(id, rate, generation) {
     stop();
+    chunks.start(generation);
     /** @type {() => void} */
     let finish = () => {};
     const done = new Promise((resolve) => (finish = () => resolve(undefined)));
     stream = {
       id,
       rate,
+      generation,
       clock: new StreamClock(rate, LEAD),
       lip: new LipSync(rate),
       carry: new Uint8Array(0),
@@ -117,6 +128,7 @@ export function createAudio({ muted }) {
     if (!stream || !ctx) return null;
     if (gain) gain.gain.value = muted() ? 0 : 1;
     const heard = ctx.currentTime - (ctx.outputLatency || 0);
+    for (const chunk of chunks.due(stream.generation, stream.clock.position(heard))) onChunk(chunk);
     const at = stream.clock.sampleAt(heard);
     // Before the first sample (lead) or in an underrun gap the window is silent.
     const window = new Float32Array(WINDOW);
@@ -138,13 +150,10 @@ export function createAudio({ muted }) {
     return stream.lip.analyze(window, dt);
   }
 
-  /** When stream sample [n] is heard, in performance.now() milliseconds, or null. @param {number} id @param {number} n */
-  function timeOf(id, n) {
-    if (!stream || stream.id !== id || !ctx) return null;
-    const t = stream.clock.timeOf(n);
-    if (t === null) return null;
-    return performance.now() + (t + (ctx.outputLatency || 0) - ctx.currentTime) * 1000;
+  /** @param {import('../shared/chunks.js').Chunk} chunk */
+  function addChunk(chunk) {
+    chunks.add(chunk);
   }
 
-  return { start, data, end, abort, speech, timeOf, playing: () => stream !== null };
+  return { start, data, end, abort, speech, addChunk, playing: () => stream !== null };
 }

@@ -48,10 +48,10 @@ function vowelPcm(seconds) {
   return pcm;
 }
 
-/** Runs `echan play-pcm` like kyoten-voice does, feeding [pcm] in real time. @param {Buffer} pcm */
-function playPcm(pcm) {
+/** Runs `echan play-pcm` like kyoten-voice does, feeding [pcm] in real time. @param {Buffer} pcm @param {string} [generation] */
+function playPcm(pcm, generation = '') {
   const child = spawn(process.execPath, ['cli/echan.js', 'play-pcm', '--rate', String(RATE)], {
-    env: { ...process.env, ECHAN_HOME: ctx.home },
+    env: { ...process.env, ECHAN_HOME: ctx.home, KYOTEN_VOICE_GENERATION: generation },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -126,4 +126,47 @@ test('a new stream replaces the one playing', async () => {
   ]);
   // kyoten-voice kills the old player itself; here the old one just feeds a stream nobody plays.
   expect(order).toEqual(['second 0', 'first 0']);
+});
+
+const bubbleText = () => ctx.page.evaluate(() => document.getElementById('bubble')?.textContent);
+const bubbleHidden = () =>
+  ctx.page.evaluate(() => /** @type {HTMLElement} */ (document.getElementById('bubble')).hidden);
+
+test('shows each chunk line and plays its cue when that sample is heard', async () => {
+  const chunk = (/** @type {object} */ json) =>
+    request({ socketPath: sock, method: 'POST', path: '/v1/chunk', json });
+  // kyoten-voice may announce chunks before play-pcm has connected.
+  expect(
+    (
+      await chunk({
+        generation: 'g1',
+        offset: 0,
+        rate: RATE,
+        tag: '[優しく]',
+        text: '[優しく]おはよ',
+      })
+    ).status
+  ).toBe(200);
+  await chunk({ generation: 'g1', offset: RATE, tag: '[からかうように]', text: 'ざぁこ♡' });
+  const started = Date.now();
+  const { exited } = playPcm(vowelPcm(1.6), 'g1');
+  await expect.poll(bubbleText, { timeout: 2000 }).toBe('おはよ');
+  expect((await state()).cue).toBe('gentle');
+  await expect.poll(bubbleText, { timeout: 2000 }).toBe('ざぁこ♡');
+  expect(Date.now() - started).toBeGreaterThan(900);
+  expect((await state()).cue).toBe('teasing');
+  await exited;
+  expect(await bubbleHidden()).toBe(false);
+  await expect.poll(bubbleHidden, { timeout: 2500 }).toBe(true);
+});
+
+test('refuses a malformed chunk with a fix', async () => {
+  const res = await request({
+    socketPath: sock,
+    method: 'POST',
+    path: '/v1/chunk',
+    json: { offset: -1 },
+  });
+  expect(res.status).toBe(400);
+  expect(res.json.fix).toMatch(/offset/);
 });

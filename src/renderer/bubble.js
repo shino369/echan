@@ -23,14 +23,15 @@ export function createBubble(el) {
       if (!on) hide();
     },
     /**
-     * Types [text] out over a third of [seconds] (at most 1.5 s), keeps it, then hides.
+     * Types [text] out (at most 60 ms a character, done within a third of [seconds] and 1.5 s),
+     * keeps it, then hides.
      * @param {string} text @param {number} seconds
      */
     say(text, seconds) {
       if (!enabled) return;
       hide();
       const chars = [...text];
-      const step = Math.min(1500, (seconds * 1000) / 3) / Math.max(1, chars.length);
+      const step = Math.min(60, Math.min(1500, (seconds * 1000) / 3) / Math.max(1, chars.length));
       let shown = 0;
       el.hidden = false;
       typeTimer = setInterval(() => {

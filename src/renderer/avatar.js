@@ -1,6 +1,7 @@
 // Connects the mixer to the PSD2Live player: each frame the mixer's base values, overrides, gaze,
 // behaviors, and clip and expression changes go to the runtime before its own update. Also answers
 // the main process's requests (commands, state, rig, cues, snapshot).
+import { parseChunk } from '../shared/chunks.js';
 import { Mixer } from '../shared/mixer.js';
 import { MotionError, loadMotionSet, mergeUserCues } from '../shared/motions.js';
 import { BodyFollow } from '../shared/procedural.js';
@@ -16,7 +17,10 @@ import { parseCommand } from '../shared/protocol.js';
  * @param {{
  *   player: any, rig: Rig & { canvas?: unknown }, config: any,
  *   host: any, bubble: { say: (text: string, seconds: number) => void, setEnabled: (on: boolean) => void },
- *   audio?: { speech: (dt: number) => Speech | null, end: (id: number) => Promise<void> }
+ *   audio?: {
+ *     speech: (dt: number) => Speech | null, end: (id: number) => Promise<void>,
+ *     addChunk: (chunk: import('../shared/chunks.js').Chunk) => void
+ *   }
  * }} options
  */
 export function createAvatar({ player, rig, config, host, bubble, audio }) {
@@ -155,6 +159,9 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
           };
         case 'cues':
           return { ok: true, cues: cues() };
+        case 'chunk':
+          audio?.addChunk(parseChunk(payload, mixer.set));
+          return { ok: true };
         case 'audioEnd':
           await audio?.end(Number(payload?.id));
           return { ok: true };

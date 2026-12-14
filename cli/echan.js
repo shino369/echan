@@ -35,6 +35,8 @@ Queries
 Voice
   play-pcm --rate <Hz>            Play s16le mono PCM from stdin through her, with lip sync
                                   (kyoten-voice player); plays with ffplay when the app is closed
+  chunk                           Forward one kyoten-voice chunk event (JSON on stdin): the
+                                  dialogue box line and the tag's cue, timed to the audio
 
 Setup
   import <viewer.html> [--model3 <model3.json>] [--out <dir>] [--force]
@@ -47,7 +49,7 @@ Exit codes: 0 done, 1 refused or failed (with a Fix line), 2 usage error, 3 app 
  *   out: (s: string) => void, err: (s: string) => void,
  *   importViewer?: typeof importViewer, request?: typeof request, socketPath?: string,
  *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void,
- *   stdin?: NodeJS.ReadableStream, spawn?: typeof nodeSpawn,
+ *   stdin?: NodeJS.ReadableStream, spawn?: typeof nodeSpawn, env?: NodeJS.ProcessEnv,
  *   onSignal?: (name: NodeJS.Signals, handler: () => void) => void
  * }} Deps
  */
@@ -239,6 +241,20 @@ export const ffplayArgs = (rate) => [
   '-',
 ];
 
+/** @param {string[]} _args @param {Deps} deps */
+async function runChunk(_args, deps) {
+  const input = await (deps.readStdin ?? readStdin)();
+  let json;
+  try {
+    json = JSON.parse(input);
+  } catch {
+    throw new UsageError('chunk reads one JSON line on stdin (kyoten-voice onChunk)');
+  }
+  const { call, socketPath: sp } = transport(deps);
+  const res = await call({ socketPath: sp, method: 'POST', path: '/v1/chunk', json });
+  return res.status === 200 ? 0 : failed(deps, res);
+}
+
 /** @param {string[]} args @param {Deps} deps */
 async function runPlayPcm(args, deps) {
   const { values } = parseArgs({ args, options: { rate: { type: 'string' } } });
@@ -248,10 +264,15 @@ async function runPlayPcm(args, deps) {
   /* c8 ignore next -- the real stdin */
   const stdin = deps.stdin ?? process.stdin;
   const { call, socketPath: sp } = transport(deps);
+  // kyoten-voice names the stream so its chunk events find it.
+  /* c8 ignore next -- the real environment */
+  const generation = (deps.env ?? process.env).KYOTEN_VOICE_GENERATION;
+  const query = new URLSearchParams({ rate: String(rate) });
+  if (generation) query.set('generation', generation);
   try {
     const res = await call({
       socketPath: sp,
-      path: `/v1/audio?rate=${rate}`,
+      path: `/v1/audio?${query}`,
       method: 'POST',
       stream: stdin,
     });
@@ -348,9 +369,11 @@ export async function main(argv, deps = { out: console.log, err: console.error }
       ? runImport
       : command === 'play-pcm'
         ? runPlayPcm
-        : command === 'help'
-          ? async (_args, d) => (d.out(USAGE), 0)
-          : QUERIES[command];
+        : command === 'chunk'
+          ? runChunk
+          : command === 'help'
+            ? async (_args, d) => (d.out(USAGE), 0)
+            : QUERIES[command];
   if (!run) {
     deps.err(`Unknown command: ${command}\nFix: echan help`);
     return 2;

@@ -321,7 +321,7 @@ mode, and a duration after which she returns to `idle`. Cues never change `state
 ## 6. kyoten-voice integration
 
 1. **Audio, no kyoten-voice change:** set kyoten-voice `config.player` to
-   `["node", "<echan-desktop>/cli.js", "play-pcm", "--rate", "{rate}"]`. `play-pcm` streams stdin to
+   `["node", "<echan-desktop>/cli/echan.js", "play-pcm", "--rate", "{rate}"]`. `play-pcm` streams stdin to
    the app. When the app is not running it `exec`s ffplay with kyoten-voice's default arguments, so
    speech never goes silent. A killed `play-pcm` closes the stream and the app stops at once.
 2. **Chunk events, small kyoten-voice change (P3, separate PR to kyoten-skills):** an optional
@@ -329,8 +329,10 @@ mode, and a duration after which she returns to `idle`. Cues never change `state
    chunk to the player, with one JSON line on stdin:
    `{"generation":"…","offset":123456,"rate":44100,"tag":"[からかうように]","text":"…"}`.
    `offset` is the chunk's first sample in the player stream, counted by `lazyPlayer` (lead
-   silence included), so the app can align the bubble and the cue with what is heard. Example:
-   `["node", "<echan-desktop>/cli.js", "chunk"]`. `echan chunk` forwards it; the app maps `tag`
+   silence included), so the app can align the bubble and the cue with what is heard. The player
+   process gets the same generation in `KYOTEN_VOICE_GENERATION`, which `play-pcm` passes to
+   `/v1/audio`; a chunk that arrives before its stream connects waits for it. Example:
+   `["node", "<echan-desktop>/cli/echan.js", "chunk"]`. `echan chunk` forwards it; the app maps `tag`
    through `motions.json` `tags` and shows `text` in the dialogue box. Without the PR, the hook's
    `stop` reaction applies and there is no bubble for voice.
 
