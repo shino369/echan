@@ -12,7 +12,7 @@ export const HARNESSES = /** @type {const} */ (['claude', 'codex', 'agy', 'dsh']
  *   format: 'claude' | 'agy',
  *   hooksFile: string,
  *   skillDir: string,
- *   events: { stop: string, post_tool: string, pre_tool: string },
+ *   events: { stop: string, post_tool: string, pre_tool: string, prompt: string },
  *   note?: string,
  * }} Target
  */
@@ -24,7 +24,12 @@ export const HARNESSES = /** @type {const} */ (['claude', 'codex', 'agy', 'dsh']
  * @returns {Target | { refused: string }}
  */
 export function target(harness, scope, { project, home = os.homedir(), env = process.env }) {
-  const claudeEvents = { stop: 'Stop', post_tool: 'PostToolUse', pre_tool: 'PreToolUse' };
+  const claudeEvents = {
+    stop: 'Stop',
+    post_tool: 'PostToolUse',
+    pre_tool: 'PreToolUse',
+    prompt: 'UserPromptSubmit',
+  };
   if (harness === 'claude') {
     return scope === 'global'
       ? {
@@ -71,7 +76,12 @@ export function target(harness, scope, { project, home = os.homedir(), env = pro
       format: 'agy',
       hooksFile: path.join(project, '.agents', 'hooks.json'),
       skillDir: path.join(project, '.agents', 'skills', 'echan'),
-      events: { stop: 'Stop', post_tool: 'PostInvocation', pre_tool: 'PreToolUse' },
+      events: {
+        stop: 'Stop',
+        post_tool: 'PostInvocation',
+        pre_tool: 'PreToolUse',
+        prompt: 'PreInvocation',
+      },
     };
   }
   return {

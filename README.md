@@ -121,6 +121,11 @@ node cli/echan.js uninstall --scope global
 Every file install changes is backed up first (`<file>.echan-backup-<time>`), a file that is not
 valid JSON is left alone, and uninstall removes only echan's own entries and skill copy.
 
+While the avatar is on, each prompt also reminds the agent what it can make her do: one line with
+the cue names and state options of her motion set (the model's own `motions.json`, else the
+clone's), the `cue`, `state`, `text`, and `params` commands, and `cues` and `rig` to list
+them (`UserPromptSubmit` in Claude Code and Codex, a turn's first `PreInvocation` in agy).
+
 ## kyoten hook and skill
 
 ```bash
@@ -129,7 +134,9 @@ pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clo
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
-kyoten wires the hook into its CLIs itself, so `install` refuses on this path.
+kyoten wires the hook into its CLIs itself, so `install` refuses on this path. kyoten plugin hooks
+have no prompt event and never reach the model, so on this path the skill alone tells agents what
+she can do.
 
 The hook is silent and fail-open, and returns in about 60 ms. The skill teaches agents the avatar
 commands, run as `pnpm plugin run echan <command>`.

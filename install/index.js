@@ -87,11 +87,13 @@ export function install({ clone, harnesses, scope, project, home, env, now = () 
     if ('refused' in t) return { harness, refused: t.refused };
     const current = readConfig(t.hooksFile);
     if (!current.ok) return { harness, refused: current.error };
-    const entries = /** @type {const} */ (['stop', 'post_tool', 'pre_tool']).map((event) => ({
-      event,
-      name: t.events[event],
-      command: hookCommand(clone, harness, event),
-    }));
+    const entries = /** @type {const} */ (['stop', 'post_tool', 'pre_tool', 'prompt']).map(
+      (event) => ({
+        event,
+        name: t.events[event],
+        command: hookCommand(clone, harness, event),
+      })
+    );
     const next =
       t.format === 'agy'
         ? addAgy(withoutAgy(current.json).config, entries)

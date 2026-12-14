@@ -316,6 +316,101 @@ describe('main', () => {
   });
 });
 
+describe('prompt reminder', () => {
+  const MOTIONS = {
+    cues: { smile: {}, wink: {} },
+    states: { outfit: { default: 'default', options: { default: {}, pop: {} } }, bad: 1 },
+  };
+
+  it('names the cues, states, and commands of the motion set', () => {
+    const text = hook.reminder(MOTIONS, 'node "/c/cli/echan.js"');
+    expect(text).toMatch(/^\[E-chan\] /);
+    expect(text).toContain('cue <name> [--for <s>]: smile wink.');
+    expect(text).toContain('state <group>=<option>: outfit=default|pop.');
+    expect(text).toContain('with node "/c/cli/echan.js" <command>');
+    expect(text.split('/c/cli/echan.js')).toHaveLength(2);
+    expect(text).toContain('cues and rig list them.');
+    expect(text).toMatch(/text "<line>"/);
+    expect(text).toMatch(/params <Id>=<value>/);
+  });
+
+  it('still names the commands without a motion set', () => {
+    const text = hook.reminder(null, 'echan');
+    expect(text).toContain('cue <name> [--for <s>].');
+    expect(text).not.toContain('state <group>');
+  });
+
+  /** Runs main for a prompt event and returns its status and what it printed. */
+  async function prompt(/** @type {Record<string, any>} */ opts) {
+    /** @type {string[]} */
+    const out = [];
+    const status = await hook.main({
+      argv: ['--harness', opts.harness ?? 'claude', '--event', 'prompt'],
+      env: { ECHAN_HOME: opts.dir, ...opts.env },
+      stdin: input(opts.payload ?? { hook_event_name: 'UserPromptSubmit', prompt: 'hi' }),
+      hookDir: opts.hookDir ?? path.resolve('hooks/echan'),
+      write: (/** @type {string} */ s) => out.push(s),
+    });
+    return { status, out: out.join('') };
+  }
+
+  it('prints nothing unless the avatar is on, and never calls the daemon', async () => {
+    const dir = fresh();
+    expect(await prompt({ dir })).toEqual({ status: 'off', out: '' });
+    writeFileSync(path.join(dir, 'config.json'), '{"voice":true}');
+    expect(await prompt({ dir })).toEqual({ status: 'off', out: '' });
+    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true}');
+    expect(await prompt({ dir, env: { KYOTEN_VOICE_TAGGER: '1' } })).toEqual({
+      status: 'skipped',
+      out: '',
+    });
+    const daemon = await fakeDaemon(dir);
+    const { status, out } = await prompt({ dir });
+    await daemon.close();
+    expect(status).toBe('context');
+    expect(daemon.events).toEqual([]);
+    const json = JSON.parse(out);
+    expect(json.hookSpecificOutput.hookEventName).toBe('UserPromptSubmit');
+    const text = json.hookSpecificOutput.additionalContext;
+    // The shipped motion set and this clone's CLI.
+    expect(text).toContain(' wink ');
+    expect(text).toContain('outfit=default|kareshirt|pop');
+    expect(text).toContain(`node "${realpathSync(path.resolve('cli/echan.js'))}" <command>`);
+  });
+
+  it("prefers the model's own motion set", async () => {
+    const dir = fresh();
+    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true}');
+    mkdirSync(path.join(dir, 'model'));
+    writeFileSync(path.join(dir, 'model', 'motions.json'), JSON.stringify(MOTIONS));
+    const text = JSON.parse((await prompt({ dir })).out).hookSpecificOutput.additionalContext;
+    expect(text).toContain('cue <name> [--for <s>]: smile wink.');
+    const other = fresh();
+    writeFileSync(path.join(other, 'motions.json'), JSON.stringify({ cues: { blep: {} } }));
+    const viaEnv = await prompt({ dir, env: { ECHAN_MODEL: other } });
+    expect(JSON.parse(viaEnv.out).hookSpecificOutput.additionalContext).toContain(': blep.');
+  });
+
+  it('answers agy in its own format, on the first invocation of a turn only', async () => {
+    const dir = fresh();
+    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true}');
+    const first = await prompt({ dir, harness: 'agy', payload: { invocationNum: 0 } });
+    expect(first.status).toBe('context');
+    expect(JSON.parse(first.out).injectSteps[0].systemMessage.systemMessage).toMatch(/^\[E-chan\]/);
+    const later = await prompt({ dir, harness: 'agy', payload: { invocationNum: 2 } });
+    expect(later).toEqual({ status: 'skipped', out: '' });
+  });
+
+  it('falls back to a plain command name without a clone', async () => {
+    const dir = fresh();
+    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true}');
+    const { out } = await prompt({ dir, hookDir: fresh() });
+    const text = JSON.parse(out).hookSpecificOutput.additionalContext;
+    expect(text).toContain('with echan <command>');
+    expect(text).toContain('cue <name> [--for <s>].');
+  });
+});
+
 describe('cli forward', () => {
   /** A spawn that records calls and closes each child with the next code. @param {(number | null | Error)[]} codes */
   function spawner(codes = []) {

@@ -77,7 +77,15 @@ describe('install and uninstall', () => {
     expect(next.hooks.Stop[1].hooks[0].command).toBe(
       `node "${path.join(CLONE, 'hooks', 'echan', 'hook.js')}" --harness claude --event stop`
     );
-    expect(Object.keys(next.hooks)).toEqual(['Stop', 'PostToolUse', 'PreToolUse']);
+    expect(Object.keys(next.hooks)).toEqual([
+      'Stop',
+      'PostToolUse',
+      'PreToolUse',
+      'UserPromptSubmit',
+    ]);
+    expect(next.hooks.UserPromptSubmit[0].hooks[0].command).toMatch(
+      /--harness claude --event prompt$/
+    );
     const skill = path.join(home, '.claude', 'skills', 'echan');
     expect(readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toMatch(/^---\nname: echan\n/);
     expect(read(path.join(skill, SKILL_MARK))).toEqual({ clone: CLONE });
@@ -112,6 +120,12 @@ describe('install and uninstall', () => {
     expect(
       read(path.join(project, '.agents', 'hooks.json')).echan.PostInvocation[0].command
     ).toMatch(/--harness agy --event post_tool$/);
+    expect(
+      read(path.join(project, '.codex', 'hooks.json')).hooks.UserPromptSubmit[0].hooks[0].command
+    ).toMatch(/--harness codex --event prompt$/);
+    expect(
+      read(path.join(project, '.agents', 'hooks.json')).echan.PreInvocation[0].command
+    ).toMatch(/--harness agy --event prompt$/);
     expect(existsSync(path.join(project, '.agents', 'skills', 'echan', 'SKILL.md'))).toBe(true);
     expect(results[2]).toMatchObject({ harness: 'dsh', refused: expect.any(String) });
   });

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // The echan hook for every CLI and for kyoten: hands the event to the echan daemon and exits.
-// `node hook.js --harness claude|codex|dsh|agy [--event stop|post_tool|pre_tool]`, or under
+// `node hook.js --harness claude|codex|dsh|agy [--event stop|post_tool|pre_tool|prompt]`, or under
 // kyoten's dispatcher with its payload on stdin. Node builtins only, because kyoten copies this
-// folder alone. Silent and fail-open: it never blocks the CLI, and with the daemon down it starts
-// it (detached) with the event in a private file instead of waiting for it.
+// folder alone. Fail-open: it never blocks the CLI, and with the daemon down it starts it
+// (detached) with the event in a private file instead of waiting for it. Silent, except that a
+// prompt event prints a reminder of what E-chan can do while the avatar is on.
 import { spawn as nodeSpawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
@@ -205,6 +206,82 @@ export function cloneFile(hookDir, dir, ...parts) {
 /** The daemon to start. @param {string} hookDir @param {string} dir */
 export const daemonEntry = (hookDir, dir) => cloneFile(hookDir, dir, 'src', 'daemon', 'main.js');
 
+/** At most this many names of one kind go into the reminder, each cut to NAME_CHARS. */
+const MAX_NAMES = 60;
+const NAME_CHARS = 40;
+/** @param {unknown} v */
+const names = (v) =>
+  isObject(v)
+    ? Object.keys(v)
+        .slice(0, MAX_NAMES)
+        .map((k) => k.slice(0, NAME_CHARS))
+    : [];
+
+/**
+ * The line that tells the agent what it can make E-chan do, from her motion set.
+ * @param {unknown} motions the parsed motions.json, or null @param {string} cli how to run the CLI
+ */
+export function reminder(motions, cli) {
+  const set = isObject(motions) ? motions : {};
+  const cues = names(set.cues);
+  const states = isObject(set.states)
+    ? Object.entries(set.states)
+        .filter(([, s]) => isObject(s) && isObject(s.options))
+        .slice(0, MAX_NAMES)
+        .map(([group, s]) => `${group.slice(0, NAME_CHARS)}=${names(s.options).join('|')}`)
+    : [];
+  return [
+    `[E-chan] Her desktop avatar is on; react to your work with ${cli} <command> (the echan skill has more).`,
+    cues.length ? `cue <name> [--for <s>]: ${cues.join(' ')}.` : 'cue <name> [--for <s>].',
+    ...(states.length ? [`state <group>=<option>: ${states.join(' ')}.`] : []),
+    'text "<line>" shows a line in her bubble; params <Id>=<value> poses any rig parameter;',
+    'cues and rig list them.',
+  ].join(' ');
+}
+
+/** The motion set she plays: the model's own, else the clone's; null when neither reads. @param {string} hookDir @param {string} dir @param {NodeJS.ProcessEnv} env */
+function motionSet(hookDir, dir, env) {
+  const model = env.ECHAN_MODEL ? path.resolve(env.ECHAN_MODEL) : path.join(dir, 'model');
+  for (const file of [
+    ownFile(path.join(model, 'motions.json')),
+    cloneFile(hookDir, dir, 'motions.json'),
+  ]) {
+    if (!file) continue;
+    try {
+      return JSON.parse(readFileSync(file, 'utf8'));
+    } catch {
+      // try the next one
+    }
+  }
+  return null;
+}
+
+/** True when the avatar is on in <data>/config.json. @param {string} dir */
+function avatarOn(dir) {
+  try {
+    return JSON.parse(readFileSync(path.join(dir, 'config.json'), 'utf8'))?.avatar === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The prompt event: the reminder as the CLI's extra context, printed only while the avatar is on.
+ * agy runs PreInvocation before every model call, so only a turn's first one answers.
+ * @param {string} harness @param {unknown} payload @param {string} hookDir @param {string} dir
+ * @param {NodeJS.ProcessEnv} env
+ */
+export function promptContext(harness, payload, hookDir, dir, env) {
+  if (harness === 'agy' && isObject(payload) && typeof payload.invocationNum === 'number') {
+    if (payload.invocationNum !== 0) return null;
+  }
+  const cliFile = cloneFile(hookDir, dir, 'cli', 'echan.js');
+  const text = reminder(motionSet(hookDir, dir, env), cliFile ? `node "${cliFile}"` : 'echan');
+  return harness === 'agy'
+    ? { injectSteps: [{ systemMessage: { systemMessage: text } }] }
+    : { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } };
+}
+
 /**
  * Leaves the event in a private file in the data folder and starts the daemon with it.
  * @param {string} entry @param {unknown} body @param {string} dir
@@ -246,8 +323,9 @@ export async function readInput(stdin) {
  * @param {{
  *   argv: string[], env: NodeJS.ProcessEnv, stdin: AsyncIterable<Buffer | string>,
  *   hookDir?: string, spawn?: typeof nodeSpawn, timeoutMs?: number,
+ *   write?: (text: string) => void,
  * }} io
- * @returns {Promise<'off' | 'skipped' | 'ok' | 'started' | 'failed' | 'down'>}
+ * @returns {Promise<'off' | 'skipped' | 'ok' | 'started' | 'failed' | 'down' | 'context'>}
  */
 export async function main({
   argv,
@@ -256,10 +334,20 @@ export async function main({
   hookDir = path.dirname(fileURLToPath(import.meta.url)),
   spawn,
   timeoutMs = 800,
+  write = (text) => process.stdout.write(text),
 }) {
   // The writer and tagger run a nested agent CLI with this set; its own hooks must stay quiet.
   if (env.KYOTEN_VOICE_TAGGER === '1') return 'skipped';
   const dir = dataDir({ env });
+  // A prompt only reminds the agent what E-chan can do; the daemon never hears of it.
+  if (argv[argv.indexOf('--event') + 1] === 'prompt') {
+    if (!avatarOn(dir)) return 'off';
+    const harness = argv[argv.indexOf('--harness') + 1] ?? 'claude';
+    const output = promptContext(harness, await readInput(stdin), hookDir, dir, env);
+    if (!output) return 'skipped';
+    write(JSON.stringify(output));
+    return 'context';
+  }
   if (!anySwitchOn(dir)) return 'off';
   const body = envelope(await readInput(stdin), argv);
   if (!body) return 'skipped';
@@ -278,10 +366,11 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   const agyDirect = argv[argv.indexOf('--harness') + 1] === 'agy';
   main({ argv, env: process.env, stdin: process.stdin })
     .catch(() => 'failed')
-    .finally(() => {
+    .then((status) => {
       // agy reads a JSON answer from every hook it runs itself (kyoten's dispatcher answers for it).
-      if (agyDirect) process.stdout.write('{}');
-      process.exit(0);
+      if (agyDirect && status !== 'context') process.stdout.write('{}');
+      // Exit once stdout is flushed: pipes are asynchronous on macOS.
+      process.stdout.write('', () => process.exit(0));
     });
 }
 /* c8 ignore stop */

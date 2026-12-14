@@ -10,7 +10,7 @@ export const AGY_TOOLS =
   'run_command|read_file|view_file|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content';
 
 /** @typedef {Record<string, any>} Json */
-/** @typedef {{ event: 'stop' | 'post_tool' | 'pre_tool', name: string, command: string }} Entry */
+/** @typedef {{ event: 'stop' | 'post_tool' | 'pre_tool' | 'prompt', name: string, command: string }} Entry */
 
 /** @param {unknown} v @returns {v is Json} */
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
