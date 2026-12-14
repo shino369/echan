@@ -2,9 +2,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
+  readdirSync,
   realpathSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -80,6 +81,15 @@ describe('install and uninstall', () => {
     const skill = path.join(home, '.claude', 'skills', 'echan');
     expect(readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toMatch(/^---\nname: echan\n/);
     expect(read(path.join(skill, SKILL_MARK))).toEqual({ clone: CLONE });
+  });
+
+  it.skipIf(process.platform === 'win32')('keeps a private file private in its backup', () => {
+    const { home, base } = setup();
+    const settings = path.join(home, '.claude', 'settings.json');
+    mkdirSync(path.dirname(settings), { recursive: true });
+    writeFileSync(settings, '{"env":{"TOKEN":"x"}}', { mode: 0o600 });
+    const [result] = install({ ...base, harnesses: ['claude'], scope: 'global' });
+    expect(statSync(/** @type {string} */ (result.backup)).mode & 0o777).toBe(0o600);
   });
 
   it('is idempotent: a second install changes nothing and makes no backup', () => {

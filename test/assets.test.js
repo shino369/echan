@@ -5,6 +5,7 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -142,6 +143,38 @@ describe('installModel', () => {
     await expect(
       installModel({ archive: junk, model: junkPin, modelDir: path.join(fresh(), 'm') })
     ).rejects.toThrow(/tar failed/);
+  });
+});
+
+describe('installModel links', () => {
+  it.skipIf(process.platform === 'win32')('refuses symlinks among the model files', async () => {
+    const w = world();
+    const { spawnSync } = await import('node:child_process');
+    const { sha256File } = await import('../cli/assets.js');
+    const secret = path.join(w.root, 'secret');
+    writeFileSync(secret, 'do not copy');
+    for (const [name, files] of [
+      ['p2l.js', REQUIRED_FILES],
+      ['LICENSE', [...REQUIRED_FILES, 'LICENSE']],
+    ]) {
+      const stage = fresh();
+      for (const f of files) if (f !== name) writeFileSync(path.join(stage, f), `content of ${f}`);
+      symlinkSync(secret, path.join(stage, /** @type {string} */ (name)));
+      const archive = path.join(w.root, `link-${name}.tar.gz`);
+      spawnSync('tar', ['-czf', archive, ...files], { cwd: stage });
+      const pin = {
+        version: '1',
+        name: 'x',
+        tag: 't',
+        sha256: await sha256File(archive),
+        bytes: 1,
+      };
+      const target = path.join(fresh(), 'model');
+      await expect(installModel({ archive, model: pin, modelDir: target })).rejects.toThrow(
+        new RegExp(`${name.replace('.', '\\.')} is not a regular file`)
+      );
+      expect(existsSync(target)).toBe(false);
+    }
   });
 });
 

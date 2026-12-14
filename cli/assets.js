@@ -7,6 +7,7 @@ import {
   copyFileSync,
   createReadStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -154,10 +155,13 @@ export async function installModel({
     }
     const ready = path.join(stage, 'model');
     mkdirSync(ready);
-    // Only the known files move on; anything else in the archive stays behind.
+    // Only the known files move on, and only as regular files (a link could point anywhere).
     for (const f of [...MODEL_FILES, 'LICENSE']) {
       const from = path.join(stage, f);
-      if (existsSync(from) && statSync(from).isFile()) copyFileSync(from, path.join(ready, f));
+      const stat = lstatSync(from, { throwIfNoEntry: false });
+      if (!stat) continue;
+      if (!stat.isFile()) throw new Error(`the archive's ${f} is not a regular file`);
+      copyFileSync(from, path.join(ready, f));
     }
     /** @type {string | undefined} */
     let kept;

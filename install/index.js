@@ -1,7 +1,15 @@
 // `echan install` / `echan uninstall`: writes or removes echan's hook entries and skill copy for
 // each chosen CLI at one scope. Every file it changes is backed up first (`<file>.echan-backup-
 // <time>`); a file that is not valid JSON is left alone and reported.
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { addAgy, addClaude, hookCommand, withoutAgy, withoutClaude } from './hooks.js';
 import { target } from './targets.js';
@@ -50,7 +58,8 @@ function save(file, before, next, now) {
   let backup;
   if (existsSync(file)) {
     backup = `${file}.echan-backup-${stamp(now)}`;
-    writeFileSync(backup, readFileSync(file));
+    // Settings can hold keys, so the backup is no more readable than the file.
+    writeFileSync(backup, readFileSync(file), { mode: statSync(file).mode & 0o777 });
   }
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text);
