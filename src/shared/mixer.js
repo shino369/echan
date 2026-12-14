@@ -61,9 +61,9 @@ export function compose(lower, upper) {
 
 export class Mixer {
   /**
-   * @param {{ set: MotionSet, rig: Rig, state?: Record<string, string>, ui?: Record<string, boolean> }} options
+   * @param {{ set: MotionSet, rig: Rig, state?: Record<string, string>, ui?: Record<string, boolean>, look?: string }} options
    */
-  constructor({ set, rig, state = {}, ui = {} }) {
+  constructor({ set, rig, state = {}, ui = {}, look }) {
     this.set = set;
     this.rig = rig;
     /** @type {Record<string, string>} */
@@ -75,7 +75,9 @@ export class Mixer {
     }
     this.ui = { bubble: true, hooks: true, mute: false, ...ui };
     this.flags = { blink: true, breath: true, idle: true };
-    this.baseLook = set.cues.idle.look ?? 'cursor';
+    const validLook =
+      look === 'cursor' || (typeof look === 'string' && Object.hasOwn(set.looks, look));
+    this.baseLook = validLook ? look : (set.cues.idle.look ?? 'cursor');
     /** @type {[number, number]} */
     this.lookAt = [0, 0];
     /** @type {[number, number]} */

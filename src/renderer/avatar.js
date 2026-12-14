@@ -43,7 +43,13 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
   const loaded = mergeUserCues(motionSet(config, rig), config.userMotions, rig);
   for (const error of loaded.errors) console.warn('motions.user.json:', error);
   const saved = config.saved ?? {};
-  const mixer = new Mixer({ set: loaded.set, rig, state: saved.state, ui: saved.ui });
+  const mixer = new Mixer({
+    set: loaded.set,
+    rig,
+    state: saved.state,
+    ui: saved.ui,
+    look: saved.look,
+  });
   const rt = player.rt;
   /** @type {Map<string, number>} */
   const index = new Map(
@@ -96,7 +102,8 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
     const options = Object.fromEntries(
       Object.entries(mixer.set.states).map(([g, s]) => [g, Object.keys(s.options)])
     );
-    const info = { state: mixer.states, ui: mixer.ui, options };
+    const looks = ['cursor', ...Object.keys(mixer.set.looks)];
+    const info = { state: mixer.states, ui: mixer.ui, look: mixer.baseLook, looks, options };
     const json = JSON.stringify(info);
     if (json === lastReport) return;
     lastReport = json;

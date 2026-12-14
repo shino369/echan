@@ -166,6 +166,13 @@ describe('Mixer', () => {
     expect(run(1, { cursor: [0.3, 0.2] }).lookAt[1]).toBeCloseTo(0.2, 1);
   });
 
+  it('restores a saved valid look and ignores an unknown one', () => {
+    const set = loadMotionSet(RAW, RIG);
+    expect(new Mixer({ set, rig: RIG, look: 'away' }).state().look).toBe('away');
+    expect(new Mixer({ set, rig: RIG, look: 'cursor' }).state().look).toBe('cursor');
+    expect(new Mixer({ set, rig: RIG, look: 'unknown' }).state().look).toBe('cursor');
+  });
+
   it('changes states with their requirements', () => {
     const { mixer, send } = setup();
     mixer.tick(0);

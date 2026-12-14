@@ -72,7 +72,7 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 /**
  * @typedef {{
  *   window?: { x: number, y: number }, scale: number, locked: boolean, clickThrough: boolean,
- *   avatar: { state?: Record<string, string>, ui?: Record<string, boolean> }
+ *   avatar: { state?: Record<string, string>, ui?: Record<string, boolean>, look?: string }
  * }} Store
  */
 
@@ -95,6 +95,8 @@ let tray = null;
 let avatar = {
   state: {},
   ui: { bubble: true, hooks: true, mute: false },
+  look: 'cursor',
+  looks: ['cursor'],
   options: /** @type {Record<string, string[]>} */ ({}),
 };
 /** @type {(info: { ok: boolean, error?: string }) => void} */
@@ -225,8 +227,17 @@ ipcMain.on('avatar:changed', (event, info) => {
       mute: typeof info.ui.mute === 'boolean' ? info.ui.mute : next.ui.mute,
     };
   }
+  if (typeof info.look === 'string' && info.look.length > 0 && info.look.length <= 32) {
+    next.look = info.look;
+  }
+  if (
+    Array.isArray(info.looks) &&
+    info.looks.every((/** @type {unknown} */ x) => typeof x === 'string')
+  ) {
+    next.looks = info.looks.slice(0, 32);
+  }
   avatar = next;
-  store.avatar = { state: avatar.state, ui: avatar.ui };
+  store.avatar = { state: avatar.state, ui: avatar.ui, look: avatar.look };
   persist();
   buildMenu();
 });
@@ -311,6 +322,8 @@ function send(command) {
 function menuTemplate() {
   const ui = avatar.ui;
   const outfits = avatar.options.outfit ?? [];
+  const offLook = avatar.looks.includes('user') ? 'user' : avatar.looks.find((l) => l !== 'cursor');
+  const followingCursor = avatar.look === 'cursor';
   const voice = loadSwitches(settingsPath()).voice;
   return [
     {
@@ -348,6 +361,13 @@ function menuTemplate() {
       type: 'checkbox',
       checked: ui.mute,
       click: () => send({ op: 'ui', mute: !ui.mute }),
+    },
+    {
+      label: 'Follow cursor',
+      type: 'checkbox',
+      checked: followingCursor,
+      enabled: !followingCursor || Boolean(offLook),
+      click: () => send({ look: followingCursor ? offLook : 'cursor' }),
     },
     {
       label: 'Outfit',
