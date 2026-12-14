@@ -45,6 +45,10 @@ const E2E = process.env.ECHAN_E2E === '1';
 // Test instances render but show no window, Dock, or tray icon, so an e2e run never puts extra
 // E-chans next to the real one; ECHAN_E2E_SHOW=1 shows them for debugging.
 const HIDDEN = E2E && process.env.ECHAN_E2E_SHOW !== '1';
+// A menu-bar app on macOS. Hide the Dock tile now, before ready: hidden later, every launch
+// (each e2e test is one) flashes a tile in the Dock first.
+const NO_DOCK = process.platform === 'darwin' && (!E2E || HIDDEN);
+if (NO_DOCK) app.dock?.hide();
 const ASSETS = path.join(REPO_DIR, 'assets');
 /** The app icon (window and dock): her default-outfit silhouette (see LICENSE for its terms). */
 const APP_ICON = path.join(ASSETS, 'icon.png');
@@ -463,8 +467,7 @@ async function start() {
   session.defaultSession.webRequest.onBeforeRequest((details, callback) =>
     callback({ cancel: !/^(echan|devtools|data|blob):/.test(details.url) })
   );
-  if (process.platform === 'darwin' && (!E2E || HIDDEN)) app.dock?.hide();
-  else app.dock?.setIcon(APP_ICON);
+  if (!NO_DOCK) app.dock?.setIcon(APP_ICON);
 
   const displays = screen.getAllDisplays().map((d) => d.workArea);
   const bounds = placeWindow(
