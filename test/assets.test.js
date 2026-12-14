@@ -58,3 +58,25 @@ describe('resolveAsset', () => {
     expect(resolveAsset('echan://app/renderer/%E0%A4%A', roots)).toBeNull();
   });
 });
+
+describe('encoded separators', () => {
+  for (const url of [
+    'echan://app/renderer%2f..%2f..%2fpackage.json',
+    'echan://app/renderer%2F..%2F..%2Fpackage.json',
+    'echan://app/renderer/..%2f..%2fcli%2fecho.js',
+    'echan://app/renderer%5c..%5cmain.js',
+    'echan://app/renderer/%2e%2e%2fmain%2fmain.js',
+    'echan://app/model/%2e%2e%2frig.json',
+    'echan://app/renderer/a%00.js',
+  ]) {
+    it(`refuses ${url}`, () => {
+      expect(resolveAsset(url, roots)).toBeNull();
+    });
+  }
+
+  it('still serves a plain file with an encoded space', () => {
+    expect(resolveAsset('echan://app/renderer/my%20file.js', roots)?.file).toBe(
+      path.join('/app/src', 'renderer', 'my file.js')
+    );
+  });
+});

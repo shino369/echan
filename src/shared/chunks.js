@@ -44,7 +44,7 @@ export function parseChunk(body, set) {
   return {
     generation,
     offset: /** @type {number} */ (b.offset),
-    cue: (tag && set.tags[tag]) || null,
+    cue: (tag && Object.hasOwn(set.tags, tag) && set.tags[tag]) || null,
     text,
   };
 }

@@ -38,6 +38,8 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'echan', privileges: { standard: true, secure: true, supportFetchAPI: true } },
 ]);
 app.setPath('userData', dataDir());
+// She needs no network: no name resolves, and only echan: URLs load (see start()).
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND');
 
 /**
  * @typedef {{
@@ -353,6 +355,11 @@ async function start() {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) =>
     callback(false)
   );
+  session.defaultSession.setPermissionCheckHandler(() => false);
+  session.defaultSession.setDevicePermissionHandler(() => false);
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) =>
+    callback({ cancel: !/^(echan|devtools|data|blob):/.test(details.url) })
+  );
   if (process.platform === 'darwin' && !E2E) app.dock?.hide();
 
   const displays = screen.getAllDisplays().map((d) => d.workArea);
@@ -385,6 +392,8 @@ async function start() {
   win.setAlwaysOnTop(true, 'floating');
   win.setVisibleOnAllWorkspaces(true);
   win.webContents.on('will-navigate', (event) => event.preventDefault());
+  // No WebRTC route around the network block.
+  win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.once('ready-to-show', () => (E2E ? win?.showInactive() : win?.show()));
   win.on('closed', () => (win = null));

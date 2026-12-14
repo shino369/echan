@@ -284,9 +284,9 @@ export function defaultState(set) {
 export function applyState(set, current, changes) {
   const groups = Object.keys(set.states);
   for (const [group, option] of Object.entries(changes)) {
-    if (!set.states[group])
+    if (!Object.hasOwn(set.states, group))
       throw new MotionError(`unknown state "${group}"`, `Use one of: ${groups.join(', ')}`);
-    if (!set.states[group].options[option]) {
+    if (typeof option !== 'string' || !Object.hasOwn(set.states[group].options, option)) {
       const valid = Object.keys(set.states[group].options).join(', ');
       throw new MotionError(`unknown option ${group}=${option}`, `Use one of: ${valid}`);
     }

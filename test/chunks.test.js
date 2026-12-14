@@ -132,3 +132,10 @@ describe('StreamClock.position', () => {
     expect(clock.position(9)).toBe(200);
   });
 });
+
+describe('parseChunk with inherited names', () => {
+  it('maps no cue for a tag like "constructor"', () => {
+    expect(parseChunk({ offset: 0, tag: 'constructor' }, set).cue).toBeNull();
+    expect(parseChunk({ offset: 0, text: '[toString]x' }, { tags: {} }).cue).toBeNull();
+  });
+});

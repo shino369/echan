@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import net from 'node:net';
 import path from 'node:path';
@@ -183,6 +183,14 @@ describe('control server and client', () => {
       });
     });
     expect(reply).toBe('HTTP/1.1 400 Bad Request');
+  });
+
+  it('keeps the socket and its folder private to the user', async () => {
+    const socketPath = socketIn();
+    chmodSync(path.dirname(socketPath), 0o755);
+    await serve({}, socketPath);
+    expect(statSync(path.dirname(socketPath)).mode & 0o777).toBe(0o700);
+    expect(statSync(socketPath).mode & 0o777).toBe(0o600);
   });
 
   it('never cuts off a long audio stream', async () => {

@@ -67,3 +67,20 @@ test('exits with an error when the control server cannot start', async () => {
   });
   expect(exited).toBe(1);
 });
+
+test('the bridge hands nothing of ipcRenderer to the page', async () => {
+  const { app, page } = await launch();
+  try {
+    const leaked = await page.evaluate(() => {
+      const host = /** @type {any} */ (window).echanHost;
+      return [
+        host.onCursor(() => {}),
+        host.onAudio(() => {}),
+        host.onRequest(async () => ({})),
+      ].map((v) => typeof v);
+    });
+    expect(leaked).toEqual(['undefined', 'undefined', 'undefined']);
+  } finally {
+    await app.close();
+  }
+});

@@ -394,6 +394,19 @@ echan-avatar --skill echan-avatar`): the commands, the cue list, the direct ops,
   the CLI's own `snapshot` output path (written by the CLI, not the app).
 - `define … save` writes only `motions.user.json` in the user-data dir.
 - The CLI passes argv to `spawn` without a shell (ffplay fallback).
+- No network: every host name maps to nothing, only `echan:` (and `data:`/`blob:`) requests load,
+  WebRTC may not use direct UDP, and every permission check is refused.
+- The socket folder is 0700 and the socket is created under umask 177. The preload's listeners
+  return nothing, so no part of `ipcRenderer` reaches the page.
+- Asset URLs are decoded per segment; an encoded `/`, `\`, NUL, `.` or `..` segment is refused.
+  Names from the motion set are looked up as own keys only (`constructor` is not a cue).
+- The plugin CLI runs a CLI path from `/v1/health` only when it is an absolute `cli/echan.js`
+  owned by the user and not group- or world-writable.
+- Trust: the imported model's `p2l.js` is code and runs in the renderer; import only your own
+  exports. On Windows a named pipe can be created first by another local user (the app then exits
+  with an error; a client could reach the impostor). Accepted for a single-user desktop.
+- Not limited (same-user clients only): audio and snapshot request rates, the number of saved
+  cues.
 
 ## 10. Repository and tests
 

@@ -233,3 +233,14 @@ describe('hook events', () => {
     expect(() => parse({ hook: 'stop', cue: 'smile' })).toThrow(/unknown key/);
   });
 });
+
+describe('names inherited from Object', () => {
+  for (const name of ['constructor', 'toString', '__proto__', 'valueOf', 'hasOwnProperty']) {
+    it(`refuses "${name}" as a cue or state`, () => {
+      expect(() => parse({ cue: name })).toThrow(/unknown cue/);
+      expect(() => parse({ cues: [name] })).toThrow(/unknown cue/);
+      expect(() => parse({ state: { [name]: 'up' } })).toThrow(/unknown state/);
+      expect(() => parse({ state: { arms: name } })).toThrow(/unknown option/);
+    });
+  }
+});

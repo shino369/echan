@@ -1,11 +1,11 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { forward } from '../hooks/echan-avatar/cli.js';
+import { forward, trustedCli } from '../hooks/echan-avatar/cli.js';
 import { controlSocket, eventFor, main, readInput, send } from '../hooks/echan-avatar/hook.js';
 import { socketPath } from '../src/shared/paths.js';
 
@@ -122,18 +122,22 @@ describe('main', () => {
 describe('plugin cli', () => {
   /** A fake app that answers health with the CLI path. */
   async function healthApp() {
-    const sock = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-cli-'))), 's.sock');
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-cli-')));
+    const sock = path.join(dir, 's.sock');
+    const cli = path.join(dir, 'cli', 'echan.js');
+    mkdirSync(path.dirname(cli));
+    writeFileSync(cli, '');
     const server = http.createServer((req, res) => {
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ ok: true, cli: '/repo/cli/echan.js' }));
+      res.end(JSON.stringify({ ok: true, cli }));
     });
     await new Promise((resolve) => server.listen(sock, () => resolve(undefined)));
     cleanups.push(() => new Promise((resolve) => server.close(() => resolve(undefined))));
-    return sock;
+    return { sock, cli };
   }
 
   it('forwards the arguments to the running app’s echan CLI', async () => {
-    const socket = await healthApp();
+    const { sock: socket, cli } = await healthApp();
     const child = Object.assign(new EventEmitter(), {});
     const spawn = vi.fn(() => child);
     const done = forward(['cue', 'smile'], {
@@ -142,11 +146,57 @@ describe('plugin cli', () => {
       err: () => {},
     });
     await vi.waitFor(() => expect(spawn).toHaveBeenCalled());
-    expect(spawn).toHaveBeenCalledWith(process.execPath, ['/repo/cli/echan.js', 'cue', 'smile'], {
+    expect(spawn).toHaveBeenCalledWith(process.execPath, [cli, 'cue', 'smile'], {
       stdio: 'inherit',
     });
     child.emit('close', 1);
     expect(await done).toBe(1);
+  });
+
+  it('refuses a CLI path that is not an echan.js file the user owns', async () => {
+    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-cli-')));
+    mkdirSync(path.join(dir, 'cli'));
+    const good = path.join(dir, 'cli', 'echan.js');
+    writeFileSync(good, '');
+    expect(trustedCli(good)).toBe(good);
+    const other = path.join(dir, 'cli', 'evil.js');
+    writeFileSync(other, '');
+    const writable = path.join(dir, 'w', 'cli', 'echan.js');
+    mkdirSync(path.dirname(writable), { recursive: true });
+    writeFileSync(writable, '');
+    chmodSync(writable, 0o666);
+    for (const bad of [
+      '--eval=require("child_process").exec("x")',
+      'cli/echan.js',
+      other,
+      path.join(dir, 'cli', 'missing', 'echan.js'),
+      writable,
+      42,
+      null,
+    ])
+      expect(trustedCli(bad)).toBeNull();
+  });
+
+  it('does not run a CLI path it does not trust', async () => {
+    const sock = path.join(realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-cli-'))), 's.sock');
+    const server = http.createServer((req, res) => {
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true, cli: '--eval=process.exit(9)' }));
+    });
+    await new Promise((resolve) => server.listen(sock, () => resolve(undefined)));
+    cleanups.push(() => new Promise((resolve) => server.close(() => resolve(undefined))));
+    const spawn = vi.fn();
+    /** @type {string[]} */
+    const err = [];
+    expect(
+      await forward(['ping'], {
+        socket: sock,
+        spawn: /** @type {any} */ (spawn),
+        err: (s) => err.push(s),
+      })
+    ).toBe(1);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(err[0]).toMatch(/untrusted CLI path/);
   });
 
   it('exits 3 with a fix when the app is not running', async () => {

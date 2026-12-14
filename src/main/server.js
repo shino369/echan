@@ -128,9 +128,10 @@ function isLive(socketPath) {
  */
 export async function startControlServer({ socketPath, handlers }) {
   const pipe = socketPath.startsWith('\\\\.\\pipe\\');
-  /* c8 ignore next 7 -- named pipes are Windows only */
+  /* c8 ignore next 8 -- named pipes are Windows only */
   if (!pipe) {
     mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 });
+    chmodSync(path.dirname(socketPath), 0o700);
     if (existsSync(socketPath)) {
       if (await isLive(socketPath)) throw new Error(`E-chan is already running on ${socketPath}`);
       unlinkSync(socketPath);
@@ -141,7 +142,13 @@ export async function startControlServer({ socketPath, handlers }) {
   server.requestTimeout = 0;
   await new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(socketPath, () => resolve(undefined));
+    // The socket is created inside listen(): a tight umask keeps it private from the first moment.
+    const umask = pipe ? null : process.umask(0o177);
+    try {
+      server.listen(socketPath, () => resolve(undefined));
+    } finally {
+      if (umask !== null) process.umask(umask);
+    }
   });
   /* c8 ignore next */
   if (!pipe) chmodSync(socketPath, 0o600);

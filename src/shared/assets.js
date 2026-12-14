@@ -24,19 +24,20 @@ const TYPES = {
  */
 export function resolveAsset(url, { srcDir, modelDir }) {
   let parsed;
-  let relative;
+  /** @type {string[]} */
+  let parts;
   try {
     parsed = new URL(url);
-    relative = decodeURIComponent(parsed.pathname).replace(/^\/+/, '');
+    // Decode each segment on its own: an encoded "/" or "\\" must never become a separator.
+    parts = parsed.pathname.replace(/^\/+/, '').split('/').map(decodeURIComponent);
   } catch {
     return null;
   }
   if (parsed.protocol !== 'echan:' || parsed.host !== 'app') return null;
+  if (parts.some((p) => p === '' || p === '.' || p === '..' || /[\\/\0]/.test(p))) return null;
+  const relative = parts.join('/');
   const type = TYPES[path.extname(relative)];
-  if (!type || relative.includes('\\')) return null;
-  // new URL() has already removed dot segments, including encoded ones; refuse empty segments.
-  const parts = relative.split('/');
-  if (parts.includes('')) return null;
+  if (!type) return null;
   const [dir, ...rest] = parts;
   if (dir === 'model') {
     const name = rest.join('/');

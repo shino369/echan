@@ -66,7 +66,8 @@ function seconds(value, name, min, max, fallback) {
 
 /** @param {Context} ctx @param {unknown} name */
 function cueNamed(ctx, name) {
-  const cue = typeof name === 'string' ? ctx.set.cues[name] : undefined;
+  const cue =
+    typeof name === 'string' && Object.hasOwn(ctx.set.cues, name) ? ctx.set.cues[name] : undefined;
   if (!cue) {
     throw new MotionError(
       `unknown cue "${name}"`,

@@ -7,7 +7,7 @@ contextBridge.exposeInMainWorld('echanHost', {
   ready: (info) => ipcRenderer.send('avatar:ready', info),
   config: () => ipcRenderer.invoke('avatar:config'),
   /** @param {(kind: string, payload: unknown) => Promise<unknown>} handler */
-  onRequest: (handler) =>
+  onRequest: (handler) => {
     ipcRenderer.on('avatar:request', async (_event, msg) => {
       let result;
       try {
@@ -16,11 +16,18 @@ contextBridge.exposeInMainWorld('echanHost', {
         result = { ok: false, error: String(error && error.message ? error.message : error) };
       }
       ipcRenderer.send('avatar:reply', { id: msg.id, result });
-    }),
+    });
+  },
   /** @param {(gaze: [number, number]) => void} callback */
-  onCursor: (callback) => ipcRenderer.on('cursor', (_event, gaze) => callback(gaze)),
+  // Listeners return nothing: ipcRenderer.on() returns ipcRenderer itself, which must not reach
+  // the page.
+  onCursor: (callback) => {
+    ipcRenderer.on('cursor', (_event, gaze) => callback(gaze));
+  },
   /** @param {(msg: unknown) => void} callback */
-  onAudio: (callback) => ipcRenderer.on('audio', (_event, msg) => callback(msg)),
+  onAudio: (callback) => {
+    ipcRenderer.on('audio', (_event, msg) => callback(msg));
+  },
   changed: (/** @type {unknown} */ info) => ipcRenderer.send('avatar:changed', info),
   defined: (/** @type {unknown} */ cue) => ipcRenderer.send('avatar:define', cue),
   pointer: (/** @type {boolean} */ over) => ipcRenderer.send('pointer:over', over === true),
