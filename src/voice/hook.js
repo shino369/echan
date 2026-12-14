@@ -151,17 +151,15 @@ export function lastProgressFromClaudeTranscript(file) {
  * completion.
  *
  * @param {HookInput} input
- * @param {(file: unknown) => string | null} readTranscript
- * @param {(file: unknown) => string | null} [readAgyTranscript]
  * @returns {string | null}
  */
-export function replyOf(input, readTranscript, readAgyTranscript = lastReplyFromAgyTranscript) {
+export function replyOf(input) {
   const raw = input.raw ?? {};
   if (typeof raw.last_assistant_message === 'string') {
     return raw.last_assistant_message;
   }
   if (input.harness === 'claude') {
-    return readTranscript(raw.transcript_path) ?? null;
+    return lastReplyFromTranscript(raw.transcript_path);
   }
   if (input.harness === 'agy') {
     if (
@@ -171,7 +169,7 @@ export function replyOf(input, readTranscript, readAgyTranscript = lastReplyFrom
     ) {
       return null;
     }
-    return readAgyTranscript(raw.transcriptPath ?? raw.transcript_path) ?? null;
+    return lastReplyFromAgyTranscript(raw.transcriptPath ?? raw.transcript_path);
   }
   return null;
 }
@@ -180,22 +178,14 @@ export function replyOf(input, readTranscript, readAgyTranscript = lastReplyFrom
  * The newest progress note for a PostToolUse / PostInvocation event.
  *
  * @param {HookInput} input
- * @param {{
- *   readClaude?: (file: unknown) => ProgressNote | null,
- *   readAgy?: (file: unknown) => ProgressNote | null,
- * }} [readers]
  * @returns {ProgressNote | null}
  */
-export function progressOf(input, readers = {}) {
+function progressOf(input) {
   const raw = input.raw ?? {};
   if (input.harness === 'agy') {
-    return (readers.readAgy ?? lastProgressFromAgyTranscript)(
-      raw.transcriptPath ?? raw.transcript_path
-    );
+    return lastProgressFromAgyTranscript(raw.transcriptPath ?? raw.transcript_path);
   }
-  if (input.harness === 'claude') {
-    return (readers.readClaude ?? lastProgressFromClaudeTranscript)(raw.transcript_path);
-  }
+  if (input.harness === 'claude') return lastProgressFromClaudeTranscript(raw.transcript_path);
   return null;
 }
 
@@ -205,24 +195,14 @@ export function progressOf(input, readers = {}) {
  * @param {{
  *   up: (port: number) => Promise<boolean>,
  *   start: (job: Job) => void,
- *   env: NodeJS.ProcessEnv,
- *   readTranscript?: (file: unknown) => string | null,
- *   readAgyTranscript?: (file: unknown) => string | null,
  * }} deps
  * @returns {Promise<{ spoken: boolean, reason?: string }>}
  */
 export async function handleStop(input, config, deps) {
-  if (deps.env.KYOTEN_VOICE_TAGGER === '1') {
-    return { spoken: false, reason: 'tagger call' };
-  }
   if (!(await deps.up(config.port))) {
     return { spoken: false, reason: 'engine down' };
   }
-  const reply = replyOf(
-    input,
-    deps.readTranscript ?? lastReplyFromTranscript,
-    deps.readAgyTranscript ?? lastReplyFromAgyTranscript
-  );
+  const reply = replyOf(input);
   if (!reply) return { spoken: false, reason: 'no reply' };
   const requests = toSpeech(reply, config);
   if (requests.length === 0) return { spoken: false, reason: 'nothing to speak' };
@@ -250,34 +230,24 @@ export async function handleStop(input, config, deps) {
  * @param {{
  *   up: (port: number) => Promise<boolean>,
  *   start: (job: Job) => void,
- *   env: NodeJS.ProcessEnv,
- *   now?: () => number,
  *   isPlaying: () => boolean,
  *   readState: () => ProgressState,
  *   writeState: (s: ProgressState) => void,
- *   readClaudeProgress?: (file: unknown) => ProgressNote | null,
- *   readAgyProgress?: (file: unknown) => ProgressNote | null,
  * }} deps
  * @returns {Promise<{ spoken: boolean, reason?: string }>}
  */
 export async function handleProgress(input, config, deps) {
   const prog = config.progress;
   if (!prog?.enabled) return { spoken: false, reason: 'progress disabled' };
-  if (deps.env.KYOTEN_VOICE_TAGGER === '1') {
-    return { spoken: false, reason: 'tagger call' };
-  }
   if (prog.skipWhilePlaying && deps.isPlaying()) {
     return { spoken: false, reason: 'already playing' };
   }
-  const now = (deps.now ?? Date.now)();
+  const now = Date.now();
   const prev = deps.readState();
   if (typeof prev.lastAt === 'number' && now - prev.lastAt < prog.cooldownMs) {
     return { spoken: false, reason: 'cooldown' };
   }
-  const note = progressOf(input, {
-    readClaude: deps.readClaudeProgress,
-    readAgy: deps.readAgyProgress,
-  });
+  const note = progressOf(input);
   if (!note) return { spoken: false, reason: 'no progress note' };
   const session = input.session ?? String(input.raw?.conversationId ?? input.raw?.session_id ?? '');
   const key = session ? `${session}:${note.id}` : note.id;

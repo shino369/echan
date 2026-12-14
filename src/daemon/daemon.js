@@ -2,7 +2,6 @@
 // The voice rules (dedupe, cooldown, engine check, reply shaping) are kyoten-voice's, unchanged.
 import http from 'node:http';
 import { listenPrivate } from '../shared/listen.js';
-import { lastReplyFromTranscript } from '../agents/transcript.js';
 import { redactSecrets } from '../agents/redact.js';
 import { handleEvent, replyOf } from '../voice/hook.js';
 import { bubbleLines, showLines, toolHook } from './avatar.js';
@@ -113,7 +112,6 @@ export function createDaemon(deps) {
       const result = await handleEvent(input, config, {
         up: upOrStart,
         start: (job) => void runner.start({ kind: 'speak', job, config, toApp }),
-        env: {},
         isPlaying: () => runner.busy,
         readState: () => progress,
         writeState: (state) => (progress = state),
@@ -125,7 +123,7 @@ export function createDaemon(deps) {
     // No voice (switched off, or the engine is down): the reply goes to the dialogue box.
     if (!toApp || input.event !== 'stop' || (reason !== 'voice off' && reason !== 'engine down'))
       return;
-    const reply = replyOf(input, lastReplyFromTranscript);
+    const reply = replyOf(input);
     if (!reply) return;
     void runner.start({
       kind: 'bubble',

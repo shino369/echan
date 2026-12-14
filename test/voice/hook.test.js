@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   handleEvent,
   handleProgress,
@@ -9,7 +9,6 @@ import {
   lastProgressFromAgyTranscript,
   lastProgressFromClaudeTranscript,
   lastReplyFromAgyTranscript,
-  progressOf,
   replyOf,
 } from '../../src/voice/hook.js';
 
@@ -20,70 +19,76 @@ const jsonl = (file, lines) =>
   fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
 const japanese = 'できたよ、おじさん。テストも全部通ったの。';
 
+/** A Claude Code transcript whose newest message says `text` and calls a tool. */
+function claudeNote(text = 'テストを見てくるね。', uuid = 'n1') {
+  const file = path.join(fresh(), 'session.jsonl');
+  jsonl(file, [
+    {
+      type: 'assistant',
+      uuid,
+      message: {
+        content: [
+          { type: 'text', text },
+          { type: 'tool_use', name: 'Read' },
+        ],
+      },
+    },
+  ]);
+  return file;
+}
+
+/** An Antigravity transcript whose newest step says `text` and calls a tool. */
+function agyNote(/** @type {string} */ text, step = 1) {
+  const file = path.join(fresh(), 'transcript.jsonl');
+  jsonl(file, [
+    { type: 'PLANNER_RESPONSE', step_index: step, content: text, tool_calls: [{ name: 'x' }] },
+  ]);
+  return file;
+}
+
 /** @param {Record<string, any>} over */
 function deps(over = {}) {
   return /** @type {any} */ ({
     up: vi.fn(async () => true),
     start: vi.fn(),
-    env: {},
     ...over,
   });
 }
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe('replyOf', () => {
   test('should take last_assistant_message when the harness sends it', () => {
-    expect(replyOf({ harness: 'codex', raw: { last_assistant_message: japanese } }, vi.fn())).toBe(
-      japanese
-    );
+    expect(replyOf({ harness: 'codex', raw: { last_assistant_message: japanese } })).toBe(japanese);
   });
 
   test('should read the Claude Code transcript when the message is missing', () => {
-    const read = vi.fn(() => japanese);
-    expect(replyOf({ harness: 'claude', raw: { transcript_path: '/t/s.jsonl' } }, read)).toBe(
-      japanese
-    );
-    expect(read).toHaveBeenCalledWith('/t/s.jsonl');
+    const file = path.join(fresh(), 's.jsonl');
+    jsonl(file, [{ type: 'assistant', message: { content: [{ type: 'text', text: japanese }] } }]);
+    expect(replyOf({ harness: 'claude', raw: { transcript_path: file } })).toBe(japanese);
+    expect(replyOf({ harness: 'claude', raw: {} })).toBeNull();
   });
 
   test('should not read a transcript for other harnesses', () => {
-    const read = vi.fn(() => japanese);
-    expect(replyOf({ harness: 'codex', raw: { transcript_path: '/t/s.jsonl' } }, read)).toBeNull();
-    expect(read).not.toHaveBeenCalled();
+    const file = path.join(fresh(), 's.jsonl');
+    jsonl(file, [{ type: 'assistant', message: { content: [{ type: 'text', text: japanese }] } }]);
+    expect(replyOf({ harness: 'codex', raw: { transcript_path: file } })).toBeNull();
   });
 
   test('should read the Antigravity transcript on normal completion and skip canceled/errored stops', () => {
-    const readAgy = vi.fn(() => japanese);
-    expect(
-      replyOf(
-        {
-          harness: 'agy',
-          raw: {
-            transcriptPath: '/t/transcript.jsonl',
-            terminationReason: 'NO_TOOL_CALL',
-          },
-        },
-        vi.fn(),
-        readAgy
-      )
-    ).toBe(japanese);
-    expect(readAgy).toHaveBeenCalledWith('/t/transcript.jsonl');
-    expect(
-      replyOf(
-        {
-          harness: 'agy',
-          raw: {
-            transcriptPath: '/t/transcript.jsonl',
-            terminationReason: 'USER_CANCELED',
-          },
-        },
-        vi.fn(),
-        readAgy
-      )
-    ).toBeNull();
+    const file = path.join(fresh(), 'transcript.jsonl');
+    jsonl(file, [{ type: 'PLANNER_RESPONSE', content: japanese }]);
+    const agy = (/** @type {Record<string, unknown>} */ raw) => replyOf({ harness: 'agy', raw });
+    expect(agy({ transcriptPath: file, terminationReason: 'NO_TOOL_CALL' })).toBe(japanese);
+    expect(agy({ transcript_path: file })).toBe(japanese);
+    expect(agy({ transcriptPath: file, terminationReason: 'USER_CANCELED' })).toBeNull();
+    expect(agy({})).toBeNull();
   });
 
   test('should give null without raw input', () => {
-    expect(replyOf({ harness: 'claude' }, vi.fn())).toBeNull();
+    expect(replyOf({ harness: 'claude' })).toBeNull();
   });
 });
 
@@ -144,17 +149,6 @@ describe('handleStop', () => {
       raw: { stop_hook_active: true, last_assistant_message: japanese },
     };
     expect(await handleStop(input, config, d)).toEqual({ spoken: true });
-  });
-
-  test('should pass at once inside the plugin own headless call', async () => {
-    const d = deps({ env: { KYOTEN_VOICE_TAGGER: '1' } });
-    expect(
-      await handleStop({ harness: 'claude', raw: { last_assistant_message: japanese } }, config, d)
-    ).toEqual({
-      spoken: false,
-      reason: 'tagger call',
-    });
-    expect(d.up).not.toHaveBeenCalled();
   });
 
   test('should do nothing when the engine is down', async () => {
@@ -373,17 +367,14 @@ describe('handleProgress and handleEvent', () => {
   test('should speak a new progress note via fast path, then deduplicate and respect cooldown and skipWhilePlaying', async () => {
     let state = {};
     let now = 10_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
     let playing = false;
     const d = deps({
-      now: () => now,
       isPlaying: () => playing,
       readState: () => state,
       writeState: (/** @type {any} */ s) => (state = s),
-      readAgyProgress: vi.fn(() => ({
-        id: 'step:42',
-        text: 'テストを実行してるよ、ちょっと待ってね♡',
-      })),
     });
+    const raw = { transcriptPath: agyNote('テストを実行してるよ、ちょっと待ってね♡', 42) };
 
     // 1st call: speaks and omits `reply` so say.js skips LLM summary
     expect(
@@ -392,7 +383,7 @@ describe('handleProgress and handleEvent', () => {
           event: 'post_tool',
           harness: 'agy',
           session: 'conv-1',
-          raw: { transcriptPath: '/t.jsonl' },
+          raw,
         },
         progCfg,
         d
@@ -409,7 +400,7 @@ describe('handleProgress and handleEvent', () => {
     playing = true;
     expect(
       await handleProgress(
-        { event: 'post_tool', harness: 'agy', session: 'conv-1', raw: {} },
+        { event: 'post_tool', harness: 'agy', session: 'conv-1', raw },
         progCfg,
         d
       )
@@ -420,7 +411,7 @@ describe('handleProgress and handleEvent', () => {
     now = 12_000;
     expect(
       await handleProgress(
-        { event: 'post_tool', harness: 'agy', session: 'conv-1', raw: {} },
+        { event: 'post_tool', harness: 'agy', session: 'conv-1', raw },
         progCfg,
         d
       )
@@ -430,28 +421,25 @@ describe('handleProgress and handleEvent', () => {
     now = 20_000;
     expect(
       await handleProgress(
-        { event: 'post_tool', harness: 'agy', session: 'conv-1', raw: {} },
+        { event: 'post_tool', harness: 'agy', session: 'conv-1', raw },
         progCfg,
         d
       )
     ).toEqual({ spoken: false, reason: 'already spoken' });
+    expect(state).toEqual({ lastId: 'conv-1:step:42', lastAt: 10_000 });
   });
 
   test('should include redacted raw reply on progress jobs when jev is false', async () => {
     let state = {};
     const d = deps({
-      now: () => 10_000,
       isPlaying: () => false,
       readState: () => state,
       writeState: (/** @type {any} */ s) => (state = s),
-      readAgyProgress: vi.fn(() => ({
-        id: 'step:99',
-        text: '4ファイル（utils/plugins/hooks.js）に cli を実装するよ！',
-      })),
     });
+    const transcriptPath = agyNote('4ファイル（utils/plugins/hooks.js）に cli を実装するよ！', 99);
     expect(
       await handleProgress(
-        { event: 'post_tool', harness: 'agy', session: 'conv-2', raw: {} },
+        { event: 'post_tool', harness: 'agy', session: 'conv-2', raw: { transcriptPath } },
         { ...progCfg, jev: false },
         d
       )
@@ -468,7 +456,6 @@ describe('handleProgress and handleEvent', () => {
     /** @type {string[]} */
     const events = [];
     const d = deps({
-      now: () => 10_000,
       isPlaying: () => false,
       readState: () => state,
       writeState: (/** @type {any} */ s) => {
@@ -479,14 +466,11 @@ describe('handleProgress and handleEvent', () => {
         events.push('up');
         return true;
       }),
-      readAgyProgress: vi.fn(() => ({
-        id: 'step:77',
-        text: '並列ツール実行中だよ。',
-      })),
     });
+    const transcriptPath = agyNote('並列ツール実行中だよ。', 77);
     expect(
       await handleProgress(
-        { event: 'post_tool', harness: 'agy', session: 'conv-3', raw: {} },
+        { event: 'post_tool', harness: 'agy', session: 'conv-3', raw: { transcriptPath } },
         progCfg,
         d
       )
@@ -568,33 +552,6 @@ describe('Claude Code progress transcripts', () => {
   });
 });
 
-describe('replyOf and progressOf', () => {
-  test('read agy transcript_path when transcriptPath is missing', () => {
-    const read = vi.fn(() => 'reply');
-    expect(replyOf({ harness: 'agy', raw: { transcript_path: '/t' } }, () => null, read)).toBe(
-      'reply'
-    );
-    expect(read).toHaveBeenCalledWith('/t');
-    const readAgy = vi.fn(() => null);
-    progressOf({ harness: 'agy', raw: { transcript_path: '/p' } }, { readAgy });
-    expect(readAgy).toHaveBeenCalledWith('/p');
-  });
-
-  test('give null for other harnesses and without readers', () => {
-    expect(progressOf({ harness: 'codex', raw: {} })).toBeNull();
-    expect(progressOf({ harness: 'claude' })).toBeNull();
-    expect(progressOf({ harness: 'agy' })).toBeNull();
-    expect(
-      replyOf(
-        { harness: 'agy', raw: {} },
-        () => null,
-        () => null
-      )
-    ).toBeNull();
-    expect(replyOf({ harness: 'claude', raw: {} }, () => null)).toBeNull();
-  });
-});
-
 describe('handleProgress edges', () => {
   const config = /** @type {any} */ ({
     chunkChars: 50,
@@ -605,57 +562,71 @@ describe('handleProgress edges', () => {
     /** @type {any} */ ({
       up: async () => true,
       start: vi.fn(),
-      env: {},
       isPlaying: () => false,
       readState: () => ({}),
       writeState: vi.fn(),
-      readClaudeProgress: () => ({ id: 'n1', text: 'テストを見てくるね。' }),
       ...over,
     });
 
-  test('stays quiet inside the writer call', async () => {
-    expect(
-      await handleProgress(
-        { harness: 'claude' },
-        config,
-        deps({ env: { KYOTEN_VOICE_TAGGER: '1' } })
-      )
-    ).toEqual({
-      spoken: false,
-      reason: 'tagger call',
-    });
-  });
-
   test('keys notes by the session from the raw payload, or the note alone', async () => {
+    const transcript_path = claudeNote();
     const d = deps();
     await handleProgress(
-      { harness: 'claude', session: null, raw: { session_id: 's9' } },
+      { harness: 'claude', session: null, raw: { session_id: 's9', transcript_path } },
       config,
       d
     );
-    expect(d.writeState).toHaveBeenCalledWith({ lastId: 's9:n1', lastAt: expect.any(Number) });
+    expect(d.writeState).toHaveBeenCalledWith({
+      lastId: 's9:uuid:n1',
+      lastAt: expect.any(Number),
+    });
     const bare = deps();
-    await handleProgress({ harness: 'claude', session: null, raw: {} }, config, bare);
-    expect(bare.writeState).toHaveBeenCalledWith({ lastId: 'n1', lastAt: expect.any(Number) });
-    const agy = deps({ readAgyProgress: () => ({ id: 'n2', text: 'みてくるね。' }) });
     await handleProgress(
-      { harness: 'agy', session: null, raw: { conversationId: 'c1' } },
+      { harness: 'claude', session: null, raw: { transcript_path } },
+      config,
+      bare
+    );
+    expect(bare.writeState).toHaveBeenCalledWith({ lastId: 'uuid:n1', lastAt: expect.any(Number) });
+    const agy = deps();
+    await handleProgress(
+      {
+        harness: 'agy',
+        session: null,
+        raw: { conversationId: 'c1', transcript_path: agyNote('みてくるね。', 2) },
+      },
       config,
       agy
     );
-    expect(agy.writeState).toHaveBeenCalledWith({ lastId: 'c1:n2', lastAt: expect.any(Number) });
+    expect(agy.writeState).toHaveBeenCalledWith({
+      lastId: 'c1:step:2',
+      lastAt: expect.any(Number),
+    });
+  });
+
+  test('finds no note for other harnesses or without a transcript', async () => {
+    const none = { spoken: false, reason: 'no progress note' };
+    const transcript_path = claudeNote();
+    expect(
+      await handleProgress({ harness: 'codex', raw: { transcript_path } }, config, deps())
+    ).toEqual(none);
+    expect(await handleProgress({ harness: 'claude' }, config, deps())).toEqual(none);
+    expect(await handleProgress({ harness: 'agy' }, config, deps())).toEqual(none);
   });
 
   test('skips notes with nothing to speak and an engine that is down', async () => {
     expect(
       await handleProgress(
-        { harness: 'claude', raw: {} },
+        { harness: 'claude', raw: { transcript_path: claudeNote('ok') } },
         config,
-        deps({ readClaudeProgress: () => ({ id: 'x', text: 'ok' }) })
+        deps()
       )
     ).toEqual({ spoken: false, reason: 'nothing to speak' });
     expect(
-      await handleProgress({ harness: 'claude', raw: {} }, config, deps({ up: async () => false }))
+      await handleProgress(
+        { harness: 'claude', raw: { transcript_path: claudeNote() } },
+        config,
+        deps({ up: async () => false })
+      )
     ).toEqual({
       spoken: false,
       reason: 'engine down',
@@ -664,7 +635,11 @@ describe('handleProgress edges', () => {
 
   test('routes post_tool events to the progress rules', async () => {
     const d = deps();
-    await handleEvent({ event: 'post_tool', harness: 'claude', raw: {} }, config, d);
+    await handleEvent(
+      { event: 'post_tool', harness: 'claude', raw: { transcript_path: claudeNote() } },
+      config,
+      d
+    );
     expect(d.start.mock.calls[0][0]).toMatchObject({ harness: 'claude', progress: true });
   });
 });
