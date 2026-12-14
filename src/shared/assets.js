@@ -4,7 +4,8 @@
 // Everything else (main process, preload, tools, traversal, other hosts) is refused.
 import path from 'node:path';
 
-export const MODEL_FILES = ['p2l.js', 'p2l_runtime.wasm', 'rig.p2lrt', 'web_ui.json', 'rig.json'];
+/** The files of an imported model (echan import): the app serves them, echan fetch installs them. */
+export const MODEL_FILES = ['p2l.js', 'p2l_runtime.wasm', 'rig.json', 'rig.p2lrt', 'web_ui.json'];
 const PUBLIC_DIRS = ['renderer', 'shared'];
 
 /** @type {Record<string, string>} */

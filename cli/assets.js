@@ -17,10 +17,10 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import { MODEL_FILES } from '../src/shared/assets.js';
 
-/** The files of an imported model (echan import) that make up the asset. */
-export const MODEL_FILES = ['p2l.js', 'p2l_runtime.wasm', 'rig.json', 'rig.p2lrt', 'web_ui.json'];
-export const REQUIRED_FILES = ['p2l.js', 'p2l_runtime.wasm', 'rig.json', 'rig.p2lrt'];
+/** Every model file but the optional web_ui.json. */
+export const REQUIRED_FILES = MODEL_FILES.filter((f) => f !== 'web_ui.json');
 export const MAX_ASSET_BYTES = 200 * 1024 * 1024;
 export const REPO = 'shino369/echan';
 
