@@ -1,0 +1,168 @@
+# echan
+
+[English](README.md) · [日本語](README.ja.md) · **繁體中文**
+
+專為程式開發代理程式（`Claude Code`、`Codex`、`agy`、`dsh` 與 `kyoten`）打造的 E-chan 語音與 Live2D 桌面角色。語音功能會透過 Drama-3-Japanese 或 Irodori-TTS 在本機朗讀代理程式的回覆。桌面角色會以透明、永遠置頂的 Live2D 視窗常駐在桌面上，支援母音對嘴、對話框，並會隨著代理程式的作業做出反應。語音與桌面角色可各自獨立開關。
+
+[快速開始](#quick-start) · [語音與桌面角色](#voice-and-avatar) · [控制方式](#control) · [代理程式 CLI](#agent-clis) · [匯入自訂模型](#bring-your-own-model-and-voice)
+
+<p align="center">
+  <img src="docs/preview.webp" width="480" alt="E-chan 站在終端機旁，畫面中的代理程式剛修好失敗的測試；她朝終端機微微前傾、握拳舉起雙手，得意地眨著單眼，對話框寫著「おじさん、テスト全部通ったよ♡ えらいでしょ？」">
+</p>
+
+本儲存庫未收錄 E-chan 模型檔案：你可以依個人使用條款下載官方發布的模型資產（詳見 [LICENSE](LICENSE)），或匯入自己透過 [live2d-from-image](https://github.com/shino369/live2d-from-image) 匯出的模型。
+
+設計文件：[docs/design.md](docs/design.md) · 桌面角色內部架構：[docs/avatar.md](docs/avatar.md) · 語音內部架構：[docs/voice.md](docs/voice.md)。
+
+## 主要特色
+
+- **透明且永遠置頂的 Live2D 桌面角色** — 支援母音對嘴、定時顯示的對話框、透明區域點擊穿透、拖曳／縮放／系統匣操作，並在代理程式執行工具或完成回合時自動做出反應。
+- **本機日文語音** — 由 [speech.cpp](docs/voice.md) 驅動，支援 Drama-3-Japanese 或 Irodori-TTS 模型權重、角色語氣標籤，以及口語化日文改寫。
+- **雙層式代理程式控制** — 提供簡短的動作提示（cue）名稱（`echan cue teasing`、`echan state outfit=pop`），讓小型模型也能穩定操作；同時支援直接控制任意綁定參數、表情、動作片段或時間軸。
+- **四種獨立運作模式** — 可自由切換「語音＋桌面角色」、僅語音、僅桌面角色，或全部關閉。
+- **僅限本機的 IPC 通訊** — 使用依使用者隔離的 Unix socket（權限 0600）或 Windows 具名管線（named pipe），並以個別使用者的 `auth.token` 權杖進行驗證。不開啟 TCP 連接埠，也不依賴雲端託管服務。
+- **自訂模型與語音** — 可用 `echan fetch` 安裝指定版本的 E-chan v2.2 模型，或改用任意 [live2d-from-image](https://github.com/shino369/live2d-from-image) 的 WebGL 匯出檔與自訂參考音訊。
+
+## 系統需求
+
+- Node.js 24 以上版本與 pnpm 12（`corepack enable`）
+- macOS 或 Windows 11（Linux 理論上可運作，但尚未測試；若 umask 為 0002，每次執行 `git pull` 後請重新執行 `echan setup`，因為 hook 會拒絕群組具寫入權限的儲存庫檔案）
+- 語音引擎：[speech.cpp](docs/voice.md)，搭配 Drama-3-Japanese 或 Irodori-TTS 模型權重
+- `ffplay`（ffmpeg），用於未開啟桌面角色時播放語音
+
+<a id="quick-start"></a>
+
+## 快速開始
+
+```bash
+git clone https://github.com/shino369/echan.git && cd echan
+pnpm install
+node cli/echan.js fetch          # E-chan v2.2 model (verified against assets.json)
+node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
+node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
+node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
+```
+
+`fetch` 會下載指定版本的 E-chan 模型發布資產（`model-v2.2`），並依 [assets.json](assets.json) 驗證其位元組大小與 SHA-256 雜湊值。此模型僅供個人非商業本機使用，詳見 [LICENSE](LICENSE)。
+
+<a id="bring-your-own-model-and-voice"></a>
+
+## 匯入自訂模型與語音
+
+你可以不執行 `fetch`，改為匯入任意 [live2d-from-image](https://github.com/shino369/live2d-from-image) 產生的單檔 WebGL 預覽器：
+
+```bash
+node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.json>
+```
+
+`import` 會將執行階段、綁定模型與 `rig.json` 寫入模型資料夾（macOS 為 `~/Library/Application Support/echan/model/`，Windows 為 `%APPDATA%\echan\model\`）。`--model3` 用於指定各個動作片段的名稱。若該資料夾中沒有模型專屬的 `motions.json`，系統會自動套用最小動作組（待機動作加上每個表情各一組動作提示）。
+
+你也可以透過 `node cli/echan.js voice import <audio>` 匯入自訂語音樣本，並以 `node cli/echan.js voice voice <name>` 選用。
+
+<a id="voice-and-avatar"></a>
+
+## 語音與桌面角色
+
+```bash
+node cli/echan.js voice on     # speak replies (starts the engine; see: echan voice help)
+node cli/echan.js avatar on    # show her on the desktop (starts the app)
+node cli/echan.js voice off    # or avatar off; any of the four mixes works
+```
+
+| voice | avatar | 回覆呈現方式                                 | 工具呼叫                       |
+| ----- | ------ | -------------------------------------------- | ------------------------------ |
+| on    | on     | 由角色親自朗讀：同步對嘴、顯示定時對話框     | focus（專注）／worried（擔心） |
+| on    | off    | 透過 `ffplay` 播放語音                       | 無                             |
+| off   | on     | 顯示一至兩行對話框文字，並搭配對應的動作提示 | focus（專注）／worried（擔心） |
+| off   | off    | 無                                           | 無                             |
+
+Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon），一次只朗讀一則回覆：當新回覆到來時，會中斷正在播放的內容。若已開啟語音但引擎尚未啟動，常駐程式會先啟動語音引擎（該則回覆會等待模型載入完成；若啟動失敗，則會等待一分鐘後再重試，期間先以對話框顯示內容）。可透過 `node cli/echan.js daemon status` 檢查其狀態。語音設定位於 `src/voice/config.json`（已由 git 忽略），詳見 [docs/voice.md](docs/voice.md)。
+
+## 操作方式
+
+- 拖曳角色即可移動位置；將滑鼠移到她上方滾動滾輪可縮放大小（50–200%），視窗會固定以右下角為基準縮放。
+- 點擊她的頭可以摸頭，點擊其他部位會讓她害羞，連點兩下則會嚇她一跳。
+- 對她按右鍵，或點選系統匣／選單列圖示，可操作以下項目：開關語音、切換「Voice model（語音模型）」與「Speaking voice（說話聲音）」（僅顯示已下載的模型，以及為目前模型建立的聲音）、顯示或隱藏、對話框、hook 反應、靜音、服裝、大小、鎖定位置、一律點擊穿透、重設位置、結束。
+- 透明區域的點擊會直接穿透至後方的視窗。
+- 位置、大小、服裝與各項開關設定會儲存於資料目錄中的 `state.json`。
+
+<a id="control"></a>
+
+## 控制方式
+
+```bash
+node cli/echan.js cue teasing                 # a predefined cue (echan cues lists them)
+node cli/echan.js state outfit=pop arms=up    # persistent props
+node cli/echan.js params ParamAngleX=15 --fade 0.3 --hold 3
+```
+
+執行 `node cli/echan.js help` 可列出所有指令；[skills/echan/SKILL.md](skills/echan/SKILL.md) 是提供給代理程式的動作提示、狀態與直接控制指南，[docs/avatar.md](docs/avatar.md) 則記錄了通訊協定。結束代碼（exit code）如下：`0` 表示完成、`1` 表示拒絕或失敗（會附帶列出有效值的 `Fix:` 行）、`2` 表示用法錯誤、`3` 表示應用程式未執行。
+
+動作提示、視線方向、狀態、語音標籤與 hook 對應關係都定義在 [motions.json](motions.json) 中。代理程式透過 `{"op":"define",…,"save":true}` 自訂的動作提示，會儲存於資料目錄中的 `motions.user.json`。
+
+應用程式與常駐程式僅監聽依使用者隔離的 Unix socket（權限 0600），在 Windows 上則使用依使用者隔離的具名管線，並透過資料目錄中的個別使用者 `auth.token` 權杖進行驗證。不開啟任何 TCP 連接埠。
+
+<a id="agent-clis"></a>
+
+## 代理程式 CLI
+
+```bash
+node cli/echan.js install                 # asks: global (every project) or this project
+node cli/echan.js install --harness claude,codex --scope global
+node cli/echan.js uninstall --scope global
+```
+
+| CLI         | 全域                                          | 專案                                                          |
+| ----------- | --------------------------------------------- | ------------------------------------------------------------- |
+| Claude Code | `~/.claude/settings.json`、`~/.claude/skills` | `.claude/settings.local.json`、`.claude/skills`               |
+| Codex       | `$CODEX_HOME/hooks.json`、`skills`            | `.codex/hooks.json`、`.agents/skills`（以 `/hooks` 設為信任） |
+| agy         | 尚未提供                                      | `.agents/hooks.json`、`.agents/skills`                        |
+| dsh         | 透過你的 Claude hooks 橋接器                  | 同左                                                          |
+
+`install` 在修改任何檔案前都會先建立備份（`<file>.echan-backup-<time>`），遇到無效的 JSON 檔案會保持原樣不修改，而 `uninstall` 只會移除 echan 自己的設定項目與技能複本。
+
+在 kyoten 工作區（含有 `.kyoten/` 資料夾的目錄）中，請改以 kyoten 外掛的方式加入 echan（見下節）：`install` 會先顯示警告，僅在確認或加上 `--yes` 時才會安裝於該處。
+
+桌面角色開啟時，每次提示詞也會附帶提醒代理程式可讓她執行的動作：以單行方式列出目前作用中動作組（優先採用模型專屬的 `motions.json`，否則使用儲存庫預設值）的動作提示名稱與狀態選項、`cue`、`state`、`text` 與 `params` 指令，以及用來查詢這些項目的 `cues` 與 `rig` 指令（在 Claude Code 與 Codex 中為 `UserPromptSubmit`，在 agy 中為每回合首次的 `PreInvocation`）。
+
+## kyoten hook 與技能
+
+```bash
+pnpm plugin add --url shino369/echan --hook echan --skill echan   # or --dir <echan>
+pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
+pnpm plugin run echan voice on              # and/or avatar on
+```
+
+kyoten 會自行將 hook 串接至其管理的各個 CLI，因此在此路徑下 `install` 會拒絕執行。提示詞提醒會透過 kyoten 的 `prompt` 外掛事件傳遞，並指示代理程式使用 `pnpm plugin run echan <command>`；若 kyoten 版本過舊而尚未支援該事件，將會拒絕載入 `hook.json`，請先更新 kyoten。
+
+此 hook 採靜默且失敗開放（fail-open）設計，約在 60 ms 內就會返回。技能則會教導代理程式如何透過 `pnpm plugin run echan <command>` 執行桌面角色指令。
+
+## Windows 注意事項
+
+- `pnpm install`、`node cli/echan.js …` 與 `pnpm start` 在 Windows 11 上的用法完全相同。本機端點為依使用者隔離並加上 `auth.token` 前綴的具名管線（應用程式為 `\\.\pipe\echan-<user>-<token-prefix>`，常駐程式為 `\\.\pipe\echan-<user>-<token-prefix>-d`），並使用儲存於 `%APPDATA%\echan\auth.token` 的持有者權杖（bearer token）進行驗證。
+- 語音引擎的預設路徑為 `%USERPROFILE%\AppData\Local\Programs\speech.cpp\current\speech.exe`；若要改用其他路徑，請在 `src/voice/config.json` 中設定 `"speech"`。
+- 若啟動常駐程式的工作階段中 `PATH` 未包含 `ffplay`，未開啟桌面角色時將無法播放語音；請安裝 ffmpeg（`winget install Gyan.FFmpeg`），開啟新的終端機，再執行 `node cli/echan.js daemon stop`，讓下一次觸發 hook 時重新啟動常駐程式。
+- `fetch` 與 `pack-model` 使用 Windows 10 以上版本內建的 `tar` 執行檔。
+
+## 開發
+
+```bash
+pnpm check    # format, lint, typecheck, unit tests with coverage (95 % floor), e2e
+pnpm test     # unit tests only
+pnpm test:e2e # Playwright against Electron; needs an imported model (or ECHAN_E2E_MODEL)
+```
+
+[CI](.github/workflows/test.yml) 會在 Linux 與 Windows 上執行型別檢查、ESLint、Prettier，以及覆蓋率門檻為 95% 的單元測試套件。Playwright／Electron 端對端測試（E2E）需要已匯入的模型，請先在本機執行 `node cli/echan.js fetch`（或設定 `ECHAN_E2E_MODEL`）後再執行。
+
+### 發布模型（維護者）
+
+```bash
+node cli/echan.js pack-model --version 2.2 --out /tmp   # pins name, size, SHA-256 in assets.json
+gh release create model-v2.2 /tmp/echan-model-2.2.tar.gz -R shino369/echan
+```
+
+請將更新後的 `assets.json` 隨該次發布一併提交，以確保 `fetch` 只接受該份壓縮檔。
+
+## 授權條款
+
+本程式（桌面應用程式、CLI、hook、技能、動作組、測試與文件）採用 MIT 授權條款。E-chan 模型、美術插畫、應用程式圖示（`assets/`）與 README 預覽圖（`docs/preview.webp`）不包含在內：其所有權利皆由 shino369 保留（僅供個人非商業本機使用），角色原型取材自 ZipZipPipe 的原創角色構想，並非 Google 官方角色。隨附的 Yusei Magic 字型（OFL 1.1）與匯入的 PSD2Live 執行階段（MIT）各自保留其原有授權條款。詳見 [LICENSE](LICENSE)。

@@ -1,0 +1,168 @@
+# echan
+
+[English](README.md) · **日本語** · [繁體中文](README.zh-TW.md)
+
+コーディングエージェント（`Claude Code`、`Codex`、`agy`、`dsh`、`kyoten`）向けの、エーちゃんの音声と Live2D デスクトップアバターです。音声機能では Drama-3-Japanese または Irodori-TTS を使ってエージェントの返答をローカルで読み上げます。アバターは、母音に合わせたリップシンク、セリフ枠、エージェントの作業に応じたリアクションを備えた透過・最前面表示の Live2D ウィンドウとしてデスクトップに表示されます。音声とアバターはそれぞれ独立してオン・オフを切り替えられます。
+
+[クイックスタート](#quick-start) · [音声とアバター](#voice-and-avatar) · [制御](#control) · [エージェント CLI](#agent-clis) · [独自のモデルを使う](#bring-your-own-model-and-voice)
+
+<p align="center">
+  <img src="docs/preview.webp" width="480" alt="エージェントが失敗していたテストを修正したターミナルの隣で、画面の方に身を乗り出して両拳を上げ、得意げにウインクしながらセリフ枠で「おじさん、テスト全部通ったよ♡ えらいでしょ？」と話すエーちゃん">
+</p>
+
+エーちゃんのモデルはこのリポジトリには含まれていません。個人利用の条件（[LICENSE](LICENSE) を参照）のもとで公式リリースアセットを取得するか、[live2d-from-image](https://github.com/shino369/live2d-from-image) で書き出した独自のモデルをインポートしてください。
+
+設計：[docs/design.md](docs/design.md) · アバターの内部仕様：[docs/avatar.md](docs/avatar.md) · 音声の内部仕様：[docs/voice.md](docs/voice.md)
+
+## 主な特徴
+
+- **透過・最前面表示の Live2D アバター** — 母音リップシンク、時間指定のセリフ枠、透明部分のクリック透過、ドラッグ移動・リサイズ・トレイ操作、およびエージェントのツール実行中やターン完了時の自動リアクションを備えています。
+- **ローカル日本語音声** — [speech.cpp](docs/voice.md) 上で Drama-3-Japanese または Irodori-TTS のモデル重みを使用し、ペルソナ音声タグや話し言葉への言い換えに対応しています。
+- **2 段階のエージェント制御** — 小規模なモデルでも安定して扱える短いキュー名（`echan cue teasing`、`echan state outfit=pop`）に加え、任意のリグパラメーター、表情、クリップ、タイムラインを直接制御できます。
+- **4 通りの独立した動作モード** — 音声＋アバター、音声のみ、アバターのみ、両方オフの 4 通りから選べます。
+- **ローカル専用の IPC** — ユーザーごとの Unix ソケット（パーミッション 0600）または Windows 名前付きパイプを使用し、ユーザーごとの `auth.token` で認証します。TCP ポートや外部ホスティングサービスは使いません。
+- **独自のモデルと音声に対応** — `echan fetch` で固定版のエーちゃん v2.2 モデルを導入できるほか、任意の [live2d-from-image](https://github.com/shino369/live2d-from-image) WebGL 書き出しデータや独自のリファレンス音声を取り込めます。
+
+## 動作要件
+
+- Node.js 24 以上および pnpm 12（`corepack enable`）
+- macOS または Windows 11（Linux でも動作する想定ですが未検証です。umask が 0002 の環境では、フックがグループ書き込み可能なクローンファイルを拒否するため、`git pull` のたびに `echan setup` を再実行してください）
+- 音声：[speech.cpp](docs/voice.md) および Drama-3-Japanese または Irodori-TTS のモデル重み
+- アバターなしで音声のみ再生するための `ffplay`（ffmpeg）
+
+<a id="quick-start"></a>
+
+## クイックスタート
+
+```bash
+git clone https://github.com/shino369/echan.git && cd echan
+pnpm install
+node cli/echan.js fetch          # E-chan v2.2 model (verified against assets.json)
+node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
+node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
+node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
+```
+
+`fetch` はバージョン固定のエーちゃんモデルリリースアセット（`model-v2.2`）をダウンロードし、[assets.json](assets.json) と照合してバイトサイズと SHA-256 を検証します。このモデルは個人・非商用のローカル利用に限定されます。詳細は [LICENSE](LICENSE) を参照してください。
+
+<a id="bring-your-own-model-and-voice"></a>
+
+## 独自のモデルと音声を使う
+
+`fetch` を実行する代わりに、[live2d-from-image](https://github.com/shino369/live2d-from-image) で作成した任意の単一ファイル WebGL ビューアーをインポートできます。
+
+```bash
+node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.json>
+```
+
+`import` はランタイム、リグ、`rig.json` をモデルフォルダー（macOS では `~/Library/Application Support/echan/model/`、Windows では `%APPDATA%\echan\model\`）に書き出します。`--model3` で各クリップに名前を付けられます。モデルフォルダーに独自の `motions.json` がない場合は、最小限のモーションセット（待機モーションと各表情につき 1 つのキュー）が設定されます。
+
+独自の音声サンプルは `node cli/echan.js voice import <audio>` で取り込み、`node cli/echan.js voice voice <name>` で選択できます。
+
+<a id="voice-and-avatar"></a>
+
+## 音声とアバター
+
+```bash
+node cli/echan.js voice on     # speak replies (starts the engine; see: echan voice help)
+node cli/echan.js avatar on    # show her on the desktop (starts the app)
+node cli/echan.js voice off    # or avatar off; any of the four mixes works
+```
+
+| voice | avatar | 返答時                                                 | ツール呼び出し時 |
+| ----- | ------ | ------------------------------------------------------ | ---------------- |
+| on    | on     | エーちゃんが読み上げ（リップシンク・時間指定セリフ枠） | focus / worried  |
+| on    | off    | `ffplay` で読み上げ                                    | なし             |
+| off   | on     | 対応するキュー付きでセリフ枠に 1〜2 行表示             | focus / worried  |
+| off   | off    | なし                                                   | なし             |
+
+フックは各イベントを小さなバックグラウンドプロセス（デーモン）に渡し、返答を 1 件ずつ読み上げます。新しい返答が届くと、再生中の音声は停止します。音声がオンの状態でエンジンが停止している場合は、まずエンジンを起動します（その返答はモデルの読み込み完了を待ちます。起動に失敗した場合は 1 分待ってから再試行し、その間はセリフ枠で表示します）。状態の確認には `node cli/echan.js daemon status` を使います。音声設定は `src/voice/config.json`（Git 管理対象外）に保存されます。詳細は [docs/voice.md](docs/voice.md) を参照してください。
+
+## 使い方
+
+- ドラッグで移動し、アバター上でマウスホイールをスクロールすると拡大・縮小（50〜200 %）できます。ウィンドウの右下角の位置は維持されます。
+- 頭をクリックすると撫でられ、それ以外の場所をクリックすると照れ、ダブルクリックすると驚きます。
+- アバターを右クリックするか、トレイ／メニューバーアイコンから操作できます。音声のオン・オフ、Voice model と Speaking voice（ダウンロード済みのモデルと、現在のモデル用に作成された音声のみ表示）、表示／非表示、セリフ枠、フックのリアクション、ミュート、衣装、サイズ、位置の固定、常時クリック透過、位置のリセット、終了が選べます。
+- 透明部分のクリックは背後のウィンドウに透過します。
+- 位置、サイズ、衣装、各種スイッチの状態は、データフォルダー内の `state.json` に保存されます。
+
+<a id="control"></a>
+
+## 制御
+
+```bash
+node cli/echan.js cue teasing                 # a predefined cue (echan cues lists them)
+node cli/echan.js state outfit=pop arms=up    # persistent props
+node cli/echan.js params ParamAngleX=15 --fade 0.3 --hold 3
+```
+
+全コマンドの一覧は `node cli/echan.js help` で確認できます。エージェント向けのキュー・状態・直接制御ガイドは [skills/echan/SKILL.md](skills/echan/SKILL.md)、プロトコル仕様は [docs/avatar.md](docs/avatar.md) を参照してください。終了コードは `0` が完了、`1` が拒否または失敗（有効な値を示す `Fix:` 行付き）、`2` が使い方エラー、`3` がアプリ未起動です。
+
+キュー、ルック、状態、音声タグ、フックのマッピングは [motions.json](motions.json) に定義されています。エージェントが `{"op":"define",…,"save":true}` で定義したキューは、データフォルダー内の `motions.user.json` に保存されます。
+
+アプリとデーモンは、ユーザーごとの Unix ソケット（パーミッション 0600）、または Windows ではユーザーごとの名前付きパイプでのみ待ち受け、データフォルダー内のユーザーごとの `auth.token` で認証します。TCP ポートは使用しません。
+
+<a id="agent-clis"></a>
+
+## エージェント CLI
+
+```bash
+node cli/echan.js install                 # asks: global (every project) or this project
+node cli/echan.js install --harness claude,codex --scope global
+node cli/echan.js uninstall --scope global
+```
+
+| CLI         | グローバル                                    | プロジェクト                                                   |
+| ----------- | --------------------------------------------- | -------------------------------------------------------------- |
+| Claude Code | `~/.claude/settings.json`、`~/.claude/skills` | `.claude/settings.local.json`、`.claude/skills`                |
+| Codex       | `$CODEX_HOME/hooks.json`、`skills`            | `.codex/hooks.json`、`.agents/skills`（`/hooks` で信頼を許可） |
+| agy         | 未提供                                        | `.agents/hooks.json`、`.agents/skills`                         |
+| dsh         | Claude フックブリッジ経由                     | 同上                                                           |
+
+`install` が編集するファイルはすべて事前にバックアップされ（`<file>.echan-backup-<time>`）、不正な JSON はそのまま残されます。また、`uninstall` は echan 自身の設定項目とスキルのコピーのみを削除します。
+
+kyoten ワークスペース（`.kyoten/` があるフォルダー）では、代わりに kyoten プラグインとして echan を追加してください（後述）。`install` はまず警告を出し、確認するか `--yes` を指定した場合のみインストールを実行します。
+
+アバターがオンの間は、各プロンプトでもエージェントがエーちゃんにさせられる操作を通知します。現在有効なモーションセット（モデル独自の `motions.json`、なければクローン側のもの）のキュー名と状態オプション、`cue`・`state`・`text`・`params` コマンド、およびそれらを確認する `cues`・`rig` を 1 行で提示します（Claude Code と Codex では `UserPromptSubmit`、agy ではターンの最初の `PreInvocation`）。
+
+## kyoten のフックとスキル
+
+```bash
+pnpm plugin add --url shino369/echan --hook echan --skill echan   # or --dir <echan>
+pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
+pnpm plugin run echan voice on              # and/or avatar on
+```
+
+kyoten 自身が各 CLI にフックを接続するため、この構成では `install` は実行を拒否します。プロンプト時の通知は kyoten の `prompt` プラグインイベント経由で行われ、`pnpm plugin run echan <command>` の形式でコマンドを案内します。このイベントに対応していない古いバージョンの kyoten では `hook.json` が拒否されるため、先に kyoten を更新してください。
+
+フックは静かに動作するフェイルオープン設計で、約 60 ms で終了します。スキルはエージェントにアバター操作コマンド（`pnpm plugin run echan <command>` として実行）の使い方を教えます。
+
+## Windows での注意点
+
+- `pnpm install`、`node cli/echan.js …`、`pnpm start` は Windows 11 でも同じように動作します。ローカルエンドポイントは `auth.token` のプレフィックスでスコープされたユーザーごとの名前付きパイプ（アプリ用が `\\.\pipe\echan-<user>-<token-prefix>`、デーモン用が `\\.\pipe\echan-<user>-<token-prefix>-d`）となり、`%APPDATA%\echan\auth.token` に保存されたベアラートークンで認証します。
+- 音声エンジンのデフォルトパスは `%USERPROFILE%\AppData\Local\Programs\speech.cpp\current\speech.exe` です。別のパスを使う場合は `src/voice/config.json` の `"speech"` を設定してください。
+- デーモンを起動するセッションの `PATH` に `ffplay` が含まれていないと、アバターなしの音声再生ができません。ffmpeg をインストール（`winget install Gyan.FFmpeg`）したうえで新しいターミナルを開き、`node cli/echan.js daemon stop` を実行して次のフックで再起動させてください。
+- `fetch` と `pack-model` は Windows 10 以降に標準搭載されている `tar` バイナリを使用します。
+
+## 開発
+
+```bash
+pnpm check    # format, lint, typecheck, unit tests with coverage (95 % floor), e2e
+pnpm test     # unit tests only
+pnpm test:e2e # Playwright against Electron; needs an imported model (or ECHAN_E2E_MODEL)
+```
+
+[CI](.github/workflows/test.yml) では Linux と Windows で型チェック、ESLint、Prettier、およびカバレッジ下限 95 % の単体テストを実行します。Playwright / Electron の E2E テストにはインポート済みのモデルが必要なため、`node cli/echan.js fetch` 実行後（または `ECHAN_E2E_MODEL` 指定時）にローカルで実行します。
+
+### モデルのリリース手順（メンテナー向け）
+
+```bash
+node cli/echan.js pack-model --version 2.2 --out /tmp   # pins name, size, SHA-256 in assets.json
+gh release create model-v2.2 /tmp/echan-model-2.2.tar.gz -R shino369/echan
+```
+
+`fetch` がそのアーカイブのみを受け入れるよう、リリースに合わせて `assets.json` をコミットしてください。
+
+## ライセンス
+
+プログラム本体（デスクトップアプリ、CLI、フック、スキル、モーションセット、テスト、ドキュメント）は MIT ライセンスです。エーちゃんのモデル、イラスト、アプリアイコン（`assets/`）、README プレビュー（`docs/preview.webp`）は対象外であり、ZipZipPipe によるオリジナルキャラクターコンセプトに基づき、shino369 が全著作権を留保します（個人・非商用のローカル利用のみ許可）。Google の公式キャラクターではありません。同梱の Yusei Magic フォント（OFL 1.1）およびインポートされる PSD2Live ランタイム（MIT）は、それぞれのライセンスに従います。詳細は [LICENSE](LICENSE) を参照してください。
