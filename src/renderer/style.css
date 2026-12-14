@@ -1,0 +1,32 @@
+html,
+body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+}
+
+/* The avatar area: 9:16, anchored to the bottom right; the space above holds the bubble. */
+#stage {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 360px;
+  height: 640px;
+}
+
+#error {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.92);
+  color: #a00;
+  font:
+    13px system-ui,
+    sans-serif;
+}

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self'; worker-src 'self'"
+    />
+    <title>E-chan</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div id="bubble" hidden></div>
+    <canvas id="stage"></canvas>
+    <p id="error" hidden></p>
+    <script type="module" src="renderer.js"></script>
+  </body>
+</html>

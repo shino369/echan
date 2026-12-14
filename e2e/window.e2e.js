@@ -1,0 +1,46 @@
+import { expect, test } from '@playwright/test';
+import { launch } from './helpers.js';
+
+test('the window is transparent, frameless and on top, and E-chan renders', async () => {
+  const { app, page } = await launch();
+  try {
+    const win = await app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows()[0];
+      return { onTop: w.isAlwaysOnTop(), size: w.getSize() };
+    });
+    expect(win.onTop).toBe(true);
+    expect(win.size).toEqual([480, 760]);
+    // getBackgroundColor() drops the alpha; the page background is what must stay clear.
+    const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    expect(background).toBe('rgba(0, 0, 0, 0)');
+
+    // Read the canvas right after a draw: corners stay transparent, the middle holds her.
+    const pixels = await page.evaluate(() => {
+      const { player } = /** @type {any} */ (window).__echan;
+      const canvas = /** @type {HTMLCanvasElement} */ (document.getElementById('stage'));
+      player.draw();
+      const gl = /** @type {WebGLRenderingContext} */ (canvas.getContext('webgl'));
+      const at = (/** @type {number} */ fx, /** @type {number} */ fy) => {
+        const out = new Uint8Array(4);
+        gl.readPixels(
+          Math.floor(canvas.width * fx),
+          Math.floor(canvas.height * fy),
+          1,
+          1,
+          gl.RGBA,
+          gl.UNSIGNED_BYTE,
+          out
+        );
+        return out[3];
+      };
+      let covered = 0;
+      for (let y = 0.1; y < 0.95; y += 0.05)
+        for (let x = 0.3; x < 0.7; x += 0.05) covered += +(at(x, y) > 200);
+      return { corner: at(0.01, 0.99), covered, size: [canvas.width, canvas.height] };
+    });
+    expect(pixels.corner).toBe(0);
+    expect(pixels.covered).toBeGreaterThan(40);
+  } finally {
+    await app.close();
+  }
+});

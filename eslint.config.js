@@ -10,7 +10,8 @@ export default [
     rules: { 'no-unused-vars': ['error', { argsIgnorePattern: '^_' }] },
   },
   {
-    files: ['src/renderer/**/*.js'],
+    // e2e callbacks passed to page.evaluate run in the renderer.
+    files: ['src/renderer/**/*.js', 'e2e/**/*.js'],
     languageOptions: { globals: { ...globals.browser } },
   },
   {

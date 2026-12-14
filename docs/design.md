@@ -345,11 +345,23 @@ a higher layer owns a parameter it writes, so lower layers skip it:
 | 4   | speech     | `ParamMouthOpenY`, `ParamA…O`, `lipSync` while audio plays         |
 | 5   | direct     | `params` / `timeline` from the direct level, until released        |
 
-Open point for the P0 spike: `setParameter` is documented as "under clips and behaviors". If a
-clip or expression curve wins over a direct write, the controller stops the clip
-(`play(null)`) while a direct value targets a parameter that the clip animates, and resumes Idle
-after release; expressions that touch the parameter are faded out the same way. The spike
-measures which case holds.
+Measured in the P0 spike (2026-12-14, `tasks/echan-desktop-app/scripts/spike-*.mjs` in kyoten):
+
+- `setParameter` writes the base value. The Idle clip, expressions, blink, and gaze all apply on
+  top of it, so a direct write of `ParamAngleX = 25` reads back 12.8 during Idle. Base writes also
+  persist after the writer stops. Only persistent states (layer 1) use `setParameter`.
+- The runtime has `p2l_set_parameter_override(rig, index, value, weight)` and
+  `p2l_clear_parameter_overrides(rig)`. An override with weight 1 wins over the Idle clip, an
+  expression, and blink (`ParamEyeLOpen = 1.5` held exactly for 4 s with blinks running); weight
+  0.5 mixes half (`-0.9` over `0` reads `-0.45`); clearing returns to normal blinking at once.
+- Gaze (`lookAt`, behavior 4) is added after overrides: with `lookAt(1, 1)` an override of
+  `ParamAngleX = 25` read 53.9.
+
+So the cue overlay (layer 2), speech (layer 4), and the direct level (layer 5) write overrides,
+with the weight as their fade; the controller merges the layers into one override per parameter
+each frame (highest layer wins, its weight fading over the lower value). While a direct value holds
+a gaze parameter (`ParamAngleX/Y/Z`, `ParamEyeBallX/Y`, `ParamBodyAngle*`), the controller centres
+`lookAt` and turns gaze off, and turns it back on after release.
 
 ## 8. Hook plugin `echan-avatar` and the skill
 
@@ -416,5 +428,5 @@ Each phase ends with `pnpm check` green and a short demo.
 - Transparent-window quirks (macOS Spaces, Windows DPI scaling and DWM). P0 and P5 test them.
 - Lip sync latency through socket → IPC → worklet: target < 80 ms added; the analyser reads the
   played samples, so mouth and sound stay together even when both are late.
-- The §7 parameter-priority question could make direct control fight the Idle clip; the fallback
-  (stop the clip while held) is already designed.
+- Parameter overrides are an undocumented runtime export (no header ships with PSD2Live 3.8.4); a
+  runtime update could change their signature. The e2e suite checks them on every run.
