@@ -35,7 +35,6 @@ describe('toolHook', () => {
     expect(toolHook(event({ event: 'post_tool', raw: { tool_response: { exit_code: 0 } } }))).toBe(
       'post_tool'
     );
-    expect(toolHook(event({ event: 'progress', raw: {} }))).toBeNull();
   });
 });
 

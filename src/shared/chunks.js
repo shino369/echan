@@ -18,8 +18,7 @@ export const validGeneration = (s) => /^[\w.-]{1,128}$/.test(s);
  * @returns {Chunk}
  */
 export function parseChunk(body, set) {
-  const fix =
-    'send {"offset":<first sample>,"generation":"…","tag":"[…]","text":"…"} (kyoten-voice onChunk)';
+  const fix = 'send {"offset":<first sample>,"generation":"…","tag":"[…]","text":"…"}';
   if (!body || typeof body !== 'object' || Array.isArray(body))
     throw new MotionError('a chunk event is a JSON object', fix);
   const b = /** @type {Record<string, unknown>} */ (body);

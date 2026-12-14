@@ -134,7 +134,7 @@ daemon reads (`raw` slimmed), plus the harness and event the installer put on it
 ```
 echan/
   cli/echan.js            one CLI: install, voice, avatar, daemon, setup, fetch, import, cue, …
-  src/agents/             hook input normalization, transcripts, redact
+  src/agents/             harness names, transcripts, redaction
   src/voice/              say, speech, spoken, tag, config, engine control, voices/
   src/daemon/             event queue, cancel, sinks (ffplay, app), idle exit
   src/main/ src/preload/ src/renderer/   the Electron app

@@ -16,7 +16,6 @@ const BUBBLE_LINES = 2;
  */
 export function toolHook(input) {
   if (input.event === 'pre_tool' || input.event === 'stop') return input.event;
-  if (input.event !== 'post_tool') return null;
   const raw = /** @type {Record<string, any>} */ (input.raw ?? {});
   const r = raw.tool_response;
   const code = r?.exit_code ?? r?.exitCode;
