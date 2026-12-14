@@ -80,6 +80,12 @@ export const VOICE_PRESETS = Object.freeze({
   },
 });
 
+/**
+ * An own voice's name: its file in voices/ is `<name>.voice.gguf`. Any name that is not a path
+ * (no separator, NUL, or leading dot), so Japanese and spaced names work.
+ */
+export const OWN_VOICE_NAME = /^[^./\\\0][^/\\\0]*$/u;
+
 /** Named `--model` presets accepted on the CLI and in `config.json`. */
 export const MODEL_PRESETS = Object.freeze({
   'drama-3-ja': {

@@ -157,13 +157,14 @@ describe('own voices', () => {
       'mine.voice.gguf': 'irodori',
       'old.voice.gguf': 'drama',
       'echan-irodori.voice.gguf': 'irodori',
+      '.hidden.voice.gguf': 'irodori',
     });
     const { voices } = voiceChoices({
       config,
       catalog: null,
       voiceDir: '/v',
       exists: (f) => f.endsWith('echan-irodori.voice.gguf'),
-      voiceFiles: () => [...Object.keys(codecs), 'notes.txt'],
+      voiceFiles: () => [...Object.keys(codecs), 'notes.txt', '.hidden.voice.gguf'],
       codecOf: (f) => codecs[path.basename(f)] ?? null,
     });
     expect(voices).toEqual([

@@ -679,6 +679,20 @@ describe('applyVoicePreset', () => {
     expect(JSON.parse(fake.written)).toEqual({ voice: 'echan' });
   });
 
+  test('should pick own voices with Japanese or spaced names, never a path or a dotted name', () => {
+    for (const name of ['わたし', 'my voice']) {
+      const fake = files({});
+      fake.existsSync = vi.fn(() => true);
+      expect(applyVoicePreset('/plug', name, { fs: fake }).voice).toBe(name);
+      expect(JSON.parse(fake.written).voiceFile).toBe(`voices/${name}.voice.gguf`);
+    }
+    for (const name of ['..', '.hidden', 'a/b', 'a\\b']) {
+      const fake = files({});
+      fake.existsSync = vi.fn(() => true);
+      expect(() => applyVoicePreset('/plug', name, { fs: fake }), name).toThrow(/unknown voice/);
+    }
+  });
+
   test('should pick an own voice by its file name in voices/', () => {
     const fake = files({ model: 'irodori-tts-v5' });
     fake.existsSync = vi.fn(

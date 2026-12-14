@@ -6,7 +6,7 @@ import { closeSync, openSync, readdirSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { MODEL_PRESETS, VOICE_PRESETS } from '../voice/config.js';
+import { MODEL_PRESETS, OWN_VOICE_NAME, VOICE_PRESETS } from '../voice/config.js';
 
 /**
  * @typedef {{ name: string, summary: string, active: boolean }} Choice
@@ -147,6 +147,7 @@ export function voiceChoices({
     const full = path.join(voiceDir, 'voices', file);
     if (codecOf(full) !== engine) continue;
     const name = file.slice(0, -'.voice.gguf'.length);
+    if (!OWN_VOICE_NAME.test(name)) continue; // `echan voice voice` could not pick it
     voices.push({ name, summary: `your voice (voices/${file})`, active: full === active });
   }
   return { models, voices };

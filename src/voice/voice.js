@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import {
   DEFAULTS,
   MODEL_PRESETS,
+  OWN_VOICE_NAME,
   VOICE_PRESETS,
   detectEngine,
   irodoriVersion,
@@ -568,9 +569,6 @@ function readUserConfig(configPath, files) {
   }
 }
 
-/** An own voice's name: a file name in voices/ without `.voice.gguf`, never a path. */
-const OWN_VOICE = /^[\w][\w.-]*$/;
-
 /**
  * Write a voice to `<dir>/config.json` (`voice.js voice <name>`): a preset, or an own voice whose
  * file is `voices/<name>.voice.gguf`. A preset drops a built-in or voices/ `voiceFile` so
@@ -589,7 +587,10 @@ export function applyVoicePreset(dir, name, deps = {}) {
   if (!Object.hasOwn(VOICE_PRESETS, voice)) {
     const own = name.trim();
     const file = `voices/${own}.voice.gguf`;
-    if (OWN_VOICE.test(own) && files.existsSync?.(path.join(dir, 'voices', `${own}.voice.gguf`))) {
+    if (
+      OWN_VOICE_NAME.test(own) &&
+      files.existsSync?.(path.join(dir, 'voices', `${own}.voice.gguf`))
+    ) {
       const next = { ...readUserConfig(configPath, files), voice: own, voiceFile: file };
       files.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`);
       return { voice: own, customVoiceFile: null };
