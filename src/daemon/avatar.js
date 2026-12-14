@@ -10,9 +10,9 @@ export const BUBBLE_CHARS = 80;
 const BUBBLE_LINES = 2;
 
 /**
- * The app's hook event for a daemon event, or null. A failed tool call is `post_tool_error`.
+ * The app's hook event for a daemon event. A failed tool call is `post_tool_error`.
  * @param {import('./events.js').DaemonEvent} input
- * @returns {'pre_tool' | 'post_tool' | 'post_tool_error' | 'stop' | null}
+ * @returns {'pre_tool' | 'post_tool' | 'post_tool_error' | 'stop'}
  */
 export function toolHook(input) {
   if (input.event === 'pre_tool' || input.event === 'stop') return input.event;
