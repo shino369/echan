@@ -20,6 +20,19 @@ function io(over = {}) {
   return { ...t, home, cwd };
 }
 
+/**
+ * A fake Electron package in [root]; with [installed], it has the downloaded binary marker.
+ * @param {string} root @param {boolean} [installed]
+ */
+function fakeElectron(root, installed = true) {
+  const pkg = path.join(root, 'node_modules', 'electron');
+  const entry = path.join(pkg, 'index.js');
+  mkdirSync(pkg, { recursive: true });
+  writeFileSync(entry, '');
+  if (installed) writeFileSync(path.join(pkg, 'path.txt'), 'electron.exe');
+  return entry;
+}
+
 describe('echan install', () => {
   it('installs for the CLIs it finds, at the scope given', async () => {
     const t = io();
@@ -139,11 +152,12 @@ describe('echan setup', () => {
     mkdirSync(path.join(root, 'src', 'voice'), { recursive: true });
     const voice = path.join(root, 'kyoten-voice.json');
     writeFileSync(voice, '{"voice":"echan-calm"}');
+    const electron = fakeElectron(root);
     const t = io({
       root,
       setupOptions: {
         has: () => false,
-        resolve: () => 'x',
+        resolve: () => electron,
         nodeVersion: '24.1.0',
         speech: () => '/nowhere/speech',
       },
@@ -210,10 +224,31 @@ describe('echan setup', () => {
     }
   );
 
-  it('uses the real checks by default', () => {
+  it('uses the real Node runtime by default', () => {
     const root = fresh();
     const { checks } = setup({ root, installFile: path.join(root, 'i.json'), modelDir: root });
     expect(checks[0].ok).toBe(true);
-    expect(checks[1].ok).toBe(true);
+    expect(checks[0].detail).toBe(`found ${process.versions.node}`);
+  });
+
+  it('checks the resolved Electron package for its downloaded binary', () => {
+    const root = fresh();
+    const entry = fakeElectron(root, false);
+    const options = {
+      root,
+      installFile: path.join(root, 'i.json'),
+      modelDir: root,
+      has: () => true,
+      resolve: () => entry,
+    };
+    const missing = setup(options);
+    expect(missing.checks[1]).toMatchObject({
+      name: 'dependencies',
+      ok: false,
+      detail: 'Electron binary not downloaded',
+      fix: 'pnpm exec install-electron (in the clone)',
+    });
+    writeFileSync(path.join(path.dirname(entry), 'path.txt'), 'electron.exe');
+    expect(setup(options).checks[1]).toMatchObject({ ok: true, detail: 'installed' });
   });
 });

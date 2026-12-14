@@ -65,9 +65,7 @@ export function setup(options) {
   let electronBin = true;
   try {
     const resolved = resolve('electron');
-    if (!options.resolve) {
-      electronBin = existsSync(path.join(path.dirname(resolved), 'path.txt'));
-    }
+    electronBin = existsSync(path.join(path.dirname(resolved), 'path.txt'));
   } catch {
     electron = false;
   }

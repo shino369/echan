@@ -156,23 +156,70 @@ describe('appSink', () => {
   it('falls back on a refusal or a rate change', async () => {
     const refused = fakeApp({ audioStatus: 400 });
     const log = vi.fn();
-    const sink = appSink({ socketPath: '/s', log, fallback: recorder, request: refused.request });
+    const backup = recorder();
+    const sink = appSink({
+      socketPath: '/s',
+      log,
+      fallback: () => backup,
+      request: refused.request,
+    });
     sink.play(pcm(10), 8000);
     await sink.finish();
     expect(log).toHaveBeenCalledWith('app audio: busy; the player takes over');
+    expect(backup.play).toHaveBeenCalledTimes(1);
+    expect(backup.play).toHaveBeenCalledWith(expect.any(Buffer), 8000);
+    expect(backup.play.mock.calls[0][0].length).toBe(pcm(10).length);
     const app = fakeApp();
-    const backup = recorder();
+    const mixedBackup = recorder();
     const mixed = appSink({
       socketPath: '/s',
       log: () => {},
-      fallback: () => backup,
+      fallback: () => mixedBackup,
       request: app.request,
     });
     mixed.play(pcm(10), 8000);
     mixed.play(pcm(10), 16000);
-    expect(backup.play).toHaveBeenCalledWith(expect.any(Buffer), 16000);
+    expect(mixedBackup.play).toHaveBeenCalledWith(expect.any(Buffer), 16000);
     mixed.stop();
-    expect(backup.stop).toHaveBeenCalledOnce();
+    expect(mixedBackup.stop).toHaveBeenCalledOnce();
+  });
+
+  it('replays audio and reports the HTTP status when a refusal has no JSON error', async () => {
+    let consumed = 0;
+    const request = vi.fn(async (/** @type {any} */ o) => {
+      if (o.path === '/v1/chunk') return { status: 200, json: { ok: true } };
+      for await (const part of o.stream) consumed += part.length;
+      return { status: 401 };
+    });
+    const log = vi.fn();
+    const backup = recorder();
+    const sink = appSink({
+      socketPath: '/s',
+      log,
+      fallback: () => backup,
+      request: /** @type {any} */ (request),
+    });
+    sink.play(pcm(10), 8000);
+    await sink.finish();
+    expect(log).toHaveBeenCalledWith('app audio: HTTP 401; the player takes over');
+    expect(consumed).toBe(pcm(10).length);
+    expect(backup.play).toHaveBeenCalledWith(expect.any(Buffer), 8000);
+  });
+
+  it('logs a non-Error audio failure and hands the unread audio to the fallback', async () => {
+    const request = vi.fn(() => Promise.reject('socket closed'));
+    const log = vi.fn();
+    const backup = recorder();
+    const sink = appSink({
+      socketPath: '/s',
+      log,
+      fallback: () => backup,
+      request: /** @type {any} */ (request),
+    });
+    sink.play(pcm(10), 8000);
+    await sink.finish();
+    expect(log).toHaveBeenCalledWith('app audio: socket closed; the player takes over');
+    expect(backup.play).toHaveBeenCalledWith(expect.any(Buffer), 8000);
   });
 
   it('aborts the stream on stop and ignores audio after it', async () => {

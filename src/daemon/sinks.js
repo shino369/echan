@@ -38,31 +38,40 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
   let other = null;
   /** @type {string | null} */
   let pending = null;
+  /** @type {Buffer[]} PCM written to the app stream, replayed if it reads the stream and refuses. */
+  let written = [];
   let samples = 0;
   let rate = 0;
   let dead = false;
   let stopped = false;
 
-  /** @param {unknown} error */
-  const lost = (error) => {
+  /**
+   * @param {unknown} error
+   * @param {boolean} [refused] the app consumed the request and answered non-200
+   */
+  const lost = (error, refused = false) => {
     if (stopped || dead) return;
     dead = true;
     abort.abort();
     log(`app audio: ${error instanceof Error ? error.message : error}; the player takes over`);
-    // If /v1/audio failed before connecting, stream still holds the unread buffered PCM: replay it.
-    if (stream && rate) {
+    if (refused) {
+      // The app read the stream before refusing, so nothing remains in it: replay every PCM write.
+      other ??= fallback();
+      for (const buf of written) other.play(buf, rate);
+    } else {
+      // A connection failure leaves the unread buffered PCM; already-sent PCM may have played.
+      const source = /** @type {PassThrough} */ (stream);
       /** @type {Buffer[]} */
       const unread = [];
-      let chunk = /** @type {Buffer | null} */ (stream.read());
+      let chunk = /** @type {Buffer | null} */ (source.read());
       while (chunk !== null) {
         unread.push(chunk);
-        chunk = /** @type {Buffer | null} */ (stream.read());
+        chunk = /** @type {Buffer | null} */ (source.read());
       }
-      if (unread.length > 0) {
-        other ??= fallback();
-        for (const buf of unread) other.play(buf, rate);
-      }
+      other ??= fallback();
+      for (const buf of unread) other.play(buf, rate);
     }
+    written = [];
     stream?.destroy();
   };
 
@@ -79,7 +88,11 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
       signal: abort.signal,
       token,
     }).then((res) => {
-      if (res.status !== 200) lost(new Error(res.json?.error ?? `HTTP ${res.status}`));
+      if (res.status !== 200) {
+        lost(new Error(res.json?.error ?? `HTTP ${res.status}`), true);
+      } else {
+        written = [];
+      }
     }, lost);
   }
 
@@ -94,6 +107,7 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
           stream.end();
           stream = null;
           dead = true;
+          written = [];
         }
         other ??= fallback();
         if (pending !== null) other.line?.(pending);
@@ -114,6 +128,7 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
         }).catch(lost);
       }
       /** @type {PassThrough} */ (stream).write(pcm);
+      written.push(pcm);
       samples += pcm.length / 2;
     },
     finish: async () => {

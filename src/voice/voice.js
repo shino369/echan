@@ -87,6 +87,8 @@ export function localArgs(config) {
  * }} SpawnedChild
  */
 
+/** @typedef {{ ok: boolean, message: string }} StartResult */
+
 /**
  * Start the engine detached unless it already answers, then wait for it.
  *
@@ -99,14 +101,16 @@ export function localArgs(config) {
  *   pollMs?: number,
  *   deadlineMs?: number,
  * }} deps
- * @returns {Promise<string>}
+ * @returns {Promise<StartResult>}
  */
 export async function startEngine(config, deps) {
   const hasVoice = deps.exists(config.voiceFile);
   const note = hasVoice
     ? ''
     : ` (no voice file at ${config.voiceFile}: run voice.js make or voice.js import)`;
-  if (await deps.up()) return `engine already up on port ${config.port}${note}`;
+  if (await deps.up()) {
+    return { ok: true, message: `engine already up on port ${config.port}${note}` };
+  }
   const [cmd, args] = engineArgs(config, hasVoice);
   const child = deps.spawn(cmd, args, {
     detached: true,
@@ -125,14 +129,22 @@ export async function startEngine(config, deps) {
   child.unref();
   const deadline = Date.now() + (deps.deadlineMs ?? 180_000);
   while (Date.now() < deadline) {
-    if (proc.spawnError) return `engine could not start (${proc.spawnError.message})${note}`;
-    if (proc.exited) {
-      return `engine exited (${proc.exited.code ?? proc.exited.signal}) before answering on port ${config.port}${note}`;
+    if (proc.spawnError) {
+      return { ok: false, message: `engine could not start (${proc.spawnError.message})${note}` };
     }
-    if (await deps.up()) return `engine up on port ${config.port}${note}`;
+    if (proc.exited) {
+      return {
+        ok: false,
+        message: `engine exited (${proc.exited.code ?? proc.exited.signal}) before answering on port ${config.port}${note}`,
+      };
+    }
+    if (await deps.up()) return { ok: true, message: `engine up on port ${config.port}${note}` };
     await new Promise((resolve) => setTimeout(resolve, deps.pollMs ?? 1000));
   }
-  return `engine did not answer on port ${config.port}; see ${path.join(STATE_DIR, 'voice.log')}${note}`;
+  return {
+    ok: false,
+    message: `engine did not answer on port ${config.port}; see ${path.join(STATE_DIR, 'voice.log')}${note}`,
+  };
 }
 
 /**
@@ -144,12 +156,14 @@ export async function startEngine(config, deps) {
  *   up: () => Promise<boolean>,
  *   spawn: (cmd: string, args: string[], options: object) => SpawnedChild,
  *   writePid: (name: string, pid: number) => void,
+ *   pollMs?: number,
+ *   deadlineMs?: number,
  * }} deps
- * @returns {Promise<string>}
+ * @returns {Promise<StartResult>}
  */
 export async function startLocalTagger(config, deps) {
   if (await deps.up()) {
-    return `local tagger already up on ${config.tagger.local.url}`;
+    return { ok: true, message: `local tagger already up on ${config.tagger.local.url}` };
   }
   const [cmd, args] = localArgs(config);
   const child = deps.spawn(cmd, args, {
@@ -157,10 +171,38 @@ export async function startLocalTagger(config, deps) {
     stdio: 'ignore',
     windowsHide: true,
   });
-  child.once?.('error', () => {});
+  /** @type {{ spawnError: Error | null, exited: { code: number | null, signal: string | null } | null }} */
+  const proc = { spawnError: null, exited: null };
+  child.once?.('error', (error) => {
+    proc.spawnError = error;
+  });
+  child.once?.('exit', (code, signal) => {
+    proc.exited = { code, signal };
+  });
   if (child.pid) deps.writePid('tagger.pid', child.pid);
   child.unref();
-  return `local tagger starting: ${cmd} on ${config.tagger.local.url}`;
+  const url = config.tagger.local.url;
+  const deadline = Date.now() + (deps.deadlineMs ?? 180_000);
+  while (Date.now() < deadline) {
+    if (proc.spawnError) {
+      return {
+        ok: false,
+        message: `local tagger could not start (${proc.spawnError.message}); tone tags fall back to rules`,
+      };
+    }
+    if (proc.exited) {
+      return {
+        ok: false,
+        message: `local tagger exited (${proc.exited.code ?? proc.exited.signal}) before answering on ${url}; tone tags fall back to rules`,
+      };
+    }
+    if (await deps.up()) return { ok: true, message: `local tagger up on ${url}` };
+    await new Promise((resolve) => setTimeout(resolve, deps.pollMs ?? 1000));
+  }
+  return {
+    ok: false,
+    message: `local tagger did not answer on ${url}; tone tags fall back to rules`,
+  };
 }
 
 /**
@@ -196,7 +238,7 @@ export async function reloadEngine(config, stateDir, deps) {
   const pollMs = deps.pollMs ?? 200;
   const stopDeadline = Date.now() + (deps.stopDeadlineMs ?? 15_000);
   while (Date.now() < stopDeadline) {
-    if (!(await deps.up())) return startEngine(config, deps);
+    if (!(await deps.up())) return (await startEngine(config, deps)).message;
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
   return `previous engine did not stop on port ${config.port}; run voice.js off and retry`;
@@ -1087,6 +1129,7 @@ async function main() {
   if (command === 'on') {
     const opts = parseModelOptions(rest);
     let reloaded = false;
+    let failed = false;
     if (opts.model !== undefined || opts.device !== undefined || opts.steps !== undefined) {
       const prev = config;
       const applied = applyModelConfig(DIR, opts);
@@ -1097,16 +1140,20 @@ async function main() {
         reloaded = true;
       }
     }
-    if (!reloaded) console.log(await startEngine(config, engineDeps(config)));
-    if (config.style?.tagger === 'local') {
-      console.log(
-        await startLocalTagger(config, {
-          ...engineDeps(config),
-          up: () => serverUp(config.tagger.local.url),
-        })
-      );
+    if (!reloaded) {
+      const started = await startEngine(config, engineDeps(config));
+      console.log(started.message);
+      if (!started.ok) failed = true;
     }
-    return 0;
+    if (config.style?.tagger === 'local') {
+      const started = await startLocalTagger(config, {
+        ...engineDeps(config),
+        up: () => serverUp(config.tagger.local.url),
+      });
+      console.log(started.message);
+      if (!started.ok) failed = true;
+    }
+    return failed ? 1 : 0;
   }
   if (command === 'off') {
     stopEngine(STATE_DIR);

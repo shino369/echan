@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { existsSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
@@ -131,7 +132,8 @@ describe('startEngine', () => {
       writePid: vi.fn(),
       exists: () => true,
     });
-    expect(out).toMatch(/already up/);
+    expect(out).toMatchObject({ ok: true });
+    expect(out.message).toMatch(/already up/);
     expect(spawn).not.toHaveBeenCalled();
   });
 
@@ -156,7 +158,8 @@ describe('startEngine', () => {
     );
     expect(writePid).toHaveBeenCalledWith('server.pid', 4321);
     expect(child.unref).toHaveBeenCalled();
-    expect(out).toMatch(/up/);
+    expect(out).toMatchObject({ ok: true });
+    expect(out.message).toMatch(/up/);
   });
 
   test('should report a timeout when the engine never answers', async () => {
@@ -168,7 +171,8 @@ describe('startEngine', () => {
       pollMs: 1,
       deadlineMs: 5,
     });
-    expect(out).toMatch(/did not answer/);
+    expect(out).toMatchObject({ ok: false });
+    expect(out.message).toMatch(/did not answer/);
   });
 
   test('should tell the user to make a voice when the voice file is missing', async () => {
@@ -178,7 +182,40 @@ describe('startEngine', () => {
       writePid: vi.fn(),
       exists: () => false,
     });
-    expect(out).toMatch(/voice\.js make/);
+    expect(out).toMatchObject({ ok: true });
+    expect(out.message).toMatch(/voice\.js make/);
+  });
+
+  test('should report a spawn error instead of reporting the engine up', async () => {
+    const child = Object.assign(new EventEmitter(), { pid: 4321, unref: vi.fn() });
+    const promise = startEngine(config, {
+      up: async () => false,
+      spawn: vi.fn(() => child),
+      writePid: vi.fn(),
+      exists: () => true,
+      pollMs: 1,
+      deadlineMs: 100,
+    });
+    setTimeout(() => child.emit('error', new Error('spawn speech ENOENT')), 0);
+    const out = await promise;
+    expect(out).toMatchObject({ ok: false });
+    expect(out.message).toMatch(/engine could not start \(spawn speech ENOENT\)/);
+  });
+
+  test('should report an engine that exits before answering', async () => {
+    const child = Object.assign(new EventEmitter(), { pid: 4321, unref: vi.fn() });
+    const promise = startEngine(config, {
+      up: async () => false,
+      spawn: vi.fn(() => child),
+      writePid: vi.fn(),
+      exists: () => true,
+      pollMs: 1,
+      deadlineMs: 100,
+    });
+    setTimeout(() => child.emit('exit', 2, null), 0);
+    const out = await promise;
+    expect(out).toMatchObject({ ok: false });
+    expect(out.message).toMatch(/engine exited \(2\)/);
   });
 });
 
@@ -304,17 +341,21 @@ describe('startLocalTagger', () => {
     });
     expect(spawn).not.toHaveBeenCalled();
     expect(writePid).not.toHaveBeenCalled();
-    expect(out).toMatch(/already up/);
+    expect(out).toMatchObject({ ok: true });
+    expect(out.message).toMatch(/already up/);
   });
 
   test('should spawn llama-server detached and record tagger.pid when down', async () => {
     const child = { pid: 7777, unref: vi.fn() };
     const spawn = vi.fn(() => child);
     const writePid = vi.fn();
+    let calls = 0;
     const out = await startLocalTagger(config, {
-      up: async () => false,
+      up: async () => ++calls > 1,
       spawn,
       writePid,
+      pollMs: 1,
+      deadlineMs: 100,
     });
     expect(spawn).toHaveBeenCalledWith(
       'llama-server',
@@ -323,7 +364,52 @@ describe('startLocalTagger', () => {
     );
     expect(writePid).toHaveBeenCalledWith('tagger.pid', 7777);
     expect(child.unref).toHaveBeenCalled();
-    expect(out).toMatch(/local tagger starting/);
+    expect(out).toMatchObject({ ok: true });
+    expect(out.message).toMatch(/local tagger up/);
+  });
+
+  test('should report a spawn error instead of reporting the tagger up', async () => {
+    const child = Object.assign(new EventEmitter(), { unref: vi.fn() });
+    const writePid = vi.fn();
+    const promise = startLocalTagger(config, {
+      up: async () => false,
+      spawn: vi.fn(() => child),
+      writePid,
+      pollMs: 1,
+      deadlineMs: 100,
+    });
+    setTimeout(() => child.emit('error', new Error('spawn llama-server ENOENT')), 0);
+    const out = await promise;
+    expect(out).toMatchObject({ ok: false });
+    expect(out.message).toMatch(/local tagger could not start \(spawn llama-server ENOENT\)/);
+    expect(writePid).not.toHaveBeenCalled();
+  });
+
+  test('should report a local tagger that exits before answering', async () => {
+    const child = Object.assign(new EventEmitter(), { pid: 7777, unref: vi.fn() });
+    const promise = startLocalTagger(config, {
+      up: async () => false,
+      spawn: vi.fn(() => child),
+      writePid: vi.fn(),
+      pollMs: 1,
+      deadlineMs: 100,
+    });
+    setTimeout(() => child.emit('exit', 2, null), 0);
+    const out = await promise;
+    expect(out).toMatchObject({ ok: false });
+    expect(out.message).toMatch(/local tagger exited \(2\)/);
+  });
+
+  test('should report a local tagger that never answers', async () => {
+    const out = await startLocalTagger(config, {
+      up: async () => false,
+      spawn: vi.fn(() => ({ pid: 7777, unref() {} })),
+      writePid: vi.fn(),
+      pollMs: 1,
+      deadlineMs: 5,
+    });
+    expect(out).toMatchObject({ ok: false });
+    expect(out.message).toMatch(/local tagger did not answer/);
   });
 });
 
