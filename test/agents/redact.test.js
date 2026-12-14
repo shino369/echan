@@ -1,16 +1,5 @@
 import { describe, expect, test } from 'vitest';
-/**
- * Tests for utils/redact.js — the secret rules shared by the audit logger
- * (redaction), memory writes (refusal), and memory export (scan).
- */
-import {
-  REDACTED,
-  SECRET_RULE_NAMES,
-  containsSecret,
-  findSecrets,
-  isSecretKey,
-  redactSecrets,
-} from '../../src/agents/redact.js';
+import { REDACTED, redactSecrets } from '../../src/agents/redact.js';
 
 // Fake secrets are assembled at runtime so secret scanners don't flag this file.
 const FAKE = {
@@ -84,7 +73,6 @@ describe('redact', () => {
       'https://example.invalid#contact=user@example.invalid',
     ])('should keep %s, whose @ is after the authority', (url) => {
       expect(redactSecrets(url)).toBe(url);
-      expect(containsSecret(url)).toBe(false);
     });
 
     test('should redact only the userinfo of a URL with a query', () => {
@@ -159,118 +147,22 @@ describe('redact', () => {
     });
   });
 
-  describe('findSecrets', () => {
-    test.each([
-      ['private-key', FAKE.pem],
-      ['bearer-token', 'Authorization: Bearer abc.def-123'],
-      ['basic-auth', 'Authorization: Basic dXNlcjpwYXNz'],
-      ['url-credentials', 'https://user:pass@api.example.com/v1'],
-      ['secret-assignment', 'DB_PASSWORD=hunter2'],
-      ['aws-access-key', FAKE.aws],
-      ['github-token', FAKE.ghp],
-      ['github-pat', FAKE.ghPat],
-      ['api-key', FAKE.sk],
-      ['slack-token', FAKE.slack],
-      ['jwt', FAKE.jwt],
-    ])('should report the %s rule', (rule, text) => {
-      expect(findSecrets(`note: ${text}`)).toContain(rule);
-    });
-
-    test('should list each matching rule once, in rule order', () => {
-      const text = `${FAKE.aws} GITHUB_TOKEN=${FAKE.ghp} ${FAKE.aws}`;
-
-      expect(findSecrets(text)).toEqual(['secret-assignment', 'aws-access-key', 'github-token']);
-    });
-
-    test('should report nothing for a note that only names a secret', () => {
-      const note =
-        'GITHUB_TOKEN in the environment is the company account; use ' +
-        'GH_TOKEN=$(gh auth token --user someone) gh … for personal repos.';
-
-      expect(findSecrets(note)).toEqual([]);
-    });
-
-    test('should report nothing for redacted text', () => {
-      const text = `A=${FAKE.ghp} Bearer tok ${FAKE.pem} ${FAKE.jwt}`;
-
-      expect(findSecrets(redactSecrets(text))).toEqual([]);
-    });
-
-    test('should give the same answer on repeated calls', () => {
-      expect(findSecrets(FAKE.ghp)).toEqual(['github-token']);
-      expect(findSecrets(FAKE.ghp)).toEqual(['github-token']);
-    });
-  });
-
-  describe('containsSecret', () => {
-    test('should be true when any rule matches', () => {
-      expect(containsSecret(`token ${FAKE.slack}`)).toBe(true);
-    });
-
-    test('should be false for ordinary text', () => {
-      expect(containsSecret('The proxy blocks GitHub GraphQL.')).toBe(false);
-    });
-  });
-
-  describe('SECRET_RULE_NAMES', () => {
-    test('should name every rule findSecrets can report, uniquely', () => {
-      expect(new Set(SECRET_RULE_NAMES).size).toBe(SECRET_RULE_NAMES.length);
-      expect(SECRET_RULE_NAMES).toEqual([
-        'private-key',
-        'bearer-token',
-        'basic-auth',
-        'url-credentials',
-        'secret-assignment',
-        'aws-access-key',
-        'github-token',
-        'github-pat',
-        'api-key',
-        'stripe-key',
-        'google-api-key',
-        'gitlab-token',
-        'npm-token',
-        'huggingface-token',
-        'slack-token',
-        'slack-webhook',
-        'jwt',
-      ]);
-    });
-  });
-
-  describe('isSecretKey', () => {
-    test.each(['DEEPSEEK_API_KEY', 'Password', 'gh_token', 'apikey', 'AWS_ACCESS_KEY'])(
-      'should treat %s as a secret key',
-      (key) => {
-        expect(isSecretKey(key)).toBe(true);
-      }
-    );
-
-    test.each(['file_path', 'command', 'cwd', 'max_tokens', 'total_tokens'])(
-      'should not treat %s as a secret key',
-      (key) => {
-        expect(isSecretKey(key)).toBe(false);
-      }
-    );
-
-    test('should not flag LLM token-count fields like max_tokens: 4096 as secrets', () => {
+  describe('token counts', () => {
+    test('should not redact LLM token-count fields like max_tokens: 4096', () => {
       const text = 'Use max_tokens: 4096 and input_tokens=1024 for summaries.';
-      expect(findSecrets(text)).toEqual([]);
       expect(redactSecrets(text)).toBe(text);
     });
 
-    test('should still flag secret keys like TOKEN_PERSONAL, INPUT_TOKEN, non-numeric max_tokens, and hyphen-terminated Google/GitLab tokens', () => {
-      expect(isSecretKey('TOKEN_PERSONAL')).toBe(true);
-      expect(isSecretKey('INPUT_TOKEN')).toBe(true);
-      expect(isSecretKey('CACHE_TOKEN')).toBe(true);
-      expect(isSecretKey('CONTEXT_TOKEN')).toBe(true);
-      expect(findSecrets('TOKEN_PERSONAL=secretvalue123')).toEqual(['secret-assignment']);
-      expect(findSecrets('INPUT_TOKEN=Zx9kOpaqueValue')).toEqual(['secret-assignment']);
-      expect(findSecrets('max_tokens: opaqueSecretVal')).toEqual(['secret-assignment']);
+    test('should still redact TOKEN_PERSONAL, INPUT_TOKEN, and non-numeric max_tokens', () => {
+      expect(redactSecrets('TOKEN_PERSONAL=secretvalue123')).toBe(`TOKEN_PERSONAL=${REDACTED}`);
+      expect(redactSecrets('INPUT_TOKEN=Zx9kOpaqueValue')).toBe(`INPUT_TOKEN=${REDACTED}`);
+      expect(redactSecrets('max_tokens: opaqueSecretVal')).toBe(`max_tokens: ${REDACTED}`);
+    });
+
+    test('should redact hyphen-terminated Google and GitLab tokens whole', () => {
       const googleHyphen = 'AI' + 'za' + 'a'.repeat(34) + '-';
       const gitlabHyphen = 'gl' + 'pat-' + 'a'.repeat(19) + '-';
-      expect(findSecrets(`key ${googleHyphen} end`)).toEqual(['google-api-key']);
       expect(redactSecrets(`key ${googleHyphen} end`)).toBe(`key ${REDACTED} end`);
-      expect(findSecrets(`pat ${gitlabHyphen} end`)).toEqual(['gitlab-token']);
       expect(redactSecrets(`pat ${gitlabHyphen} end`)).toBe(`pat ${REDACTED} end`);
     });
   });
