@@ -1,7 +1,7 @@
 # echan
 
 <p align="center">
-  <img src="docs/preview.png" width="320" alt="E-chan with her fists up, head tilted, winking smugly, saying おじさん、テスト全部通ったよ♡ えらいでしょ？ in her dialogue box">
+  <img src="docs/preview.webp" width="480" alt="E-chan beside a terminal where an agent fixed failing tests; she leans toward it, raises her fists, and winks smugly, saying おじさん、テスト全部通ったよ♡ えらいでしょ？ in her dialogue box">
 </p>
 
 E-chan's voice and body for coding agents. Voice: the agent's replies spoken by a local
