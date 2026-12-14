@@ -50,38 +50,32 @@ describe('resolveAsset', () => {
     expect(resolveAsset('echan://app/model/other.js', roots)).toBeNull();
   });
 
-  it('refuses traversal, other hosts, other schemes, and unknown types', () => {
-    // The URL parser collapses dot segments, so traversal cannot leave an allowed folder.
-    expect(resolveAsset('echan://app/renderer/../main/main.js', roots)).toBeNull();
-    expect(resolveAsset('echan://app/renderer/%2e%2e/%2e%2e/x.js', roots)).toBeNull();
-    expect(resolveAsset('echan://app/renderer/a%5c..%5c..%5cx.js', roots)).toBeNull();
-    expect(resolveAsset('echan://app/', roots)).toBeNull();
-    expect(resolveAsset('echan://app/renderer/a//b.js', roots)).toBeNull();
-    expect(resolveAsset('echan://app/renderer/readme.md', roots)).toBeNull();
-    expect(resolveAsset('echan://evil/renderer/index.html', roots)).toBeNull();
-    expect(resolveAsset('echan://model/rig.json', roots)).toBeNull();
-    expect(resolveAsset('file:///etc/passwd', roots)).toBeNull();
-    expect(resolveAsset('not a url', roots)).toBeNull();
-    expect(resolveAsset('echan://app/renderer/%E0%A4%A', roots)).toBeNull();
+  it('refuses traversal, encoded separators, other hosts, other schemes, and unknown types', () => {
+    for (const url of [
+      // The URL parser collapses dot segments, so traversal cannot leave an allowed folder.
+      'echan://app/renderer/../main/main.js',
+      'echan://app/renderer/%2e%2e/%2e%2e/x.js',
+      'echan://app/renderer/a%5c..%5c..%5cx.js',
+      'echan://app/renderer%2f..%2f..%2fpackage.json',
+      'echan://app/renderer%2F..%2F..%2Fpackage.json',
+      'echan://app/renderer/..%2f..%2fcli%2fecho.js',
+      'echan://app/renderer%5c..%5cmain.js',
+      'echan://app/renderer/%2e%2e%2fmain%2fmain.js',
+      'echan://app/model/%2e%2e%2frig.json',
+      'echan://app/renderer/a%00.js',
+      'echan://app/',
+      'echan://app/renderer/a//b.js',
+      'echan://app/renderer/readme.md',
+      'echan://evil/renderer/index.html',
+      'echan://model/rig.json',
+      'file:///etc/passwd',
+      'not a url',
+      'echan://app/renderer/%E0%A4%A',
+    ])
+      expect(resolveAsset(url, roots), url).toBeNull();
   });
-});
 
-describe('encoded separators', () => {
-  for (const url of [
-    'echan://app/renderer%2f..%2f..%2fpackage.json',
-    'echan://app/renderer%2F..%2F..%2Fpackage.json',
-    'echan://app/renderer/..%2f..%2fcli%2fecho.js',
-    'echan://app/renderer%5c..%5cmain.js',
-    'echan://app/renderer/%2e%2e%2fmain%2fmain.js',
-    'echan://app/model/%2e%2e%2frig.json',
-    'echan://app/renderer/a%00.js',
-  ]) {
-    it(`refuses ${url}`, () => {
-      expect(resolveAsset(url, roots)).toBeNull();
-    });
-  }
-
-  it('still serves a plain file with an encoded space', () => {
+  it('serves a plain file with an encoded space', () => {
     expect(resolveAsset('echan://app/renderer/my%20file.js', roots)?.file).toBe(
       path.join('/app/src', 'renderer', 'my file.js')
     );
