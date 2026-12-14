@@ -52,17 +52,21 @@ const SET_KEYS = [
 ];
 export const MAX_DURATION = 30;
 
-/** @param {Record<string, unknown>} obj @param {string[]} allowed @param {string} where */
-function onlyKeys(obj, allowed, where) {
+/**
+ * Refuses any key of [obj] outside [allowed], naming [where] when given.
+ * @param {Record<string, unknown>} obj @param {string[]} allowed @param {string} [where]
+ */
+export function onlyKeys(obj, allowed, where) {
   for (const key of Object.keys(obj)) {
     if (!allowed.includes(key)) {
-      throw new MotionError(`${where}: unknown key "${key}"`, `Use: ${allowed.join(', ')}`);
+      const message = `${where ? `${where}: ` : ''}unknown key "${key}"`;
+      throw new MotionError(message, `Use: ${allowed.join(', ')}`);
     }
   }
 }
 
-/** @param {unknown} x */
-const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
+/** A plain JSON object (not null, not an array). @param {unknown} x @returns {x is Record<string, any>} */
+export const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
 
 /** Resolves a clip name (model3 motion group) or raw runtime id. @param {Rig} rig @param {string} clip */
 function resolveClip(rig, clip) {

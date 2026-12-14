@@ -1,7 +1,7 @@
 // The control protocol: validates one JSON command (or a batch) from the CLI and turns it into
 // normalized ops for the controller. Cue-level commands use only names from the motion set;
 // direct-level commands (`op`) reach every rig parameter, clamped to its range.
-import { MotionError, applyState, validateCue } from './motions.js';
+import { MotionError, applyState, isObject, onlyKeys, validateCue } from './motions.js';
 import { EASINGS, timelineDuration } from './timeline.js';
 
 export const LIMITS = {
@@ -41,17 +41,6 @@ const OPS = ['params', 'timeline', 'release', 'expression', 'clip', 'behaviors',
 const CUE_FORMS = ['cue', 'cues', 'state', 'look', 'text', 'hook', 'op', 'batch'];
 /** kyoten hook events; `motions.json` `hooks` maps them to cues. */
 export const HOOK_EVENTS = ['pre_tool', 'post_tool', 'post_tool_error', 'stop'];
-
-/** @param {unknown} x */
-const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
-
-/** @param {Record<string, unknown>} obj @param {string[]} allowed */
-function onlyKeys(obj, allowed) {
-  for (const key of Object.keys(obj)) {
-    if (!allowed.includes(key))
-      throw new MotionError(`unknown key "${key}"`, `Use: ${allowed.join(', ')}`);
-  }
-}
 
 /** @param {unknown} x @param {number} min @param {number} max */
 const inRange = (x, min, max) =>

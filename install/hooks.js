@@ -1,6 +1,7 @@
 // echan's entries in a CLI's hook config: built from the clone path, recognised by the hook path
 // (`hooks/echan/hook.js`), so re-installing replaces them and uninstalling removes only them.
 import path from 'node:path';
+import { isObject } from '../src/shared/motions.js';
 
 /** Matches echan's hook command, wherever the clone is. */
 export const ECHAN_HOOK = /hooks[\\/]echan[\\/]hook\.js/;
@@ -11,9 +12,6 @@ export const AGY_TOOLS =
 
 /** @typedef {Record<string, any>} Json */
 /** @typedef {{ event: 'stop' | 'post_tool' | 'pre_tool' | 'prompt', name: string, command: string }} Entry */
-
-/** @param {unknown} v @returns {v is Json} */
-const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /**
  * The hook command for one event. The path is quoted for sh, bash, and cmd alike.
