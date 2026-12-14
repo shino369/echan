@@ -23,3 +23,18 @@ export function captureIo(extra = {}) {
   });
   return { out, err, deps };
 }
+
+/** A small rig like E-chan's rig.json. Not in a test file: importing one re-runs its tests. */
+export const RIG = {
+  clips: ['modifier:m29:x', 'modifier:m31:x'],
+  clipAliases: { Idle: 'modifier:m29:x', Nod: 'modifier:m31:x' },
+  expressions: ['smile', 'smug'],
+  hitAreas: ['HitAreaHead'],
+  parameters: [
+    { id: 'ParamAngleX', min: -30, max: 30, default: 0 },
+    { id: 'ParamAngleZ', min: -15, max: 15, default: 0 },
+    { id: 'ParamOutfit', min: 0, max: 2, default: 0 },
+    { id: 'ParamArmPose', min: 0, max: 1, default: 0 },
+    { id: 'ParamPaws', min: 0, max: 1, default: 0 },
+  ],
+};

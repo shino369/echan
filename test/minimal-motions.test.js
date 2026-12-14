@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { motionSet } from '../src/renderer/avatar.js';
 import { loadMotionSet, minimalMotions } from '../src/shared/motions.js';
-import { RIG } from './motions.test.js';
+import { RIG } from './support.js';
 
 const ECHAN = JSON.parse(readFileSync('motions.json', 'utf8'));
 /** Another live2d-from-image export: none of E-chan's parameters, odd expression names. */

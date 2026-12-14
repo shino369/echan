@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { BLINK, BREATH, GAZE, Mixer, compose } from '../src/shared/mixer.js';
 import { loadMotionSet } from '../src/shared/motions.js';
 import { parseCommand } from '../src/shared/protocol.js';
-import { RIG } from './motions.test.js';
+import { RIG } from './support.js';
 
 const RAW = {
   schema: 1,
