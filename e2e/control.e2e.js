@@ -139,19 +139,32 @@ test('shows a text line in the dialogue box and hides it when switched off', asy
   const alpha = Number(look.background.match(/rgba?\([^)]*[,/]\s*([\d.]+)\)/)?.[1] ?? 1);
   expect(alpha).toBeGreaterThan(0.6);
   expect(alpha).toBeLessThan(0.9);
-  // A long spoken chunk (three lines) still fits inside the window, heart included.
-  const long = 'おじさん、テスト全部通ったよ。まずコミットが残ってるかと、レビューの指摘を見るね。';
-  await command({ text: long, for: 3 });
-  await ctx.page.waitForFunction((t) => document.getElementById('bubble')?.textContent === t, long);
-  const fit = await ctx.page.evaluate(() => {
-    const bubble = /** @type {HTMLElement} */ (document.getElementById('bubble'));
-    return {
-      top: bubble.getBoundingClientRect().top,
-      heartTop: getComputedStyle(bubble, '::before').top,
-    };
-  });
-  expect(fit.top).toBeGreaterThanOrEqual(0);
-  expect(parseFloat(fit.heartTop)).toBeGreaterThanOrEqual(0); // the heart sits low, not above it
+  // Long lines still fit inside the window, heart included: a three-line spoken chunk at full
+  // size, and an 80-character dialogue-box line (the longest) with smaller text.
+  const fits = async (/** @type {string} */ text) => {
+    await command({ text, for: 3 });
+    await ctx.page.waitForFunction(
+      (t) => document.getElementById('bubble')?.textContent === t,
+      text
+    );
+    return ctx.page.evaluate(() => {
+      const bubble = /** @type {HTMLElement} */ (document.getElementById('bubble'));
+      return {
+        top: bubble.getBoundingClientRect().top,
+        heartTop: parseFloat(getComputedStyle(bubble, '::before').top),
+        shrunk: bubble.style.fontSize !== '',
+      };
+    });
+  };
+  const three = await fits(
+    'おじさん、テスト全部通ったよ。まずコミットが残ってるかと、レビューの指摘を見るね。'
+  );
+  expect(three.shrunk).toBe(false);
+  expect(three.top).toBeGreaterThanOrEqual(0);
+  expect(three.heartTop).toBeGreaterThanOrEqual(0); // the heart sits low, not above the box
+  const longest = await fits('あ'.repeat(40) + 'い'.repeat(40));
+  expect(longest.shrunk).toBe(true);
+  expect(longest.top).toBeGreaterThanOrEqual(0);
   await command({ op: 'ui', bubble: false });
   expect(
     await ctx.page.evaluate(
