@@ -25,7 +25,10 @@ import { claimGeneration, stopRecorded } from './proc.js';
 import { toSpeech } from './speech.js';
 import { readJevKey, resolveTagger } from './tag.js';
 
-const DIR = path.dirname(fileURLToPath(import.meta.url));
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+// ECHAN_VOICE_DIR points at another voice folder (its config.json, voices, and pid records), the
+// same folder the daemon and the tray read; tests use it.
+const DIR = process.env.ECHAN_VOICE_DIR ? path.resolve(process.env.ECHAN_VOICE_DIR) : HERE;
 const STATE_DIR = path.join(DIR, 'state');
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
@@ -837,7 +840,7 @@ function sayNow(requests, reply, harness = 'claude') {
     mode: 0o600,
   });
   return (
-    spawnSync(process.execPath, [path.join(DIR, 'say.js'), job], {
+    spawnSync(process.execPath, [path.join(HERE, 'say.js'), job], {
       stdio: 'inherit',
     }).status ?? 1
   );

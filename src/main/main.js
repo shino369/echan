@@ -274,7 +274,7 @@ function menuTemplate() {
       click: () => runVoice([voice ? 'off' : 'on']),
     },
     ...voiceSubmenu('Voice model', 'model', voiceMenu.models),
-    ...voiceSubmenu('Voice', 'voice', voiceMenu.voices),
+    ...voiceSubmenu('Speaking voice', 'voice', voiceMenu.voices),
     {
       label: win?.isVisible() ? 'Hide E-chan' : 'Show E-chan',
       click: () => {
@@ -430,6 +430,8 @@ function runVoice(args) {
 function buildMenu() {
   tray?.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
 }
+// The e2e suite reads and clicks the tray items here (a native tray menu cannot be driven).
+if (E2E) Object.assign(globalThis, { __echanTray: menuTemplate });
 
 // ---- start ----
 

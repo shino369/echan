@@ -48,7 +48,7 @@ and pick it with `voice voice <name>`.
 - Drag her to move; the mouse wheel over her resizes (50–200 %); the window keeps its bottom-right
   corner.
 - Click her head to pat her, click elsewhere and she turns shy, double-click to surprise her.
-- Right-click her, or use the tray / menu bar icon: voice on or off, voice model and voice
+- Right-click her, or use the tray / menu bar icon: voice on or off, Voice model and Speaking voice
   (only models already downloaded, and voices made for the current model), show or hide,
   dialogue box, hook reactions, mute, outfit, size, lock position, always click through, reset
   position, quit.
