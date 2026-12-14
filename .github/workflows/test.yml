@@ -1,0 +1,79 @@
+name: Test CI
+
+on:
+  # One run per commit: pushes to main, and PRs into it.
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  # Any other branch, before a PR: gh workflow run test.yml --ref <branch>
+  workflow_dispatch:
+
+# A new push cancels the older run of the same branch or PR.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}, Node.js ${{ matrix.node-version }}
+    runs-on: ${{ matrix.os }}
+
+    strategy:
+      # Report every OS even when one fails: E-chan runs on Windows too.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node-version: [24.x]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Run linter
+        run: pnpm lint
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Run tests with coverage
+        run: pnpm test:coverage
+
+      # Playwright/Electron e2e needs the imported E-chan model, which is not in this repository.
+      # Run `pnpm check` locally after `node cli/echan.js fetch` (or set ECHAN_E2E_MODEL).
+
+  # The single check a branch ruleset can require ("Test on Node.js 24.x"). It passes only
+  # when every OS in the matrix passed, so the matrix can change without editing the ruleset.
+  required:
+    name: Test on Node.js 24.x
+    needs: test
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the matrix result
+        shell: bash
+        run: |
+          if [ "${{ needs.test.result }}" != "success" ]; then
+            echo "Matrix result: ${{ needs.test.result }}"
+            exit 1
+          fi
