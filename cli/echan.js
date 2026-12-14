@@ -52,8 +52,8 @@ Voice and avatar (each on or off: four modes; on also records this clone for hoo
 out of it, such as the kyoten plugin)
   voice on                        Turn voice on and start the engine
   voice off                       Turn voice off, stop speaking, and stop the engine
-  voice <command…>                Any engine command: status, setup, model, voice, import, asr,
-                                  say, … (node src/voice/voice.js help lists them)
+  voice <command…>                Any engine command: status, stop, model, voice, asr, test,
+                                  make, import (echan voice help prints their usage)
   avatar on|off                   Show E-chan on the desktop (starts the app), or quit her
   daemon status|stop              The background process that speaks: show it, or stop it
 
