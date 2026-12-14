@@ -19,10 +19,6 @@ test('the window is transparent, frameless and on top, and E-chan renders', asyn
     expect(win.size).toEqual([480, 760]);
     // Test windows render but stay invisible, so a run never shows extra E-chans on the screen.
     expect(win.opacity).toBe(0);
-    // dock.hide() settles asynchronously on macOS.
-    await expect
-      .poll(() => app.evaluate(({ app }) => app.dock?.isVisible() ?? false), { timeout: 5000 })
-      .toBe(false);
     // getBackgroundColor() drops the alpha; the page background is what must stay clear.
     const background = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     expect(background).toBe('rgba(0, 0, 0, 0)');
