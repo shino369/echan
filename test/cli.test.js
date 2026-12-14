@@ -91,3 +91,13 @@ describe('echan CLI', () => {
     expect(t.err[0]).toBe('Error: boom');
   });
 });
+
+describe('command lookup', () => {
+  it('treats inherited object names as unknown commands', async () => {
+    for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      const t = io();
+      expect(await main([name], t.deps)).toBe(2);
+      expect(t.err[0]).toBe(`Unknown command: ${name}\nFix: echan help`);
+    }
+  });
+});

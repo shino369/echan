@@ -373,7 +373,9 @@ export async function main(argv, deps = { out: console.log, err: console.error }
           ? runChunk
           : command === 'help'
             ? async (_args, d) => (d.out(USAGE), 0)
-            : QUERIES[command];
+            : Object.hasOwn(QUERIES, command)
+              ? QUERIES[command]
+              : undefined;
   if (!run) {
     deps.err(`Unknown command: ${command}\nFix: echan help`);
     return 2;

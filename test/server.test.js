@@ -1,5 +1,6 @@
 import { mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -37,7 +38,7 @@ async function serve(handlers, socketPath = socketIn()) {
     },
   });
   cleanups.push(() => server.close());
-  return { server, socketPath };
+  return { server: server.server, socketPath };
 }
 
 describe('control server and client', () => {
@@ -166,6 +167,27 @@ describe('control server and client', () => {
       request({ socketPath: socketIn(), path: '/v1/audio?rate=8000', method: 'POST', stream })
     ).rejects.toBeInstanceOf(NotRunningError);
     expect(stream.read()).toEqual(Buffer.from([1, 2]));
+  });
+
+  it('answers 400 to a request line it cannot parse', async () => {
+    const { socketPath } = await serve({});
+    const reply = await new Promise((resolve) => {
+      const sock = net.connect(socketPath, () => sock.write('GET // HTTP/1.1\r\nHost: x\r\n\r\n'));
+      let text = '';
+      sock.on('data', (d) => {
+        text += d;
+        if (text.includes('\r\n\r\n')) {
+          sock.destroy();
+          resolve(text.split('\r\n')[0]);
+        }
+      });
+    });
+    expect(reply).toBe('HTTP/1.1 400 Bad Request');
+  });
+
+  it('never cuts off a long audio stream', async () => {
+    const { server } = await serve({});
+    expect(server.requestTimeout).toBe(0);
   });
 
   it('times out a hung request', async () => {

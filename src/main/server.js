@@ -55,7 +55,13 @@ async function readBody(req) {
  */
 function listener(handlers) {
   return async (req, res) => {
-    const url = new URL(req.url ?? '/', 'http://echan');
+    let url;
+    try {
+      url = new URL(req.url ?? '/', 'http://echan');
+    } catch {
+      req.resume();
+      return sendJson(res, 400, { ok: false, error: 'bad request path', fix: 'use the echan CLI' });
+    }
     const route = ROUTES[/** @type {keyof typeof ROUTES} */ (`${req.method} ${url.pathname}`)];
     if (!route) {
       const known = Object.keys(ROUTES).some((r) => r.endsWith(' ' + url.pathname));
@@ -118,7 +124,7 @@ function isLive(socketPath) {
 
 /**
  * @param {{ socketPath: string, handlers: Handlers }} options
- * @returns {Promise<{ close: () => Promise<void>, socketPath: string }>}
+ * @returns {Promise<{ close: () => Promise<void>, socketPath: string, server: http.Server }>}
  */
 export async function startControlServer({ socketPath, handlers }) {
   const pipe = socketPath.startsWith('\\\\.\\pipe\\');
@@ -131,6 +137,8 @@ export async function startControlServer({ socketPath, handlers }) {
     }
   }
   const server = http.createServer(listener(handlers));
+  // Audio streams may run up to 30 min; Node would cut a request off after 5.
+  server.requestTimeout = 0;
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(socketPath, () => resolve(undefined));
@@ -139,6 +147,7 @@ export async function startControlServer({ socketPath, handlers }) {
   if (!pipe) chmodSync(socketPath, 0o600);
   return {
     socketPath,
+    server,
     close: () =>
       new Promise((resolve) => {
         server.closeAllConnections();

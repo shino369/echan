@@ -10,6 +10,7 @@ import {
   Menu,
   Tray,
   app,
+  dialog,
   ipcMain,
   nativeImage,
   protocol,
@@ -69,14 +70,36 @@ let avatar = {
 /** @type {(info: { ok: boolean, error?: string }) => void} */
 let markReady = () => {};
 const ready = new Promise((resolve) => (markReady = resolve));
+const READY_TIMEOUT_MS = 20000;
+
+/** The renderer's load result, or a failure when it never reports. */
+async function loaded() {
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(
+      () => resolve({ ok: false, error: `no answer within ${READY_TIMEOUT_MS / 1000} s` }),
+      READY_TIMEOUT_MS
+    );
+  });
+  const info = /** @type {{ ok: boolean, error?: string }} */ (await Promise.race([ready, late]));
+  clearTimeout(timer);
+  return info;
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.whenReady().then(start, (error) => {
-    console.error(error);
-    app.exit(1);
-  });
+  // Any failure while starting (no control socket, no window) ends the app with a visible error
+  // instead of leaving an avatar nobody can control.
+  app
+    .whenReady()
+    .then(start)
+    .catch((error) => {
+      console.error('E-chan could not start:', error);
+      if (!E2E) dialog.showErrorBox('E-chan could not start', String(error?.message ?? error));
+      app.exit(1);
+    });
 }
 
 // ---- renderer bridge ----
@@ -91,8 +114,9 @@ const pending = new Map();
  * @returns {Promise<any>}
  */
 async function ask(kind, payload, timeoutMs = 3000) {
-  const info = /** @type {{ ok: boolean, error?: string }} */ (await ready);
-  if (!info.ok) throw new Error(`the avatar did not load: ${info.error}`);
+  const info = await loaded();
+  if (!info.ok)
+    throw new Error(`the avatar did not load: ${info.error}. Fix: echan import <Echan.html>`);
   if (!win || win.isDestroyed()) throw new Error('the avatar window is closed');
   const target = win;
   return new Promise((resolve, reject) => {
@@ -104,6 +128,17 @@ async function ask(kind, payload, timeoutMs = 3000) {
     pending.set(id, { resolve, reject, timer });
     target.webContents.send('avatar:request', { id, kind, payload });
   });
+}
+
+/**
+ * Asks the renderer and turns its refusal into an error, so the server never sends a failed
+ * answer as a success.
+ * @param {string} kind @param {unknown} [payload]
+ */
+async function answer(kind, payload) {
+  const result = await ask(kind, payload);
+  if (!result?.ok) throw new MotionError(String(result?.error ?? `${kind} failed`), result?.fix);
+  return result;
 }
 
 /** Only the avatar window may talk to main. @param {Electron.IpcMainEvent | Electron.IpcMainInvokeEvent} event */
@@ -218,7 +253,11 @@ function menuTemplate() {
   return [
     {
       label: win?.isVisible() ? 'Hide E-chan' : 'Show E-chan',
-      click: () => (win?.isVisible() ? win.hide() : win?.showInactive()),
+      click: () => {
+        if (win?.isVisible()) win.hide();
+        else win?.showInactive();
+        buildMenu();
+      },
     },
     { type: 'separator' },
     {
@@ -380,10 +419,10 @@ async function start() {
         model: MODEL_DIR,
         cli: path.join(REPO_DIR, 'cli', 'echan.js'),
       }),
-      rig: () => ask('rig'),
-      cues: () => ask('cues'),
+      rig: () => answer('rig'),
+      cues: () => answer('cues'),
       state: async () => {
-        const result = await ask('state');
+        const result = await answer('state');
         return {
           ...result,
           window: {
@@ -396,7 +435,7 @@ async function start() {
         };
       },
       snapshot: async (query) => {
-        const result = await ask('snapshot', { scale: Number(query.get('scale') ?? 1) });
+        const result = await answer('snapshot', { scale: Number(query.get('scale') ?? 1) });
         return Buffer.from(String(result.png).replace(/^data:image\/png;base64,/, ''), 'base64');
       },
       command: async (body) => {
@@ -410,7 +449,7 @@ async function start() {
         return result;
       },
       audio: async (stream, query) => {
-        const info = /** @type {{ ok: boolean, error?: string }} */ (await ready);
+        const info = await loaded();
         if (!info.ok || !win || win.isDestroyed()) {
           stream.resume();
           throw new Error(`the avatar did not load: ${info.error ?? 'window closed'}`);

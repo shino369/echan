@@ -1,5 +1,8 @@
-import { expect, test } from '@playwright/test';
-import { launch } from './helpers.js';
+import { mkdtempSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { _electron as electron, expect, test } from '@playwright/test';
+import { MODEL, launch } from './helpers.js';
 
 test('the window is transparent, frameless and on top, and E-chan renders', async () => {
   const { app, page } = await launch();
@@ -43,4 +46,24 @@ test('the window is transparent, frameless and on top, and E-chan renders', asyn
   } finally {
     await app.close();
   }
+});
+
+test('exits with an error when the control server cannot start', async () => {
+  // A data folder this deep makes the socket path longer than Unix sockets allow.
+  const deep = path.join(
+    realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-e2e-'))),
+    'x'.repeat(120)
+  );
+  const app = await electron.launch({
+    args: ['.'],
+    env: { ...process.env, ECHAN_E2E: '1', ECHAN_HOME: deep, ECHAN_MODEL: MODEL },
+  });
+  const exited = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), 15000);
+    app.process().once('exit', (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+  expect(exited).toBe(1);
 });
