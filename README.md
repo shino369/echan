@@ -134,9 +134,9 @@ pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clo
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
-kyoten wires the hook into its CLIs itself, so `install` refuses on this path. kyoten plugin hooks
-have no prompt event and never reach the model, so on this path the skill alone tells agents what
-she can do.
+kyoten wires the hook into its CLIs itself, so `install` refuses on this path. The prompt reminder
+comes through kyoten's `prompt` plugin event and names `pnpm plugin run echan <command>`; a kyoten
+older than that event rejects this hook.json, so update kyoten first.
 
 The hook is silent and fail-open, and returns in about 60 ms. The skill teaches agents the avatar
 commands, run as `pnpm plugin run echan <command>`.

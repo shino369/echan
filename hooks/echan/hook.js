@@ -369,7 +369,15 @@ export async function main({
     return 'context';
   }
   if (!anySwitchOn(dir)) return 'off';
-  const body = envelope(await readInput(stdin), argv);
+  const payload = await readInput(stdin);
+  // kyoten's prompt event: the dispatcher formats the context for each CLI (and picks agy's turn).
+  if (isObject(payload) && payload.event === 'prompt' && isObject(payload.raw)) {
+    if (!avatarOn(dir)) return 'off';
+    const context = reminder(motionSet(hookDir, dir, env), 'pnpm plugin run echan');
+    write(JSON.stringify({ context }));
+    return 'context';
+  }
+  const body = envelope(payload, argv);
   if (!body) return 'skipped';
   const socketPath = daemonSocket({ env });
   const sent = await post(socketPath, body, timeoutMs);

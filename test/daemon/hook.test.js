@@ -443,6 +443,40 @@ describe('prompt reminder', () => {
     expect(text).toContain('with echan <command>');
     expect(text).toContain('cue <name> [--for <s>].');
   });
+
+  it("answers kyoten's prompt event with a context and the plugin command", async () => {
+    const dir = fresh();
+    const kyoten = { event: 'prompt', harness: 'codex', session: 's', raw: { prompt: 'hi' } };
+    /** @param {unknown} payload */
+    const run = async (payload) => {
+      /** @type {string[]} */
+      const out = [];
+      const status = await hook.main({
+        argv: [],
+        env: { ECHAN_HOME: dir },
+        stdin: input(payload),
+        hookDir: fresh(),
+        write: (/** @type {string} */ s) => out.push(s),
+      });
+      return { status, out: out.join('') };
+    };
+    expect(await run(kyoten)).toEqual({ status: 'off', out: '' });
+    writeFileSync(path.join(dir, 'config.json'), '{"voice":true}');
+    expect(await run(kyoten)).toEqual({ status: 'off', out: '' });
+    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true}');
+    const daemon = await fakeDaemon(dir);
+    const { status, out } = await run(kyoten);
+    await daemon.close();
+    expect(status).toBe('context');
+    expect(daemon.events).toEqual([]);
+    const { context } = JSON.parse(out);
+    expect(context).toMatch(/^\[E-chan\] .*with pnpm plugin run echan <command>/);
+  });
+
+  it('subscribes to the prompt event as a kyoten plugin', () => {
+    const manifest = JSON.parse(readFileSync(path.resolve('hooks/echan/hook.json'), 'utf8'));
+    expect(manifest.hooks.map((/** @type {any} */ h) => h.event)).toContain('prompt');
+  });
 });
 
 describe('cli forward', () => {
