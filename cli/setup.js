@@ -1,7 +1,7 @@
 // `echan setup`: records this clone for copied hooks, brings in an existing kyoten-voice config,
 // and checks what each mode needs, with a Fix line for anything missing. It installs nothing.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { saveJson } from '../src/shared/store.js';
@@ -15,6 +15,12 @@ import { saveJson } from '../src/shared/store.js';
  * }} SetupOptions
  */
 
+/** Clone files the hooks run; they refuse any that a group or others may write. */
+const HOOK_RUNS = [
+  ['src', 'daemon', 'main.js'],
+  ['cli', 'echan.js'],
+];
+
 /** True when [cmd] runs. @param {string} cmd */
 const runs = (cmd) =>
   spawnSync(cmd, ['-version'], { stdio: 'ignore', windowsHide: true }).status === 0;
@@ -27,6 +33,16 @@ export function setup(options) {
   const notes = [];
   saveJson(options.installFile, { schema: 1, clone: options.root });
   notes.push(`recorded this clone in ${options.installFile}`);
+
+  /* c8 ignore next -- Windows has no mode bits */
+  for (const parts of process.platform === 'win32' ? [] : HOOK_RUNS) {
+    const file = path.join(options.root, ...parts);
+    const mode = existsSync(file) ? statSync(file).mode : 0;
+    if (mode & 0o022) {
+      chmodSync(file, mode & 0o755);
+      notes.push(`made ${file} writable only by you (the hooks refuse it otherwise)`);
+    }
+  }
 
   const userVoice = path.join(options.root, 'src', 'voice', 'config.json');
   if (options.voiceConfig) {

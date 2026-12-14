@@ -235,14 +235,10 @@ describe('daemonEntry', () => {
     expect(hook.daemonEntry(copied, dir)).toBeNull();
   });
 
-  it('accepts group-writable files of the own group (umask 0002)', () => {
+  it('refuses a group-writable entry, even of the own group (umask 0002)', () => {
     const root = clone();
-    const entry = path.join(root, 'src', 'daemon', 'main.js');
-    chmodSync(entry, 0o664);
-    const ownGroup = statSync(entry).gid === process.getgid?.();
-    expect(hook.daemonEntry(path.join(root, 'hooks', 'echan'), fresh())).toBe(
-      ownGroup ? realpathSync(entry) : null
-    );
+    chmodSync(path.join(root, 'src', 'daemon', 'main.js'), 0o664);
+    expect(hook.daemonEntry(path.join(root, 'hooks', 'echan'), fresh())).toBeNull();
   });
 
   it('refuses a directory where the entry should be', () => {

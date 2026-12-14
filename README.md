@@ -15,7 +15,8 @@ voice internals: [docs/voice.md](docs/voice.md).
 ## Requirements
 
 - Node.js 24 or later and pnpm (`corepack enable`)
-- macOS or Windows 11 (Linux should work, untested)
+- macOS or Windows 11 (Linux should work, untested; with umask 0002, run `echan setup` again
+  after each `git pull`, since the hooks refuse clone files a group can write)
 - Voice: [speech.cpp](docs/voice.md) with Drama-3-Japanese or Irodori-TTS weights
 - `ffplay` (ffmpeg) for voice without the avatar
 

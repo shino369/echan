@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -163,6 +171,27 @@ describe('echan setup', () => {
     });
     expect(await main(['setup'], t.deps)).toBe(1);
   });
+
+  it.skipIf(process.platform === 'win32')(
+    'drops group and other write bits from the files hooks run (umask 0002)',
+    () => {
+      const root = fresh();
+      const files = [
+        ['src', 'daemon', 'main.js'],
+        ['cli', 'echan.js'],
+      ].map((parts) => path.join(root, ...parts));
+      for (const file of files) {
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, '');
+        chmodSync(file, 0o664);
+      }
+      const options = { root, installFile: path.join(root, 'i.json'), modelDir: root };
+      const { notes } = setup(options);
+      for (const file of files) expect(statSync(file).mode & 0o777).toBe(0o644);
+      expect(notes.filter((n) => n.startsWith('made '))).toHaveLength(2);
+      expect(setup(options).notes.filter((n) => n.startsWith('made '))).toHaveLength(0);
+    }
+  );
 
   it('uses the real checks by default', () => {
     const root = fresh();
