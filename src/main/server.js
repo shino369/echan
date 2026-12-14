@@ -106,14 +106,20 @@ function listener(handlers, token) {
       }
       return sendJson(res, 200, await handlers[/** @type {'command' | 'chunk'} */ (name)](body));
     } catch (error) {
+      const audioStarted = /** @type {{ audioStarted?: boolean }} */ (error)?.audioStarted === true;
       if (error instanceof MotionError) {
         return sendJson(res, 400, {
           ok: false,
           error: error.error,
           ...(error.fix && { fix: error.fix }),
+          ...(audioStarted && { audioStarted: true }),
         });
       }
-      return sendJson(res, 500, { ok: false, error: /** @type {Error} */ (error).message });
+      return sendJson(res, 500, {
+        ok: false,
+        error: /** @type {Error} */ (error).message,
+        ...(audioStarted && { audioStarted: true }),
+      });
     }
   };
 }

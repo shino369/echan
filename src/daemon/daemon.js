@@ -57,7 +57,9 @@ export function createDaemon(deps) {
     if (await deps.engineUp(port)) return true;
     if (!deps.startEngine || now() - engineFailedAt < ENGINE_RETRY_MS) return false;
     log('engine down: starting it');
-    const up = (await deps.startEngine().catch(() => false)) && (await deps.engineUp(port));
+    // voice on exits non-zero when only the local tagger failed; the port is authoritative.
+    await deps.startEngine().catch(() => false);
+    const up = await deps.engineUp(port);
     if (!up) {
       engineFailedAt = now();
       log(`engine did not start; next try in ${ENGINE_RETRY_MS / 1000} s`);

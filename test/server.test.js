@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { chmodSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -136,6 +137,53 @@ describe('control server and client', () => {
     });
   });
 
+  it('marks audio failures that happen after playback has started', async () => {
+    const motion = await serve({
+      audio: async (stream) => {
+        stream.resume();
+        const error = new MotionError('audio is longer than 30 min', 'split the speech');
+        throw Object.assign(error, { audioStarted: true });
+      },
+    });
+    const motionRes = await request({
+      socketPath: motion.socketPath,
+      method: 'POST',
+      path: '/v1/audio?rate=8000',
+      stream: Readable.from([Buffer.alloc(2)]),
+    });
+    expect(motionRes).toEqual({
+      status: 400,
+      json: {
+        ok: false,
+        error: 'audio is longer than 30 min',
+        fix: 'split the speech',
+        audioStarted: true,
+      },
+    });
+    const other = await serve({
+      audio: async (stream) => {
+        stream.resume();
+        throw Object.assign(new Error('renderer never confirmed playback'), {
+          audioStarted: true,
+        });
+      },
+    });
+    const otherRes = await request({
+      socketPath: other.socketPath,
+      method: 'POST',
+      path: '/v1/audio?rate=8000',
+      stream: Readable.from([Buffer.alloc(2)]),
+    });
+    expect(otherRes).toEqual({
+      status: 500,
+      json: {
+        ok: false,
+        error: 'renderer never confirmed playback',
+        audioStarted: true,
+      },
+    });
+  });
+
   it('reports other failures as 500 without a stack', async () => {
     const { socketPath } = await serve({
       state: async () => {
@@ -269,5 +317,23 @@ describe('control server and client', () => {
     const bad = process.platform === 'win32' ? '\\\\.\\pipe\\' : '/nonexistent-dir-echan/a.sock';
     const srv = http.createServer();
     await expect(listenPrivate(srv, bad, 'Test')).rejects.toThrow();
+  });
+
+  it('maps EADDRINUSE and rethrows other listen errors', async () => {
+    const { listenPrivate } = await import('../src/shared/listen.js');
+    /** @param {string} code */
+    const failing = (code) => {
+      const server = new EventEmitter();
+      /** @type {any} */ (server).listen = () => {
+        queueMicrotask(() => server.emit('error', Object.assign(new Error(code), { code })));
+      };
+      return /** @type {any} */ (server);
+    };
+    await expect(
+      listenPrivate(failing('EADDRINUSE'), '\\\\.\\pipe\\echan-test', 'Test')
+    ).rejects.toBeInstanceOf(AlreadyRunningError);
+    await expect(
+      listenPrivate(failing('EPERM'), '\\\\.\\pipe\\echan-test', 'Test')
+    ).rejects.toThrow('EPERM');
   });
 });

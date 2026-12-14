@@ -64,7 +64,9 @@ export async function relayAudio(stream, query, { send, waitEnd, maxSeconds = MA
     return { ok: true, seconds };
   } catch (error) {
     abort();
-    throw error;
+    throw Object.assign(/** @type {{ audioStarted?: boolean }} */ (error), {
+      audioStarted: true,
+    });
   } finally {
     finished = true;
     stream.socket?.off('close', abort);

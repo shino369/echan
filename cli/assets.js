@@ -48,11 +48,15 @@ export function sha256File(file) {
   });
 }
 
-/** On Windows, prefer System32\tar.exe (bsdtar) so GNU tar does not misread drive colons. */
-function tarBinary() {
-  if (process.platform === 'win32') {
-    const sysTar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
-    if (existsSync(sysTar)) return sysTar;
+/**
+ * On Windows, prefer System32\tar.exe (bsdtar) so GNU tar does not misread drive colons.
+ * @param {NodeJS.Platform} [platform] @param {NodeJS.ProcessEnv} [env]
+ * @param {(file: string) => boolean} [exists]
+ */
+export function tarBinary(platform = process.platform, env = process.env, exists = existsSync) {
+  if (platform === 'win32') {
+    const sysTar = path.join(env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+    if (exists(sysTar)) return sysTar;
   }
   return 'tar';
 }

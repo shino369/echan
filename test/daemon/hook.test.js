@@ -312,6 +312,28 @@ describe('main', () => {
     await daemon.close();
   });
 
+  it('never posts to a Windows pipe until the auth token exists', async () => {
+    const dir = fresh();
+    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true}');
+    const platform = /** @type {PropertyDescriptor} */ (
+      Object.getOwnPropertyDescriptor(process, 'platform')
+    );
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    try {
+      const base = {
+        argv: [],
+        env: { ...process.env, ECHAN_HOME: dir },
+        hookDir: dir,
+        timeoutMs: 100,
+      };
+      expect(await hook.main({ ...base, stdin: input(stopPayload) })).toBe('down');
+      ensureAuthToken(dir);
+      expect(await hook.main({ ...base, stdin: input(stopPayload) })).toBe('down');
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
   it('starts the daemon when it is down, if it can find one', async () => {
     const dir = fresh();
     writeFileSync(path.join(dir, 'config.json'), '{"voice":true}');

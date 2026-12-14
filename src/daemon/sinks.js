@@ -47,15 +47,15 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
 
   /**
    * @param {unknown} error
-   * @param {boolean} [refused] the app consumed the request and answered non-200
+   * @param {boolean} [replayAll] the app answered non-200 without starting playback
    */
-  const lost = (error, refused = false) => {
+  const lost = (error, replayAll = false) => {
     if (stopped || dead) return;
     dead = true;
     abort.abort();
     log(`app audio: ${error instanceof Error ? error.message : error}; the player takes over`);
-    if (refused) {
-      // The app read the stream before refusing, so nothing remains in it: replay every PCM write.
+    if (replayAll) {
+      // The app read the stream before refusing to play, so replay every PCM write.
       other ??= fallback();
       for (const buf of written) other.play(buf, rate);
     } else {
@@ -89,7 +89,7 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
       token,
     }).then((res) => {
       if (res.status !== 200) {
-        lost(new Error(res.json?.error ?? `HTTP ${res.status}`), true);
+        lost(new Error(res.json?.error ?? `HTTP ${res.status}`), res.json?.audioStarted !== true);
       } else {
         written = [];
       }

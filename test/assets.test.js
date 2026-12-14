@@ -8,8 +8,15 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
-import { download, installModel, packModel, pinnedModel, REQUIRED_FILES } from '../cli/assets.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  download,
+  installModel,
+  packModel,
+  pinnedModel,
+  REQUIRED_FILES,
+  tarBinary,
+} from '../cli/assets.js';
 import { main } from '../cli/echan.js';
 import { captureIo, fresh } from './support.js';
 
@@ -39,6 +46,18 @@ async function packed() {
   });
   return { ...w, file, pin: model };
 }
+
+describe('tarBinary', () => {
+  it('prefers the Windows bsdtar only when it exists', () => {
+    const exists = vi.fn(() => true);
+    const expected = path.join('C:\\Windows', 'System32', 'tar.exe');
+    expect(tarBinary('win32', { SystemRoot: 'C:\\Windows' }, exists)).toBe(expected);
+    expect(exists).toHaveBeenCalledWith(expected);
+    expect(tarBinary('win32', { SystemRoot: 'C:\\Windows' }, () => false)).toBe('tar');
+    expect(tarBinary('win32', {}, () => false)).toBe('tar');
+    expect(tarBinary('linux')).toBe('tar');
+  });
+});
 
 describe('packModel', () => {
   it('packs the model files and LICENSE, and pins name, tag, size, and SHA-256', async () => {

@@ -173,6 +173,22 @@ describe('createDaemon', () => {
     expect(deps.log).toHaveBeenCalledWith('engine down: starting it');
   });
 
+  it('trusts the engine port when voice on exits non-zero after a tagger-only failure', async () => {
+    let up = false;
+    const startEngine = vi.fn(async () => {
+      up = true;
+      return false;
+    });
+    const { daemon, deps, spoken } = setup({ engineUp: async () => up, startEngine });
+    open.push(daemon);
+    daemon.event(stop('できたよ。'));
+    await flush(daemon);
+    expect(startEngine).toHaveBeenCalledOnce();
+    expect(spoken).toEqual(['できたよ。']);
+    expect(deps.bubble).not.toHaveBeenCalled();
+    expect(deps.log).not.toHaveBeenCalledWith('engine did not start; next try in 60 s');
+  });
+
   it('falls back to the dialogue box when the engine will not start, and waits to retry', async () => {
     let clock = 0;
     const startEngine = vi.fn(async () => false);

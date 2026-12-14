@@ -79,6 +79,7 @@ describe('relayAudio', () => {
       );
       expect(error).toBeInstanceOf(MotionError);
       expect(error.fix).toMatch(/rate=44100/);
+      expect(error.audioStarted).toBeUndefined();
       expect(r.sent).toEqual([]);
     });
   }
@@ -91,7 +92,9 @@ describe('relayAudio', () => {
     await new Promise((resolve) => setImmediate(resolve));
     stream.socket.emit('close');
     stream.destroy(new Error('aborted'));
-    await expect(done).rejects.toThrow('aborted');
+    const error = await done.catch((/** @type {any} */ e) => e);
+    expect(error.message).toBe('aborted');
+    expect(error.audioStarted).toBe(true);
     expect(r.sent.filter((m) => m.type === 'abort')).toHaveLength(1);
   });
 
@@ -120,6 +123,7 @@ describe('relayAudio', () => {
     const error = await done.catch((/** @type {any} */ e) => e);
     expect(error).toBeInstanceOf(MotionError);
     expect(error.message).toMatch(/longer than/);
+    expect(error.audioStarted).toBe(true);
     expect(r.sent.at(-1).type).toBe('abort');
   });
 });

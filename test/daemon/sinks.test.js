@@ -222,6 +222,33 @@ describe('appSink', () => {
     expect(backup.play).toHaveBeenCalledWith(expect.any(Buffer), 8000);
   });
 
+  it('does not replay from the start when the app had already started playing', async () => {
+    let consumed = 0;
+    const request = vi.fn(async (/** @type {any} */ o) => {
+      if (o.path === '/v1/chunk') return { status: 200, json: { ok: true } };
+      for await (const part of o.stream) consumed += part.length;
+      return {
+        status: 500,
+        json: { error: 'renderer never confirmed playback', audioStarted: true },
+      };
+    });
+    const log = vi.fn();
+    const backup = recorder();
+    const sink = appSink({
+      socketPath: '/s',
+      log,
+      fallback: () => backup,
+      request: /** @type {any} */ (request),
+    });
+    sink.play(pcm(10), 8000);
+    await sink.finish();
+    expect(consumed).toBe(pcm(10).length);
+    expect(log).toHaveBeenCalledWith(
+      'app audio: renderer never confirmed playback; the player takes over'
+    );
+    expect(backup.play).not.toHaveBeenCalled();
+  });
+
   it('aborts the stream on stop and ignores audio after it', async () => {
     const app = fakeApp();
     const sink = appSink({
