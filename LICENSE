@@ -34,8 +34,9 @@ illustration, parts, expressions, and outfits in them) and every image or video
 of it. The model is not in this repository; each user imports their own copy
 with `echan import`. Copying, redistributing, modifying, or using the model or
 artwork, commercially or not, requires written permission from the rights
-holder. The app icons in assets/ show her silhouette and fall under these terms
-too; they are in the repository only so the app can show them.
+holder. The app icons in assets/ and the README preview (docs/preview.png) show
+her and fall under these terms too; they are in the repository only so the app
+and its README can show them.
 
 Original character design
 Rights holder of the original design: ZipZipPipe
