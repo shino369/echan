@@ -243,6 +243,30 @@ describe('splitRequests', () => {
       '。',
     ]);
   });
+
+  test('breaks long clauses at separators or word boundaries instead of splitting English words', () => {
+    const s =
+      'いま拡大確認シートと Echan v2.3.psd2live・Web・Cubism5・VTube Studio の本エクスポートを仕上げてるところだから、終わったらすぐ目視チェックするね';
+    expect(splitRequests(s, 50)).toEqual([
+      'いま拡大確認シートと Echan v2.3.psd2live・Web・Cubism5',
+      'VTube Studio の本エクスポートを仕上げてるところだから、終わったらすぐ目視チェックするね',
+    ]);
+    // Space boundary when there is no punctuation separator.
+    expect(splitRequests('これは長い文章で VTube Studio を使ってテストしているよ', 20)).toEqual([
+      'これは長い文章で VTube',
+      'Studio を使ってテストしているよ',
+    ]);
+    // Unspaced Japanese + English token boundary.
+    expect(splitRequests('あいうえおかきくけこStudioです', 13)).toEqual([
+      'あいうえおかきくけこ',
+      'Studioです',
+    ]);
+    // Soft punctuation (closing bracket / colon) kept with the first chunk.
+    expect(splitRequests('あいうえお（テスト）かきくけこさしすせそ', 12)).toEqual([
+      'あいうえお（テスト）',
+      'かきくけこさしすせそ',
+    ]);
+  });
 });
 
 describe('japaneseShare', () => {

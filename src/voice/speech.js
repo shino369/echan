@@ -148,9 +148,83 @@ function sentencesOf(line) {
   return out;
 }
 
+const SOFT_BREAK = /[，,;；:：→」』）)】］\]]/;
+const DROP_BREAK = /[・]/;
+const WORD_CHAR = /[A-Za-z0-9._-]/;
+
+/**
+ * Splits one clause longer than `limit` without cutting inside a Latin/digit word.
+ * Prefers soft punctuation/separators in the upper half, then whitespace, then a
+ * non-word boundary before falling back to a hard cut.
+ *
+ * @param {string} piece
+ * @param {number} limit
+ * @returns {string[]}
+ */
+function sliceLongPiece(piece, limit) {
+  const parts = [];
+  let rest = piece;
+  while (rest.length > limit) {
+    const minSoft = Math.max(1, Math.floor(limit / 2));
+    let cut = -1;
+    let skip = 0;
+
+    // 1. Prefer punctuation / closing brackets / middle dot in the upper half.
+    for (let k = limit; k >= minSoft; k -= 1) {
+      const ch = rest[k - 1];
+      if (SOFT_BREAK.test(ch)) {
+        cut = k;
+        break;
+      }
+      if (DROP_BREAK.test(ch) && k > 1) {
+        cut = k - 1;
+        skip = 1;
+        break;
+      }
+    }
+
+    // 2. Otherwise prefer a whitespace boundary anywhere before `limit`.
+    if (cut < 0) {
+      for (let k = limit; k >= 1; k -= 1) {
+        if (/\s/.test(rest[k])) {
+          cut = k;
+          skip = 1;
+          break;
+        }
+        if (/\s/.test(rest[k - 1])) {
+          cut = k - 1;
+          skip = 1;
+          break;
+        }
+      }
+    }
+
+    // 3. Avoid cutting inside a Latin/digit token (e.g. "VTubeStudio" or "Echan_v2.3").
+    if (cut < 0 && WORD_CHAR.test(rest[limit - 1]) && WORD_CHAR.test(rest[limit])) {
+      let k = limit - 1;
+      while (k > 0 && WORD_CHAR.test(rest[k - 1])) k -= 1;
+      if (k > 0) cut = k;
+    }
+
+    // 4. Hard cut fallback (never split a UTF-16 surrogate pair).
+    if (cut <= 0) {
+      cut = limit;
+      const code = rest.charCodeAt(cut - 1);
+      if (cut > 1 && code >= 0xd800 && code <= 0xdbff) cut -= 1;
+    }
+
+    const head = rest.slice(0, cut).trim();
+    if (head) parts.push(head);
+    rest = rest.slice(cut + skip).trimStart();
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
 /**
  * Split text into requests: one per sentence (cut at 。！？, at . ! ? before a
- * space, and at line breaks); a sentence over `chunkChars` is cut at 、.
+ * space, and at line breaks); a sentence over `chunkChars` is cut at 、 (and
+ * never inside a Latin/digit word when a clause still exceeds `chunkChars`).
  *
  * @param {string} text
  * @param {number} chunkChars
@@ -168,8 +242,7 @@ export function splitRequests(text, chunkChars) {
     const pieces = sentence.match(/[^、]+(?:、|$)/g) ?? [sentence];
     const out = [];
     for (const piece of pieces) {
-      for (let i = 0; i < piece.length; i += chunkChars) {
-        const part = piece.slice(i, i + chunkChars);
+      for (const part of sliceLongPiece(piece, chunkChars)) {
         const last = out.length - 1;
         if (last >= 0 && out[last].length + part.length <= chunkChars) out[last] += part;
         else out.push(part);
