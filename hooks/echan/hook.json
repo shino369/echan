@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "name": "echan",
-  "description": "E-chan's voice and desktop avatar: speak the agent's replies and react to its work (turn on with: pnpm plugin run echan voice on)",
+  "description": "E-chan's voice and desktop avatar: speak the agent's replies and react to its work (turn on once from the clone: node cli/echan.js voice on)",
   "harnesses": ["claude", "codex", "dsh", "agy"],
   "hooks": [
     { "event": "stop", "run": ["node", "hook.js"] },
