@@ -14,6 +14,7 @@ import {
   socketPath,
 } from '../src/shared/paths.js';
 import { setSwitch } from '../src/shared/settings.js';
+import { startApp } from '../src/daemon/app.js';
 import { saveJson } from '../src/shared/store.js';
 import { importViewer } from '../src/tools/import-viewer.js';
 
@@ -41,18 +42,13 @@ Queries
   snapshot <out.png> [--scale <0.1..1>]   Save a transparent PNG of her current pose
   ping                            Exit 0 when the app is running
 
-Voice
-  play-pcm --rate <Hz>            Play s16le mono PCM from stdin through her, with lip sync
-                                  (kyoten-voice player); plays with ffplay when the app is closed
-  chunk                           Forward one kyoten-voice chunk event (JSON on stdin): the
-                                  dialogue box line and the tag's cue, timed to the audio
-
-Voice (spoken replies; the engine runs locally)
-  voice on                        Turn voice on and start the engine (also records this clone
-                                  for hooks copied out of it, such as the kyoten plugin)
+Voice and avatar (each on or off: four modes; on also records this clone for hooks copied
+out of it, such as the kyoten plugin)
+  voice on                        Turn voice on and start the engine
   voice off                       Turn voice off, stop speaking, and stop the engine
   voice <command…>                Any engine command: status, setup, model, voice, import, asr,
                                   say, … (node src/voice/voice.js help lists them)
+  avatar on|off                   Show E-chan on the desktop (starts the app), or quit her
   daemon status|stop              The background process that speaks: show it, or stop it
 
 Setup
@@ -67,10 +63,10 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  * @typedef {{
  *   out: (s: string) => void, err: (s: string) => void,
  *   settingsFile?: string, installFile?: string, daemonSocket?: string, root?: string,
+ *   startApp?: () => void,
  *   importViewer?: typeof importViewer, request?: typeof request, socketPath?: string,
  *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void,
- *   stdin?: NodeJS.ReadableStream, spawn?: typeof nodeSpawn, env?: NodeJS.ProcessEnv,
- *   onSignal?: (name: NodeJS.Signals, handler: () => void) => void
+ *   spawn?: typeof nodeSpawn
  * }} Deps
  */
 
@@ -245,86 +241,6 @@ const QUERIES = {
   },
 };
 
-/** kyoten-voice's own player arguments, used when the app is not running. @param {number} rate */
-export const ffplayArgs = (rate) => [
-  '-loglevel',
-  'error',
-  '-nodisp',
-  '-autoexit',
-  '-f',
-  's16le',
-  '-ar',
-  String(rate),
-  '-ch_layout',
-  'mono',
-  '-i',
-  '-',
-];
-
-/** @param {string[]} _args @param {Deps} deps */
-async function runChunk(_args, deps) {
-  const input = await (deps.readStdin ?? readStdin)();
-  let json;
-  try {
-    json = JSON.parse(input);
-  } catch {
-    throw new UsageError('chunk reads one JSON line on stdin (kyoten-voice onChunk)');
-  }
-  const { call, socketPath: sp } = transport(deps);
-  const res = await call({ socketPath: sp, method: 'POST', path: '/v1/chunk', json });
-  return res.status === 200 ? 0 : failed(deps, res);
-}
-
-/** @param {string[]} args @param {Deps} deps */
-async function runPlayPcm(args, deps) {
-  const { values } = parseArgs({ args, options: { rate: { type: 'string' } } });
-  const rate = Number(values.rate);
-  if (!Number.isInteger(rate) || rate < 8000 || rate > 96000)
-    throw new UsageError('play-pcm needs --rate <Hz> from 8000 to 96000, e.g. --rate 44100');
-  /* c8 ignore next -- the real stdin */
-  const stdin = deps.stdin ?? process.stdin;
-  const { call, socketPath: sp } = transport(deps);
-  // kyoten-voice names the stream so its chunk events find it.
-  /* c8 ignore next -- the real environment */
-  const generation = (deps.env ?? process.env).KYOTEN_VOICE_GENERATION;
-  const query = new URLSearchParams({ rate: String(rate) });
-  if (generation) query.set('generation', generation);
-  try {
-    const res = await call({
-      socketPath: sp,
-      path: `/v1/audio?${query}`,
-      method: 'POST',
-      stream: stdin,
-    });
-    return res.status === 200 ? 0 : failed(deps, res);
-  } catch (error) {
-    if (!(error instanceof NotRunningError)) throw error;
-    return ffplay(rate, deps);
-  }
-}
-
-/**
- * Plays stdin with ffplay (stdin is handed over unread). A kill from kyoten-voice stops ffplay too.
- * @param {number} rate @param {Deps} deps @returns {Promise<number>}
- */
-function ffplay(rate, deps) {
-  /* c8 ignore next 2 -- the real process */
-  const spawn = deps.spawn ?? nodeSpawn;
-  const onSignal = deps.onSignal ?? ((name, handler) => process.once(name, handler));
-  return new Promise((resolve) => {
-    const child = spawn('ffplay', ffplayArgs(rate), { stdio: ['inherit', 'ignore', 'inherit'] });
-    for (const name of /** @type {NodeJS.Signals[]} */ (['SIGTERM', 'SIGINT']))
-      onSignal(name, () => child.kill(name));
-    child.once('error', (error) => {
-      deps.err(
-        `Error: could not start ffplay (${error.message})\nFix: install ffmpeg (brew install ffmpeg) or start E-chan`
-      );
-      resolve(1);
-    });
-    child.once('close', (code) => resolve(code === 0 ? 0 : 1));
-  });
-}
-
 /**
  * Runs src/voice/voice.js (kyoten-voice's engine CLI) with the arguments, in this terminal.
  * @param {string[]} args @param {Deps} deps @returns {Promise<number>}
@@ -356,6 +272,30 @@ async function runVoice(args, deps) {
   }
   deps.out(`voice ${sub}`);
   return voiceCli([sub], deps);
+}
+
+/** @param {string[]} args @param {Deps} deps */
+async function runAvatar(args, deps) {
+  const [sub] = args;
+  if (sub !== 'on' && sub !== 'off') throw new UsageError('avatar takes on or off');
+  setSwitch(deps.settingsFile ?? settingsPath(), 'avatar', sub === 'on');
+  const { call, socketPath: sp } = transport(deps);
+  if (sub === 'off') {
+    await call({ socketPath: sp, method: 'POST', path: '/v1/quit', json: {} }).catch((error) => {
+      if (!(error instanceof NotRunningError)) throw error;
+    });
+    deps.out('avatar off');
+    return 0;
+  }
+  saveJson(deps.installFile ?? installPath(), { schema: 1, clone: deps.root ?? ROOT });
+  const running = await call({ socketPath: sp, path: '/v1/health' }).then(
+    (res) => res.status === 200,
+    () => false
+  );
+  /* c8 ignore next -- the real app */
+  if (!running) (deps.startApp ?? startApp)();
+  deps.out(running ? 'avatar on (E-chan is already up)' : 'avatar on (starting E-chan)');
+  return 0;
 }
 
 /** @param {string} route @param {'GET' | 'POST'} method @param {Deps} deps */
@@ -450,8 +390,7 @@ export async function main(argv, deps = { out: console.log, err: console.error }
   const commands = {
     ...QUERIES,
     import: runImport,
-    'play-pcm': runPlayPcm,
-    chunk: runChunk,
+    avatar: runAvatar,
     voice: runVoice,
     daemon: runDaemon,
     help: async (_args, d) => (d.out(USAGE), 0),

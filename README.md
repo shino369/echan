@@ -1,9 +1,10 @@
-# echan-desktop
+# echan
 
-E-chan as a desktop avatar: a transparent, always-on-top Live2D window that agents control. She
-speaks through [kyoten-voice](https://github.com/shino369/kyoten-skills) with vowel lip sync and a
-dialogue box, reacts to the agent's work through a kyoten hook, and takes either short cue names
-(for small models) or any rig parameter (for full control).
+E-chan's voice and body for coding agents. Voice: the agent's replies spoken by a local
+Drama-3-Japanese or Irodori-TTS engine (from kyoten-voice). Avatar: a transparent, always-on-top
+Live2D window with vowel lip sync, a dialogue box, and reactions to the agent's work, controlled
+with short cue names (for small models) or any rig parameter. Voice and avatar switch on and off
+independently.
 
 The model is not in this repository. You import it from a live2d-from-image single-file viewer
 (`Echan.html`), which holds the PSD2Live runtime and the rig.
@@ -14,7 +15,7 @@ Design: [docs/design.md](docs/design.md).
 
 - Node.js 24 or later and pnpm (`corepack enable`)
 - macOS or Windows 11 (Linux should work, untested)
-- Optional: `ffplay` (ffmpeg), so kyoten-voice still speaks while the app is closed
+- `ffplay` (ffmpeg) for voice without the avatar
 
 ## Setup
 
@@ -25,8 +26,7 @@ pnpm start
 ```
 
 `import` writes the runtime, the rig, and `rig.json` to the app's model folder
-(macOS `~/Library/Application Support/echan-desktop/model/`, Windows
-`%APPDATA%\echan-desktop\model\`). `--model3` gives the clips their names (Idle, Blink, Nod, Shake,
+(macOS `~/Library/Application Support/echan/model/`, Windows `%APPDATA%\echan\model\`). `--model3` gives the clips their names (Idle, Blink, Nod, Shake,
 Talk). Run it again with `--force` after a new export.
 
 ## Using her
@@ -60,40 +60,42 @@ agent defines with `{"op":"define",…,"save":true}` go to `motions.user.json` i
 The app listens only on a per-user Unix socket (mode 0600) or, on Windows, a per-user named pipe.
 There is no TCP port.
 
-## Voice (kyoten-voice)
+## Voice and avatar
 
-In kyoten-voice's `config.json`:
-
-```json
-{
-  "player": ["node", "<echan-desktop>/cli/echan.js", "play-pcm", "--rate", "{rate}"],
-  "onChunk": ["node", "<echan-desktop>/cli/echan.js", "chunk"]
-}
+```bash
+node cli/echan.js voice on     # speak replies (starts the engine; voice setup: voice help)
+node cli/echan.js avatar on    # show her (starts the app)
+node cli/echan.js voice off    # or avatar off; any of the four mixes works
 ```
 
-`play-pcm` plays the speech through her with lip sync. When the app is closed it hands the audio
-to `ffplay`, so voice keeps working. `onChunk` (kyoten-voice with take events) shows each sentence
-in the dialogue box as it is heard and plays the cue for its tag (`[からかうように]` → `teasing`).
+| voice | avatar | A reply                                           | Tool calls      |
+| ----- | ------ | ------------------------------------------------- | --------------- |
+| on    | on     | spoken through her: lip sync, timed dialogue box  | focus / worried |
+| on    | off    | spoken through ffplay                             | nothing         |
+| off   | on     | one or two dialogue-box lines with a matching cue | focus / worried |
+| off   | off    | nothing                                           | nothing         |
+
+Hooks hand each event to a small background process (the daemon), which speaks one reply at a
+time: a new reply stops the one playing. `node cli/echan.js daemon status` shows it. The voice
+settings are kyoten-voice's, in `src/voice/config.json` (git-ignored); see
+[docs/voice.md](docs/voice.md).
 
 ## kyoten hook and skill
 
 ```bash
-pnpm plugin add --dir <echan-desktop> --hook echan-avatar --skill echan-avatar
+pnpm plugin add --dir <echan> --hook echan --skill echan
+node <echan>/cli/echan.js voice on    # once from the clone: records it for the copied hook
 ```
 
-The hook moves her with the agent's work: `focus` while tools run, `worried` when a tool fails,
-`idle` at the end of a turn. It is silent, gives up after 400 ms, and does nothing while she
-speaks, while another cue plays, or when "Hook reactions" is off. The skill teaches agents the
-commands, run as `pnpm plugin run echan-avatar <command>`, which finds the running app's CLI.
+The hook is silent and fail-open, and returns in about 60 ms. The skill teaches agents the avatar
+commands, run as `pnpm plugin run echan <command>`.
 
 ## Windows notes
 
 - `pnpm install` and `pnpm start` work the same. The control endpoint is
   `\\.\pipe\echan-<user>`.
-- Use `node` paths with forward slashes in kyoten-voice's `config.json`, for example
-  `"C:/Users/<you>/Documents/GitHub/echan-desktop/cli/echan.js"`.
-- If `ffplay` is not on the `PATH` of the session that runs kyoten-voice, the fallback cannot start;
-  install ffmpeg (`winget install Gyan.FFmpeg`) and open a new terminal.
+- If `ffplay` is not on the `PATH` of the session that starts the daemon, voice without the avatar
+  cannot play; install ffmpeg (`winget install Gyan.FFmpeg`) and open a new terminal.
 - Windows 11 has not been checked on a real machine yet (transparency, the tray, the pipe).
 
 ## Development

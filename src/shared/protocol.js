@@ -134,11 +134,22 @@ function parseCueForm(ctx, c, notes) {
     return [{ kind: 'look', look: c.look }];
   }
   if ('text' in c) {
-    onlyKeys(c, ['text', 'for']);
+    onlyKeys(c, ['text', 'for', 'tag']);
     if (typeof c.text !== 'string' || !c.text.trim() || c.text.length > LIMITS.textChars) {
       throw new MotionError(`text must be 1..${LIMITS.textChars} characters`);
     }
-    return [{ kind: 'text', text: c.text, seconds: seconds(c.for, 'for', 0.5, 30, 4) }];
+    if (c.tag !== undefined && typeof c.tag !== 'string') {
+      throw new MotionError('tag must be a voice tag such as "[優しく]"');
+    }
+    /** @type {Op[]} */
+    const ops = [{ kind: 'text', text: c.text, seconds: seconds(c.for, 'for', 0.5, 30, 4) }];
+    // A voice tag plays its cue with the line, as a spoken chunk would; unknown tags add nothing.
+    const tagged = c.tag && Object.hasOwn(ctx.set.tags, c.tag) ? ctx.set.tags[c.tag] : null;
+    if (tagged) {
+      const cue = cueNamed(ctx, tagged);
+      ops.unshift({ kind: 'cue', cue, seconds: cue.duration });
+    }
+    return ops;
   }
   if ('hook' in c) {
     onlyKeys(c, ['hook']);

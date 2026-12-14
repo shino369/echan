@@ -29,6 +29,7 @@ async function serve(handlers, socketPath = socketIn()) {
       snapshot: async () => Buffer.from('PNG'),
       command: async (body) => ({ ok: true, echo: body }),
       chunk: async (body) => ({ ok: true, chunk: body }),
+      quit: async () => ({ ok: true, quitting: true }),
       audio: async (stream, query) => {
         let n = 0;
         for await (const part of stream) n += part.length;
@@ -77,6 +78,8 @@ describe('control server and client', () => {
       json: { text: 'a' },
     });
     expect(chunk.json.chunk).toEqual({ text: 'a' });
+    const quit = await request({ socketPath, method: 'POST', path: '/v1/quit', json: {} });
+    expect(quit.json).toEqual({ ok: true, quitting: true });
   });
 
   it('streams audio to the handler', async () => {
@@ -88,6 +91,19 @@ describe('control server and client', () => {
       stream: Readable.from([Buffer.alloc(1000), Buffer.alloc(24)]),
     });
     expect(res.json).toEqual({ ok: true, bytes: 1024, rate: '44100' });
+  });
+
+  it('streams on a kept-alive socket after another request', async () => {
+    const { socketPath } = await serve({});
+    await request({ socketPath, path: '/v1/health' });
+    const res = await request({
+      socketPath,
+      method: 'POST',
+      path: '/v1/audio?rate=8000',
+      stream: Readable.from([Buffer.alloc(10)]),
+      timeoutMs: 2000,
+    });
+    expect(res.json).toEqual({ ok: true, bytes: 10, rate: '8000' });
   });
 
   it('turns motion errors into 400 with the fix', async () => {

@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { PassThrough } from 'node:stream';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
 import { socketPath } from '../src/shared/paths.js';
@@ -48,34 +48,44 @@ function vowelPcm(seconds) {
   return pcm;
 }
 
-/** Runs `echan play-pcm` like kyoten-voice does, feeding [pcm] in real time. @param {Buffer} pcm @param {string} [generation] */
+/**
+ * Streams [pcm] to /v1/audio in real time, as the daemon's app sink does. `kill` aborts the
+ * request (the daemon cancelling a reply).
+ * @param {Buffer} pcm @param {string} [generation]
+ */
 function playPcm(pcm, generation = '') {
-  const child = spawn(process.execPath, ['cli/echan.js', 'play-pcm', '--rate', String(RATE)], {
-    env: { ...process.env, ECHAN_HOME: ctx.home, KYOTEN_VOICE_GENERATION: generation },
-    stdio: ['pipe', 'pipe', 'pipe'],
-  });
-  let stderr = '';
-  child.stderr.on('data', (d) => (stderr += d));
+  const stream = new PassThrough();
+  const abort = new AbortController();
+  const query = new URLSearchParams({ rate: String(RATE) });
+  if (generation) query.set('generation', generation);
   const step = Math.round(RATE / 50) * 2;
   let at = 0;
   const timer = setInterval(() => {
     if (at >= pcm.length) {
       clearInterval(timer);
-      child.stdin.end();
+      stream.end();
       return;
     }
-    child.stdin.write(pcm.subarray(at, at + step));
+    stream.write(pcm.subarray(at, at + step));
     at += step;
   }, 20);
-  const exited = new Promise((resolve) =>
-    child.on('close', (code) => {
-      clearInterval(timer);
-      resolve({ code, stderr });
-    })
+  const exited = request({
+    socketPath: sock,
+    method: 'POST',
+    path: `/v1/audio?${query}`,
+    stream,
+    signal: abort.signal,
+  }).then(
+    (res) => ({ status: res.status }),
+    (error) => ({ status: 0, error: /** @type {Error} */ (error).name })
   );
+  exited.finally(() => clearInterval(timer));
   return {
-    child,
-    exited: /** @type {Promise<{ code: number | null, stderr: string }>} */ (exited),
+    kill: () => {
+      clearInterval(timer);
+      abort.abort();
+    },
+    exited: /** @type {Promise<{ status: number, error?: string }>} */ (exited),
   };
 }
 
@@ -98,18 +108,18 @@ test('lip-syncs streamed speech and closes the mouth after it', async () => {
   expect(maxOpen).toBeGreaterThan(0.5);
   expect(maxA).toBeGreaterThan(0.3);
   const result = await exited;
-  expect(result).toEqual({ code: 0, stderr: '' });
-  // The CLI returns once the last sample was heard.
+  expect(result).toEqual({ status: 200 });
+  // The request returns once the last sample was heard.
   expect(Date.now() - started).toBeGreaterThan(1500);
   await expect.poll(async () => (await state()).speaking, { timeout: 1000 }).toBe(false);
   expect((await state()).values.ParamA).toBeLessThan(0.05);
 });
 
-test('stops at once when the player is killed', async () => {
-  const { child, exited } = playPcm(vowelPcm(5));
+test('stops at once when the stream is aborted', async () => {
+  const { kill, exited } = playPcm(vowelPcm(5));
   await expect.poll(async () => (await state()).speaking, { timeout: 2000 }).toBe(true);
   const killed = Date.now();
-  child.kill('SIGTERM');
+  kill();
   await exited;
   await expect.poll(async () => (await state()).speaking, { timeout: 1000 }).toBe(false);
   expect(Date.now() - killed).toBeLessThan(1000);
@@ -121,11 +131,11 @@ test('a new stream replaces the one playing', async () => {
   const order = /** @type {string[]} */ ([]);
   const second = playPcm(vowelPcm(0.5));
   await Promise.all([
-    first.exited.then((r) => order.push(`first ${r.code}`)),
-    second.exited.then((r) => order.push(`second ${r.code}`)),
+    first.exited.then((r) => order.push(`first ${r.status}`)),
+    second.exited.then((r) => order.push(`second ${r.status}`)),
   ]);
-  // kyoten-voice kills the old player itself; here the old one just feeds a stream nobody plays.
-  expect(order).toEqual(['second 0', 'first 0']);
+  // The daemon aborts the old stream itself; here the old one just feeds a stream nobody plays.
+  expect(order).toEqual(['second 200', 'first 200']);
 });
 
 const bubbleText = () => ctx.page.evaluate(() => document.getElementById('bubble')?.textContent);
@@ -135,7 +145,7 @@ const bubbleHidden = () =>
 test('shows each chunk line and plays its cue when that sample is heard', async () => {
   const chunk = (/** @type {object} */ json) =>
     request({ socketPath: sock, method: 'POST', path: '/v1/chunk', json });
-  // kyoten-voice may announce chunks before play-pcm has connected.
+  // The daemon may announce a line before its audio stream has connected.
   expect(
     (
       await chunk({

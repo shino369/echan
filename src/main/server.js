@@ -12,6 +12,7 @@ export const MAX_JSON_BYTES = 64 * 1024;
  *   health: () => Promise<Json>, rig: () => Promise<Json>, state: () => Promise<Json>,
  *   cues: () => Promise<Json>, snapshot: (query: URLSearchParams) => Promise<Buffer>,
  *   command: (body: unknown) => Promise<Json>, chunk: (body: unknown) => Promise<Json>,
+ *   quit: () => Promise<Json>,
  *   audio: (stream: http.IncomingMessage, query: URLSearchParams) => Promise<Json>
  * }} Handlers
  */
@@ -26,6 +27,7 @@ export const ROUTES = /** @type {const} */ ({
   'POST /v1/command': ['command', 'json'],
   'POST /v1/chunk': ['chunk', 'json'],
   'POST /v1/audio': ['audio', 'stream'],
+  'POST /v1/quit': ['quit', 'none'],
 });
 
 /** @param {http.ServerResponse} res @param {number} status @param {Json} body */

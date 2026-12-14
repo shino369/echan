@@ -1,15 +1,106 @@
 // Where a reply's audio goes. Voice only: ffplay (or the configured player) reading s16le PCM on
 // stdin, started on the first sentence and fed silence between sentences (kyoten-voice's player).
 import { spawn as nodeSpawn } from 'node:child_process';
+import { PassThrough } from 'node:stream';
+import { request as clientRequest } from '../shared/client.js';
 import { lazyPlayer, playerArgs } from '../voice/say.js';
 
 /**
  * @typedef {{
  *   play: (pcm: Buffer, rate: number) => void,
+ *   line?: (input: string) => void,
  *   finish: () => Promise<void>,
  *   stop: () => void,
  * }} Sink
  */
+
+let streams = 0;
+
+/**
+ * Avatar on: the reply's audio as one /v1/audio stream to the app (lip sync, mute in the tray),
+ * and each line as a /v1/chunk at the sample its take starts, so the dialogue box and the tag's
+ * cue land with the voice. When the app refuses or goes away, the rest plays through `fallback`.
+ *
+ * @param {{
+ *   socketPath: string, log: (line: string) => void, fallback: () => Sink,
+ *   request?: typeof clientRequest,
+ * }} deps
+ * @returns {Sink}
+ */
+export function appSink({ socketPath, log, fallback, request = clientRequest }) {
+  const generation = `echan-${process.pid}-${++streams}`;
+  const abort = new AbortController();
+  /** @type {PassThrough | null} */
+  let stream = null;
+  /** @type {Promise<void>} */
+  let done = Promise.resolve();
+  /** @type {Sink | null} */
+  let other = null;
+  /** @type {string | null} */
+  let pending = null;
+  let samples = 0;
+  let rate = 0;
+  let dead = false;
+  let stopped = false;
+
+  /** @param {unknown} error */
+  const lost = (error) => {
+    if (stopped || dead) return;
+    dead = true;
+    log(`app audio: ${error instanceof Error ? error.message : error}; the player takes over`);
+  };
+
+  /** @param {number} r */
+  function open(r) {
+    rate = r;
+    stream = new PassThrough();
+    const query = new URLSearchParams({ rate: String(r), generation });
+    done = request({
+      socketPath,
+      path: `/v1/audio?${query}`,
+      method: 'POST',
+      stream,
+      signal: abort.signal,
+    }).then((res) => {
+      if (res.status !== 200) lost(new Error(res.json?.error ?? `HTTP ${res.status}`));
+    }, lost);
+  }
+
+  return {
+    line: (input) => {
+      pending = input;
+    },
+    play: (pcm, r) => {
+      if (stopped) return;
+      if (dead || (rate && r !== rate)) {
+        other ??= fallback();
+        if (pending !== null) other.line?.(pending);
+        pending = null;
+        return other.play(pcm, r);
+      }
+      if (!stream) open(r);
+      if (pending !== null) {
+        const json = { generation, offset: samples, text: pending };
+        pending = null;
+        request({ socketPath, path: '/v1/chunk', method: 'POST', json }).catch(lost);
+      }
+      /** @type {PassThrough} */ (stream).write(pcm);
+      samples += pcm.length / 2;
+    },
+    finish: async () => {
+      if (stopped) return;
+      stream?.end();
+      await done;
+      await other?.finish();
+    },
+    stop: () => {
+      stopped = true;
+      abort.abort();
+      stream?.destroy();
+      other?.stop();
+    },
+  };
+}
 
 /**
  * @param {{ player?: string[] | null, leadMs: number }} config

@@ -136,3 +136,38 @@ describe('echan daemon', () => {
     expect(await main(['daemon'], broken.deps)).toBe(2);
   });
 });
+
+describe('echan avatar', () => {
+  it('on: sets the switch, records the clone, and starts the app when it is not up', async () => {
+    const startApp = vi.fn();
+    const t = io({
+      startApp,
+      request: vi.fn(async () => Promise.reject(new NotRunningError('no'))),
+    });
+    expect(await main(['avatar', 'on'], t.deps)).toBe(0);
+    expect(json(t.deps.settingsFile)).toEqual({ avatar: true });
+    expect(json(t.deps.installFile)).toEqual({ schema: 1, clone: '/clone' });
+    expect(startApp).toHaveBeenCalledOnce();
+    expect(t.out).toEqual(['avatar on (starting E-chan)']);
+  });
+
+  it('on: leaves a running app alone', async () => {
+    const startApp = vi.fn();
+    const t = io({ startApp });
+    expect(await main(['avatar', 'on'], t.deps)).toBe(0);
+    expect(startApp).not.toHaveBeenCalled();
+    expect(t.out).toEqual(['avatar on (E-chan is already up)']);
+  });
+
+  it('off: clears the switch and quits the app, running or not', async () => {
+    const t = io();
+    expect(await main(['avatar', 'off'], t.deps)).toBe(0);
+    expect(json(t.deps.settingsFile)).toEqual({ avatar: false });
+    expect(t.request.mock.calls[0]).toMatchObject([{ path: '/v1/quit', method: 'POST' }]);
+    const down = io({ request: async () => Promise.reject(new NotRunningError('no')) });
+    expect(await main(['avatar', 'off'], down.deps)).toBe(0);
+    const broken = io({ request: async () => Promise.reject(new Error('EACCES')) });
+    expect(await main(['avatar', 'off'], broken.deps)).toBe(1);
+    expect(await main(['avatar'], broken.deps)).toBe(2);
+  });
+});

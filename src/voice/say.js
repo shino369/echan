@@ -311,6 +311,7 @@ function scoreTake(input, take, cut, heard, heardOk) {
  * @typedef {{
  *   synth: (input: string, seed?: number) => Promise<{ pcm: Buffer, rate: number }>,
  *   play: (pcm: Buffer, rate: number) => void,
+ *   onLine?: (input: string) => void,
  *   gapMs: number,
  *   fadeMs?: number,
  *   verifyTakes: boolean,
@@ -396,6 +397,8 @@ async function speakOne(input, deps, log) {
 
   if (!bestTake || !alive()) return;
   const audio = fadeMs > 0 ? polishPcm(bestTake.pcm, bestTake.rate, fadeMs) : bestTake.pcm;
+  // The line (with its tag) starts where this take starts: the avatar shows it then.
+  deps.onLine?.(input);
   deps.play(audio, bestTake.rate);
   if (deps.gapMs > 0 && alive()) {
     deps.play(silencePcm(bestTake.rate, deps.gapMs), bestTake.rate);
@@ -741,10 +744,13 @@ async function transcribeTake(port, pcm, rate, timeoutMs) {
  *
  * @param {{ requests: string[], reply?: string, harness: string, progress?: boolean }} job
  * @param {import('./config.js').VoiceConfig} config
- * @param {{ play: (pcm: Buffer, rate: number) => void, isAlive: () => boolean, log: (line: string) => void }} deps
+ * @param {{
+ *   play: (pcm: Buffer, rate: number) => void, onLine?: (input: string) => void,
+ *   isAlive: () => boolean, log: (line: string) => void,
+ * }} deps
  */
 /* c8 ignore start -- talks to the engine and the writer; covered by daemon e2e and live runs */
-export async function speakJob(job, config, { play, isAlive, log }) {
+export async function speakJob(job, config, { play, onLine, isAlive, log }) {
   const requests = job.requests;
   const style = config.style;
   const synth = (/** @type {string} */ input, /** @type {number | undefined} */ seed) =>
@@ -756,6 +762,7 @@ export async function speakJob(job, config, { play, isAlive, log }) {
   const common = {
     synth,
     play,
+    onLine,
     transcribe,
     gapMs: config.gapMs,
     fadeMs: config.fadeMs,

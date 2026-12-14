@@ -2,7 +2,10 @@
 // The voice rules (dedupe, cooldown, engine check, reply shaping) are kyoten-voice's, unchanged.
 import http from 'node:http';
 import { listenPrivate } from '../shared/listen.js';
-import { handleEvent } from '../voice/hook.js';
+import { lastReplyFromTranscript } from '../agents/transcript.js';
+import { redactSecrets } from '../agents/redact.js';
+import { handleEvent, replyOf } from '../voice/hook.js';
+import { bubbleLines, showLines, toolHook } from './avatar.js';
 import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
 
@@ -16,10 +19,10 @@ export const MAX_EVENT_BYTES = 2 * 1024 * 1024;
  *   loadSwitches: () => import('../shared/settings.js').Switches,
  *   loadVoiceConfig: () => VoiceConfig,
  *   engineUp: (port: number) => Promise<boolean>,
- *   speak: (job: Job, config: VoiceConfig, deps: {
- *     play: (pcm: Buffer, rate: number) => void, isAlive: () => boolean, log: (line: string) => void,
- *   }) => Promise<void>,
- *   makeSink: (config: VoiceConfig) => import('./sinks.js').Sink,
+ *   speak: typeof import('../voice/say.js').speakJob,
+ *   makeSink: (config: VoiceConfig, toApp: boolean) => import('./sinks.js').Sink,
+ *   app: Pick<ReturnType<typeof import('./app.js').appClient>, 'ensure' | 'send'>,
+ *   bubble?: typeof bubbleLines,
  *   log: (line: string) => void,
  *   onIdleExit: () => void,
  *   idleMs?: number,
@@ -37,12 +40,29 @@ export function createDaemon(deps) {
   /** @type {Promise<void>} */
   let queue = Promise.resolve();
 
+  /**
+   * @typedef {{ kind: 'speak', job: Job, config: VoiceConfig, toApp: boolean }
+   *   | { kind: 'bubble', reply: string, harness: string, config: VoiceConfig }} Task
+   */
   const runner = createRunner({
-    /** @param {{ job: Job, config: VoiceConfig }} task */
-    run: async ({ job, config }, ctx) => {
-      const sink = deps.makeSink(config);
+    /** @param {Task} task */
+    run: async (task, ctx) => {
+      if (task.kind === 'bubble') {
+        const lines = await (deps.bubble ?? bubbleLines)(task.reply, task.config, {
+          harness: task.harness,
+          log,
+        });
+        await showLines(lines, { send: deps.app.send, isAlive: ctx.isAlive });
+        return;
+      }
+      const sink = deps.makeSink(task.config, task.toApp);
       ctx.onCancel(() => sink.stop());
-      await deps.speak(job, config, { play: sink.play, isAlive: ctx.isAlive, log });
+      await deps.speak(task.job, task.config, {
+        play: sink.play,
+        onLine: sink.line,
+        isAlive: ctx.isAlive,
+        log,
+      });
       if (ctx.isAlive()) await sink.finish();
     },
     log,
@@ -59,19 +79,38 @@ export function createDaemon(deps) {
 
   /** @param {import('./events.js').DaemonEvent} input */
   async function handle(input) {
-    if (input.event === 'pre_tool') return;
     const switches = deps.loadSwitches();
-    if (!switches.voice) return;
+    const toApp = switches.avatar ? await deps.app.ensure() : false;
+    const hook = toApp ? toolHook(input) : null;
+    if (hook) void deps.app.send({ hook });
+    if (input.event === 'pre_tool' || (!switches.voice && !toApp)) return;
     const config = deps.loadVoiceConfig();
-    const result = await handleEvent(input, config, {
-      up: deps.engineUp,
-      start: (job) => void runner.start({ job, config }),
-      env: {},
-      isPlaying: () => runner.busy,
-      readState: () => progress,
-      writeState: (state) => (progress = state),
+    let reason = 'voice off';
+    if (switches.voice) {
+      const result = await handleEvent(input, config, {
+        up: deps.engineUp,
+        start: (job) => void runner.start({ kind: 'speak', job, config, toApp }),
+        env: {},
+        isPlaying: () => runner.busy,
+        readState: () => progress,
+        writeState: (state) => (progress = state),
+      });
+      log(`${input.harness} ${input.event}: ${result.spoken ? 'speaking' : result.reason}`);
+      if (result.spoken) return;
+      reason = result.reason ?? '';
+    }
+    // No voice (switched off, or the engine is down): the reply goes to the dialogue box.
+    if (!toApp || input.event !== 'stop' || (reason !== 'voice off' && reason !== 'engine down'))
+      return;
+    const reply = replyOf(input, lastReplyFromTranscript);
+    if (!reply) return;
+    void runner.start({
+      kind: 'bubble',
+      reply: redactSecrets(reply),
+      harness: input.harness ?? 'claude',
+      config,
     });
-    log(`${input.harness} ${input.event}: ${result.spoken ? 'speaking' : result.reason}`);
+    log(`${input.harness} stop: dialogue box`);
   }
 
   armIdle();

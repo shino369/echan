@@ -495,6 +495,27 @@ describe('speakAll', () => {
     expect(play.mock.calls[1][0].length).toBe(2 * Math.round(44100 * 0.25));
   });
 
+  test('should announce each line with its tag just before its take plays', async () => {
+    /** @type {string[]} */
+    const order = [];
+    await speakAll(['えらいね。', '次は？'], {
+      tags: Promise.resolve({ tags: ['[優しく]', null] }),
+      fallback: () => null,
+      firstWaitMs: 1000,
+      synth: async () => ({ pcm: pcm(2), rate: 44100 }),
+      play: (/** @type {Buffer} */ b) => order.push(`play ${b.length}`),
+      onLine: (/** @type {string} */ line) => order.push(`line ${line}`),
+      gapMs: 0,
+      verifyTakes: false,
+    });
+    expect(order).toEqual([
+      'line [優しく]えらいね。',
+      `play ${pcm(2).length}`,
+      'line 次は？',
+      `play ${pcm(2).length}`,
+    ]);
+  });
+
   test('should start request 1 with the rules tag when the tagger is late, then use its tags', async () => {
     /** @type {(v: { tags: string[] }) => void} */
     let answer = () => {};

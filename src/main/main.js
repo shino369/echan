@@ -1,6 +1,7 @@
 // Electron main process: the transparent, always-on-top avatar window, its tray menu, mouse and
 // drag handling, cursor gaze, persistence, and the control server that forwards commands to the
 // renderer (where the mixer runs).
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -21,7 +22,15 @@ import {
 import { resolveAsset } from '../shared/assets.js';
 import { clampScale, gazeFromCursor, placeWindow, resizeAnchored } from '../shared/geometry.js';
 import { MotionError } from '../shared/motions.js';
-import { dataDir, modelDir, socketPath, statePath, userMotionsPath } from '../shared/paths.js';
+import {
+  dataDir,
+  modelDir,
+  settingsPath,
+  socketPath,
+  statePath,
+  userMotionsPath,
+} from '../shared/paths.js';
+import { loadSwitches, setSwitch } from '../shared/settings.js';
 import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
 import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
@@ -252,7 +261,14 @@ function send(command) {
 function menuTemplate() {
   const ui = avatar.ui;
   const outfits = avatar.options.outfit ?? [];
+  const voice = loadSwitches(settingsPath()).voice;
   return [
+    {
+      label: 'Voice',
+      type: 'checkbox',
+      checked: voice,
+      click: () => setVoice(!voice),
+    },
     {
       label: win?.isVisible() ? 'Hide E-chan' : 'Show E-chan',
       click: () => {
@@ -330,8 +346,29 @@ function menuTemplate() {
     },
     { label: 'Open data folder', click: () => shell.openPath(dataDir()) },
     { type: 'separator' },
-    { label: 'Quit E-chan', click: () => app.quit() },
+    {
+      // Quitting from the tray turns the avatar off, so the daemon does not start her again.
+      label: 'Quit E-chan',
+      click: () => {
+        setSwitch(settingsPath(), 'avatar', false);
+        app.quit();
+      },
+    },
   ];
+}
+
+/**
+ * The tray's Voice switch runs `echan voice on|off` (switch plus engine) with Electron as Node.
+ * @param {boolean} on
+ */
+function setVoice(on) {
+  const child = spawn(
+    process.execPath,
+    [path.join(REPO_DIR, 'cli', 'echan.js'), 'voice', on ? 'on' : 'off'],
+    { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: 'ignore', windowsHide: true }
+  );
+  child.once('error', () => buildMenu());
+  child.once('close', () => buildMenu());
 }
 
 function buildMenu() {
@@ -426,7 +463,6 @@ async function start() {
         version: VERSION,
         pid: process.pid,
         model: MODEL_DIR,
-        cli: path.join(REPO_DIR, 'cli', 'echan.js'),
       }),
       rig: () => answer('rig'),
       cues: () => answer('cues'),
@@ -456,6 +492,10 @@ async function start() {
         const result = await ask('chunk', body);
         if (!result.ok) throw new MotionError(result.error, result.fix);
         return result;
+      },
+      quit: async () => {
+        setImmediate(() => app.quit());
+        return { ok: true };
       },
       audio: async (stream, query) => {
         const info = await loaded();

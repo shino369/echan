@@ -6,19 +6,25 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { request } from '../shared/client.js';
 import { AlreadyRunningError } from '../shared/listen.js';
-import { daemonLogPath, daemonSocketPath, dataDir, settingsPath } from '../shared/paths.js';
+import {
+  daemonLogPath,
+  daemonSocketPath,
+  dataDir,
+  settingsPath,
+  socketPath as appSocketPath,
+} from '../shared/paths.js';
 import { loadSwitches } from '../shared/settings.js';
 import { loadConfig } from '../voice/config.js';
 import { speakJob } from '../voice/say.js';
 import { engineUp } from '../voice/voice.js';
 import { createDaemon, startDaemonServer } from './daemon.js';
-import { playerSink } from './sinks.js';
+import { appClient, startApp } from './app.js';
+import { appSink, playerSink } from './sinks.js';
 
 // ECHAN_VOICE_DIR points at another voice folder (its config.json); tests use it.
 const VOICE_DIR =
   process.env.ECHAN_VOICE_DIR ?? fileURLToPath(new URL('../voice/', import.meta.url));
 export const MAX_LOG_BYTES = 1024 * 1024;
-
 /**
  * Reads and removes the event file the hook left, only when it sits in the data folder, belongs
  * to this user, and no one else can read it. Null otherwise.
@@ -82,7 +88,11 @@ async function main() {
     loadVoiceConfig: () => loadConfig(VOICE_DIR),
     engineUp,
     speak: speakJob,
-    makeSink: (config) => playerSink(config, { log }),
+    makeSink: (config, toApp) => {
+      const player = () => playerSink(config, { log });
+      return toApp ? appSink({ socketPath: appSocketPath(), log, fallback: player }) : player();
+    },
+    app: appClient({ socketPath: appSocketPath(), startApp: () => startApp(), log }),
     log,
     onIdleExit: () => {
       log('idle, exiting');

@@ -35,10 +35,12 @@ function setup(over = {}) {
     },
     log: vi.fn(),
     onIdleExit: vi.fn(),
+    app: { ensure: vi.fn(async () => true), send: vi.fn(async () => true) },
+    bubble: vi.fn(async (/** @type {string} */ reply) => [{ text: reply, tag: '[優しく]' }]),
     ...over,
   };
   const daemon = createDaemon(/** @type {any} */ (deps));
-  return { daemon, deps, sinks, spoken };
+  return { daemon, deps: /** @type {any} */ (deps), sinks, spoken };
 }
 
 /** Lets queued events and the jobs they start run. */
@@ -64,13 +66,99 @@ describe('createDaemon', () => {
     expect(deps.log).toHaveBeenCalledWith('claude stop: speaking');
   });
 
-  it('stays silent with the voice switch off, and on tool starts', async () => {
-    const { daemon, deps } = setup({ loadSwitches: () => ({ voice: false, avatar: true }) });
+  it('does nothing with both switches off', async () => {
+    const { daemon, deps } = setup({ loadSwitches: () => ({ voice: false, avatar: false }) });
     open.push(daemon);
-    daemon.event(stop('hi'));
+    daemon.event(stop('おわったよ。'));
     daemon.event({ harness: 'claude', payload: { hook_event_name: 'PreToolUse' } });
     await flush(daemon);
     expect(deps.speak).not.toHaveBeenCalled();
+    expect(deps.app.ensure).not.toHaveBeenCalled();
+    expect(deps.app.send).not.toHaveBeenCalled();
+  });
+
+  it('voice and avatar: speaks through the app sink and sends hook reactions', async () => {
+    const makeSink = vi.fn(() => ({
+      play: vi.fn(),
+      line: vi.fn(),
+      finish: vi.fn(async () => {}),
+      stop: vi.fn(),
+    }));
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true }),
+      makeSink,
+    });
+    open.push(daemon);
+    daemon.event({ harness: 'claude', payload: { hook_event_name: 'PreToolUse' } });
+    daemon.event({
+      harness: 'claude',
+      payload: { hook_event_name: 'PostToolUse', tool_response: { exit_code: 1 } },
+    });
+    daemon.event(stop('できたよ。'));
+    await flush(daemon);
+    expect(deps.app.send.mock.calls.map((/** @type {any[]} */ c) => c[0])).toEqual([
+      { hook: 'pre_tool' },
+      { hook: 'post_tool_error' },
+      { hook: 'stop' },
+    ]);
+    expect(makeSink).toHaveBeenCalledWith(config, true);
+    expect(deps.speak.mock.calls[0][2].onLine).toBeTypeOf('function');
+    expect(deps.bubble).not.toHaveBeenCalled();
+  });
+
+  it('voice only, or the app not up yet: speaks through the player', async () => {
+    const makeSink = vi.fn(() => ({ play: vi.fn(), finish: vi.fn(async () => {}), stop: vi.fn() }));
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true }),
+      makeSink,
+      app: { ensure: vi.fn(async () => false), send: vi.fn(async () => true) },
+    });
+    open.push(daemon);
+    daemon.event(stop('できたよ。'));
+    await flush(daemon);
+    expect(makeSink).toHaveBeenCalledWith(config, false);
+    expect(deps.app.send).not.toHaveBeenCalled();
+  });
+
+  it('avatar only: puts the reply in the dialogue box, with no engine', async () => {
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: false, avatar: true }),
+      engineUp: vi.fn(async () => true),
+    });
+    open.push(daemon);
+    daemon.event(stop('token=abcdefghijklmnopqrstuvwxyz0123456789 のこと、できたよ。'));
+    await flush(daemon);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(deps.engineUp).not.toHaveBeenCalled();
+    expect(deps.speak).not.toHaveBeenCalled();
+    expect(deps.bubble.mock.calls[0][0]).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(deps.app.send).toHaveBeenCalledWith({ hook: 'stop' });
+    expect(deps.app.send).toHaveBeenCalledWith(
+      expect.objectContaining({ tag: '[優しく]', for: expect.any(Number) })
+    );
+    expect(deps.log).toHaveBeenCalledWith('claude stop: dialogue box');
+  });
+
+  it('falls back to the dialogue box when the engine is down', async () => {
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true }),
+      engineUp: async () => false,
+    });
+    open.push(daemon);
+    daemon.event(stop('できたよ。'));
+    daemon.event({ harness: 'codex', payload: { hook_event_name: 'Stop' } });
+    await flush(daemon);
+    expect(deps.bubble).toHaveBeenCalledOnce();
+    expect(deps.log).toHaveBeenCalledWith('claude stop: engine down');
+  });
+
+  it('keeps the dialogue box out of progress notes', async () => {
+    const { daemon, deps } = setup({ loadSwitches: () => ({ voice: false, avatar: true }) });
+    open.push(daemon);
+    daemon.event({ harness: 'claude', payload: { hook_event_name: 'PostToolUse' } });
+    await flush(daemon);
+    expect(deps.bubble).not.toHaveBeenCalled();
+    expect(deps.app.send).toHaveBeenCalledWith({ hook: 'post_tool' });
   });
 
   it('logs why a reply was not spoken', async () => {

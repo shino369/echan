@@ -7,11 +7,20 @@ export class NotRunningError extends Error {}
 /**
  * @param {{
  *   socketPath: string, path: string, method?: 'GET' | 'POST', json?: unknown, raw?: Buffer,
- *   stream?: NodeJS.ReadableStream, timeoutMs?: number
+ *   stream?: NodeJS.ReadableStream, timeoutMs?: number, signal?: AbortSignal
  * }} options
  * @returns {Promise<{ status: number, json?: any, body?: Buffer }>}
  */
-export function request({ socketPath, path, method = 'GET', json, raw, stream, timeoutMs = 3000 }) {
+export function request({
+  socketPath,
+  path,
+  method = 'GET',
+  json,
+  raw,
+  stream,
+  timeoutMs = 3000,
+  signal,
+}) {
   return new Promise((resolve, reject) => {
     const body = json !== undefined ? Buffer.from(JSON.stringify(json)) : raw;
     const headers = body
@@ -19,7 +28,7 @@ export function request({ socketPath, path, method = 'GET', json, raw, stream, t
       : stream
         ? { 'content-type': 'application/octet-stream' }
         : {};
-    const req = http.request({ socketPath, path, method, headers }, (res) => {
+    const req = http.request({ socketPath, path, method, headers, signal }, (res) => {
       /** @type {Buffer[]} */
       const parts = [];
       res.on('data', (part) => parts.push(part));
@@ -47,7 +56,13 @@ export function request({ socketPath, path, method = 'GET', json, raw, stream, t
     });
     // Read the stream only once connected, so a caller that falls back (app not running) still
     // has all of it.
-    if (stream) req.once('socket', (socket) => socket.once('connect', () => stream.pipe(req)));
+    // A kept-alive socket is connected already and never fires 'connect' again.
+    if (stream) {
+      req.once('socket', (socket) => {
+        if (socket.connecting) socket.once('connect', () => stream.pipe(req));
+        else stream.pipe(req);
+      });
+    }
     else req.end(body);
   });
 }

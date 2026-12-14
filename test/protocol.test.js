@@ -15,6 +15,7 @@ const set = loadMotionSet(
     states: {
       arms: { default: 'down', options: { down: { ParamArmPose: 0 }, up: { ParamArmPose: 1 } } },
     },
+    tags: { '[甘えるように]': 'smile' },
   },
   RIG
 );
@@ -38,6 +39,17 @@ describe('cue level', () => {
       { kind: 'text', text: 'こんにちは', seconds: 4 },
     ]);
     expect(parse({ text: 'a', for: 10 }).ops[0]).toMatchObject({ seconds: 10 });
+  });
+
+  it('plays the cue of a voice tag with a text line, and ignores unknown tags', () => {
+    expect(parse({ text: 'ねえ', tag: '[甘えるように]', for: 2 }).ops).toEqual([
+      { kind: 'cue', cue: set.cues.smile, seconds: 3 },
+      { kind: 'text', text: 'ねえ', seconds: 2 },
+    ]);
+    expect(parse({ text: 'ねえ', tag: '[叫ぶ]' }).ops).toEqual([
+      { kind: 'text', text: 'ねえ', seconds: 4 },
+    ]);
+    expect(() => parse({ text: 'ねえ', tag: 3 })).toThrow(/tag must be a voice tag/);
   });
 
   it('explains what to send instead', () => {
