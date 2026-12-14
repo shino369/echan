@@ -110,7 +110,7 @@ export function install({ clone, harnesses, scope, project, home, env, now = () 
  * Harnesses whose hooks still run echan and share this skill folder (Codex and agy share
  * `<project>/.agents/skills`).
  * @param {string} skillDir @param {Options['scope']} scope
- * @param {{ project: string, home: string, env: NodeJS.ProcessEnv }} where
+ * @param {Parameters<typeof target>[2]} where
  */
 function skillUsers(skillDir, scope, where) {
   return /** @type {const} */ (['claude', 'codex', 'agy']).filter((harness) => {

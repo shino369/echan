@@ -153,13 +153,15 @@ describe('installModel links', () => {
     const { sha256File } = await import('../cli/assets.js');
     const secret = path.join(w.root, 'secret');
     writeFileSync(secret, 'do not copy');
-    for (const [name, files] of [
+    /** @type {[string, string[]][]} */
+    const cases = [
       ['p2l.js', REQUIRED_FILES],
       ['LICENSE', [...REQUIRED_FILES, 'LICENSE']],
-    ]) {
+    ];
+    for (const [name, files] of cases) {
       const stage = fresh();
       for (const f of files) if (f !== name) writeFileSync(path.join(stage, f), `content of ${f}`);
-      symlinkSync(secret, path.join(stage, /** @type {string} */ (name)));
+      symlinkSync(secret, path.join(stage, name));
       const archive = path.join(w.root, `link-${name}.tar.gz`);
       spawnSync('tar', ['-czf', archive, ...files], { cwd: stage });
       const pin = {
