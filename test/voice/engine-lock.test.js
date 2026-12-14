@@ -1,10 +1,8 @@
-import { existsSync, mkdtempSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { withEngineLock } from '../../src/voice/voice.js';
-
-const fresh = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-lock-')));
+import { fresh } from '../support.js';
 
 describe('withEngineLock', () => {
   it('runs engine commands one at a time and releases the lock', async () => {

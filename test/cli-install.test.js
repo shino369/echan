@@ -1,20 +1,9 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { main } from '../cli/echan.js';
 import { setup } from '../cli/setup.js';
-
-const fresh = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-ci-')));
+import { fresh } from './support.js';
 
 /** @param {Record<string, unknown>} [over] */
 function io(over = {}) {

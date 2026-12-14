@@ -1,6 +1,4 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { appClient, START_RETRY_MS, startApp } from '../../src/daemon/app.js';
@@ -12,8 +10,9 @@ import {
   toolHook,
 } from '../../src/daemon/avatar.js';
 import { loadConfig } from '../../src/voice/config.js';
+import { fresh } from '../support.js';
 
-const config = loadConfig(mkdtempSync(path.join(tmpdir(), 'echan-av-')));
+const config = loadConfig(fresh());
 const event = (/** @type {any} */ e) =>
   /** @type {any} */ ({ harness: 'claude', session: null, ...e });
 

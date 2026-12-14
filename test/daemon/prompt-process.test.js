@@ -1,9 +1,9 @@
 // The real hook process on a prompt event: what a CLI reads from its stdout.
 import { spawn } from 'node:child_process';
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { fresh } from '../support.js';
 
 const HOOK = path.resolve('hooks/echan/hook.js');
 
@@ -24,7 +24,7 @@ function runHook(home, harness, payload) {
 
 describe('hook process on a prompt', () => {
   it('prints the reminder while the avatar is on, and answers agy with JSON every time', async () => {
-    const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-prompt-')));
+    const home = fresh();
     expect(await runHook(home, 'claude', { prompt: 'hi' })).toEqual({ code: 0, output: '' });
     writeFileSync(path.join(home, 'config.json'), '{"avatar":true}');
     const claude = /** @type {any} */ (await runHook(home, 'claude', { prompt: 'hi' }));

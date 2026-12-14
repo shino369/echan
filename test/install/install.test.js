@@ -1,21 +1,11 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { install, SKILL_MARK, uninstall } from '../../install/index.js';
 import { target } from '../../install/targets.js';
+import { fresh } from '../support.js';
 
 const CLONE = path.resolve('.');
-const fresh = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-inst-')));
 const read = (/** @type {string} */ f) => JSON.parse(readFileSync(f, 'utf8'));
 const now = () => new Date('2026-12-14T10:00:00.000Z');
 

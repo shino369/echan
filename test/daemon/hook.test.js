@@ -2,7 +2,6 @@ import { EventEmitter } from 'node:events';
 import {
   chmodSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -10,13 +9,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import http from 'node:http';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as hook from '../../hooks/echan/hook.js';
 import { daemonSocketPath, dataDir } from '../../src/shared/paths.js';
-
-const fresh = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-hook-')));
+import { fresh } from '../support.js';
 
 /** @param {unknown} value */
 async function* input(value) {

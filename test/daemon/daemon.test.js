@@ -1,5 +1,3 @@
-import { mkdtempSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -10,8 +8,9 @@ import {
 } from '../../src/daemon/daemon.js';
 import { loadConfig } from '../../src/voice/config.js';
 import { request } from '../../src/shared/client.js';
+import { fresh } from '../support.js';
 
-const config = loadConfig(mkdtempSync(path.join(tmpdir(), 'echan-voice-')));
+const config = loadConfig(fresh());
 
 /** @param {string} reply @param {string} [session] */
 const stop = (reply, session = 's') => ({
@@ -328,7 +327,7 @@ describe('createDaemon', () => {
 
 describe('startDaemonServer', () => {
   it('answers events, status, stop, and exit on a private socket', async () => {
-    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-d-')));
+    const dir = fresh();
     const socketPath = path.join(dir, 'daemon.sock');
     const { daemon } = setup();
     const onExit = vi.fn();

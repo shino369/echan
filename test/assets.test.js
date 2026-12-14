@@ -1,20 +1,16 @@
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   readdirSync,
-  realpathSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { download, installModel, packModel, pinnedModel, REQUIRED_FILES } from '../cli/assets.js';
 import { main } from '../cli/echan.js';
-
-const fresh = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-asset-')));
+import { fresh } from './support.js';
 
 /** A fake imported model and a repo root with LICENSE and assets.json. */
 function world() {

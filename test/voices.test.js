@@ -1,8 +1,8 @@
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fetchedModels, readCatalog, voiceChoices, voiceCodec } from '../src/main/voices.js';
+import { fresh } from './support.js';
 
 /** A GGUF v3 header whose first key is general.architecture = [arch]. */
 function gguf(/** @type {string} */ arch, key = 'general.architecture', type = 8) {
@@ -116,7 +116,7 @@ describe('readCatalog', () => {
 
 describe('voiceCodec', () => {
   it('reads the codec from a voice file header, or null', () => {
-    const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-voices-')));
+    const dir = fresh();
     /** @type {[string, Buffer | string, string | null][]} */
     const cases = [
       ['irodori', gguf('irodori-tts-voice'), 'irodori'],

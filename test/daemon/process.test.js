@@ -1,19 +1,12 @@
 // Real processes: the hook starts the daemon, the daemon asks a fake engine and plays through a
 // fake player that writes what it hears to a file.
 import { spawn } from 'node:child_process';
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { request } from '../../src/shared/client.js';
+import { fresh } from '../support.js';
 
 const HOOK = path.resolve('hooks/echan/hook.js');
 const RATE = 8000;
@@ -40,7 +33,7 @@ beforeAll(async () => {
   });
   await new Promise((r) => engine.listen(0, '127.0.0.1', () => r(undefined)));
   const port = /** @type {import('node:net').AddressInfo} */ (engine.address()).port;
-  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-proc-')));
+  const root = fresh();
   home = path.join(root, 'home');
   voiceDir = path.join(root, 'voice');
   heard = path.join(root, 'heard.pcm');

@@ -1,17 +1,8 @@
-import {
-  chmodSync,
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fileLog, takeEventFile } from '../../src/daemon/main.js';
-
-const fresh = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-main-')));
+import { fresh } from '../support.js';
 
 describe('takeEventFile', () => {
   it('reads and removes a private event file in the data folder', () => {

@@ -1,5 +1,4 @@
-import { mkdtempSync, readFileSync, realpathSync, writeFileSync, mkdirSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
@@ -9,6 +8,7 @@ import {
   inventoryRig,
 } from '../src/tools/import-viewer.js';
 import { fakeRuntime } from './fake-runtime.js';
+import { fresh } from './support.js';
 
 const WASM = Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
 const RIG = Buffer.concat([Buffer.from('P2LRT'), Buffer.from([0, 0, 0, 2])]);
@@ -30,8 +30,6 @@ function viewerHtml({ wasm = WASM, rig = RIG, player = PLAYER, webUi = '{"toggle
     '</script></body></html>',
   ].join('\n');
 }
-
-const tempDir = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-import-')));
 
 describe('extractViewer', () => {
   it('returns the player source, WEB_UI, runtime and rig', () => {
@@ -132,7 +130,7 @@ describe('importViewer', () => {
   const instantiate = async () => fakeRuntime(rigInfo).exports;
 
   it('writes the model folder with rig.json and clip aliases', async () => {
-    const dir = tempDir();
+    const dir = fresh();
     const html = path.join(dir, 'Echan.html');
     writeFileSync(html, viewerHtml());
     const model3 = path.join(dir, 'layout.model3.json');
@@ -164,7 +162,7 @@ describe('importViewer', () => {
   });
 
   it('works without model3.json', async () => {
-    const dir = tempDir();
+    const dir = fresh();
     const html = path.join(dir, 'Echan.html');
     writeFileSync(html, viewerHtml());
     const out = path.join(dir, 'model');
@@ -173,7 +171,7 @@ describe('importViewer', () => {
   });
 
   it('instantiates the embedded runtime by default', async () => {
-    const dir = tempDir();
+    const dir = fresh();
     const html = path.join(dir, 'Echan.html');
     writeFileSync(html, viewerHtml());
     // The fixture runtime is an empty but valid module, so loading the rig finds no exports.
@@ -183,7 +181,7 @@ describe('importViewer', () => {
   });
 
   it('refuses to overwrite a model folder unless forced', async () => {
-    const dir = tempDir();
+    const dir = fresh();
     const html = path.join(dir, 'Echan.html');
     writeFileSync(html, viewerHtml());
     const out = path.join(dir, 'model');

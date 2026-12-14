@@ -1,14 +1,14 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { main } from '../cli/echan.js';
 import { NotRunningError } from '../src/shared/client.js';
+import { fresh } from './support.js';
 
 /** @param {Record<string, unknown>} [over] */
 function io(over = {}) {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-cli-')));
+  const dir = fresh();
   /** @type {string[]} */
   const out = [];
   /** @type {string[]} */

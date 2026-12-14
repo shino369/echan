@@ -1,13 +1,12 @@
-import { mkdtempSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { TRANSCRIPT_TAIL_BYTES, lastReplyFromTranscript } from '../../src/agents/transcript.js';
+import { fresh } from '../support.js';
 
-const dir = () => realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-tr-')));
 /** @param {(object | string)[]} entries */
 function transcript(entries) {
-  const file = path.join(dir(), 't.jsonl');
+  const file = path.join(fresh(), 't.jsonl');
   writeFileSync(file, entries.map((e) => JSON.stringify(e)).join('\n') + '\n');
   return file;
 }
@@ -56,7 +55,7 @@ describe('lastReplyFromTranscript', () => {
   });
 
   it('refuses anything but an absolute .jsonl regular file', () => {
-    const d = dir();
+    const d = fresh();
     mkdirSync(path.join(d, 'x.jsonl'));
     const real = transcript([assistant('m', [{ type: 'text', text: 'hi' }])]);
     symlinkSync(real, path.join(d, 'link.jsonl'));

@@ -1,18 +1,14 @@
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test } from 'vitest';
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { TAIL_CHUNK_BYTES, findLastLine } from '../../src/agents/input.js';
+import { fresh } from '../support.js';
 
 /** @type {string} */
 let dir;
 
 beforeEach(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-input-'));
-});
-
-afterEach(() => {
-  fs.rmSync(dir, { recursive: true, force: true });
+  dir = fresh();
 });
 
 /**

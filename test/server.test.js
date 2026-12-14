@@ -1,5 +1,4 @@
-import { chmodSync, mkdtempSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
@@ -7,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { NotRunningError, request } from '../src/shared/client.js';
 import { MotionError } from '../src/shared/motions.js';
 import { MAX_JSON_BYTES, ROUTES, startControlServer } from '../src/main/server.js';
+import { fresh } from './support.js';
 
 /** @type {(() => Promise<void>)[]} */
 const cleanups = [];
@@ -14,8 +14,7 @@ afterEach(async () => {
   while (cleanups.length) await /** @type {() => Promise<void>} */ (cleanups.pop())();
 });
 
-const socketIn = () =>
-  path.join(realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-srv-'))), 'control.sock');
+const socketIn = () => path.join(fresh(), 'control.sock');
 
 /** @param {Partial<import('../src/main/server.js').Handlers>} handlers */
 async function serve(handlers, socketPath = socketIn()) {
