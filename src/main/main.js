@@ -42,10 +42,8 @@ const SRC_DIR = path.join(HERE, '..');
 const REPO_DIR = path.join(SRC_DIR, '..');
 const PRELOAD = path.join(SRC_DIR, 'preload', 'preload.cjs');
 const E2E = process.env.ECHAN_E2E === '1';
-// Test instances render but show no window or tray icon, so an e2e run never puts extra E-chans
-// next to the real one; ECHAN_E2E_SHOW=1 shows them for debugging. Their Dock icon stays while
-// each runs: under Playwright dock.hide() does not take, and switching the activation policy
-// after start leaves ghost Dock tiles behind.
+// Test instances render but show no window, Dock, or tray icon, so an e2e run never puts extra
+// E-chans next to the real one; ECHAN_E2E_SHOW=1 shows them for debugging.
 const HIDDEN = E2E && process.env.ECHAN_E2E_SHOW !== '1';
 const ASSETS = path.join(REPO_DIR, 'assets');
 /** The app icon (window and dock): her default-outfit silhouette (see LICENSE for its terms). */
@@ -465,8 +463,8 @@ async function start() {
   session.defaultSession.webRequest.onBeforeRequest((details, callback) =>
     callback({ cancel: !/^(echan|devtools|data|blob):/.test(details.url) })
   );
-  if (process.platform === 'darwin' && !E2E) app.dock?.hide();
-  else if (!HIDDEN) app.dock?.setIcon(APP_ICON);
+  if (process.platform === 'darwin' && (!E2E || HIDDEN)) app.dock?.hide();
+  else app.dock?.setIcon(APP_ICON);
 
   const displays = screen.getAllDisplays().map((d) => d.workArea);
   const bounds = placeWindow(
@@ -497,7 +495,8 @@ async function start() {
     },
   });
   win.setAlwaysOnTop(true, 'floating');
-  win.setVisibleOnAllWorkspaces(true);
+  // Without skipTransformProcessType, macOS turns the app back into a Dock app.
+  win.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   // No WebRTC route around the network block.
   win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
