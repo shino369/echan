@@ -14,6 +14,16 @@
 
 設計文件：[docs/design.md](docs/design.md) · 桌面角色內部架構：[docs/avatar.md](docs/avatar.md) · 語音內部架構：[docs/voice.md](docs/voice.md)。
 
+## 示範
+
+在 Claude Code 中，E-chan 會一邊對嘴一邊朗讀代理程式的回覆，並在對話框中逐行顯示：
+
+https://github.com/user-attachments/assets/d98ccac8-3421-46ef-9c48-1a7650678da8
+
+在 Antigravity CLI（`agy`）中，換上另一套服裝：
+
+https://github.com/user-attachments/assets/0e7ab030-85e4-409f-b723-8ee714b3c8b0
+
 ## 主要特色
 
 - **透明且永遠置頂的 Live2D 桌面角色** — 支援母音對嘴、定時顯示的對話框、透明區域點擊穿透、拖曳／縮放／系統匣操作，並在代理程式執行工具或完成回合時自動做出反應。

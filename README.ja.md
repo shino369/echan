@@ -14,6 +14,16 @@
 
 設計：[docs/design.md](docs/design.md) · アバターの内部仕様：[docs/avatar.md](docs/avatar.md) · 音声の内部仕様：[docs/voice.md](docs/voice.md)
 
+## デモ
+
+Claude Code では、エーちゃんがエージェントの返答を口パクしながら読み上げ、一行ずつセリフ枠に表示します。
+
+https://github.com/user-attachments/assets/d98ccac8-3421-46ef-9c48-1a7650678da8
+
+Antigravity CLI（`agy`）で、別の衣装に着替えた様子です。
+
+https://github.com/user-attachments/assets/0e7ab030-85e4-409f-b723-8ee714b3c8b0
+
 ## 主な特徴
 
 - **透過・最前面表示の Live2D アバター** — 母音リップシンク、時間指定のセリフ枠、透明部分のクリック透過、ドラッグ移動・リサイズ・トレイ操作、およびエージェントのツール実行中やターン完了時の自動リアクションを備えています。
