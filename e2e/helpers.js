@@ -8,8 +8,12 @@ import { daemonSocketPath, modelDir, readAuthToken, socketPath } from '../src/sh
 export const MODEL =
   process.env.ECHAN_E2E_MODEL || modelDir({ env: { ...process.env, ECHAN_HOME: undefined } });
 
-/** Launches the app in a fresh data folder and waits until the avatar loaded. */
-export async function launch(extraEnv = {}) {
+/**
+ * Launches the app in a fresh data folder and waits until the avatar loaded.
+ * @param {Record<string, string>} [extraEnv]
+ * @param {string[]} [args] extra Electron command-line switches
+ */
+export async function launch(extraEnv = {}, args = []) {
   if (!existsSync(path.join(MODEL, 'rig.p2lrt'))) {
     throw new Error(
       `No model at ${MODEL}. Fix: node cli/echan.js import <Echan.html> --model3 <layout.model3.json>`
@@ -17,7 +21,7 @@ export async function launch(extraEnv = {}) {
   }
   const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-e2e-')));
   const env = { ...process.env, ECHAN_E2E: '1', ECHAN_HOME: home, ECHAN_MODEL: MODEL, ...extraEnv };
-  const app = await electron.launch({ args: ['.'], env });
+  const app = await electron.launch({ args: ['.', ...args], env });
   const page = await app.firstWindow();
   await page.waitForFunction(() => {
     const w = /** @type {any} */ (window);

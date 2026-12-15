@@ -62,6 +62,38 @@ test('the window is transparent, frameless and on top, and E-chan renders', asyn
   }
 });
 
+test('dragging moves E-chan without resizing her window', async () => {
+  // On Windows at fractional display scales Electron rounds the window size up when setPosition
+  // reads it back, so the drag loop must write the explicit size instead.
+  const { app, page } = await launch({}, ['--force-device-scale-factor=1.5']);
+  try {
+    const before = await app.evaluate(({ BrowserWindow, screen }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      /** @type {any} */ (globalThis).__fakeCursor = { x: 400, y: 400 };
+      screen.getCursorScreenPoint = () =>
+        /** @type {{ x: number, y: number }} */ (/** @type {any} */ (globalThis).__fakeCursor);
+      return win.getBounds();
+    });
+    await page.evaluate(() => /** @type {any} */ (window).echanHost.dragStart());
+    for (let i = 1; i <= 10; i++) {
+      await app.evaluate(
+        (_electron, pos) => {
+          /** @type {any} */ (globalThis).__fakeCursor = pos;
+        },
+        { x: 400 + i, y: 400 + i }
+      );
+      await page.waitForTimeout(30);
+    }
+    await page.evaluate(() => /** @type {any} */ (window).echanHost.dragEnd());
+    const after = await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].getBounds()
+    );
+    expect(after).toEqual({ ...before, x: before.x + 10, y: before.y + 10 });
+  } finally {
+    await app.close();
+  }
+});
+
 test('exits with an error when the control server cannot start', async () => {
   // Named pipes have no path length limit, so this way of failing exists only on Unix.
   test.skip(process.platform === 'win32', 'Unix socket path limit only');

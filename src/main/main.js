@@ -20,7 +20,13 @@ import {
   shell,
 } from 'electron';
 import { resolveAsset } from '../shared/assets.js';
-import { clampScale, gazeFromCursor, placeWindow, resizeAnchored } from '../shared/geometry.js';
+import {
+  clampScale,
+  gazeFromCursor,
+  placeWindow,
+  resizeAnchored,
+  windowSize,
+} from '../shared/geometry.js';
 import { MotionError } from '../shared/motions.js';
 import {
   dataDir,
@@ -274,10 +280,20 @@ ipcMain.on('drag:start', (event) => {
   if (!fromAvatar(event) || !win || store.locked) return;
   const start = screen.getCursorScreenPoint();
   const [x, y] = win.getPosition();
+  let lastX = x;
+  let lastY = y;
   clearInterval(dragTimer);
   dragTimer = setInterval(() => {
+    if (!win) return;
     const p = screen.getCursorScreenPoint();
-    win?.setPosition(x + p.x - start.x, y + p.y - start.y);
+    const nextX = x + p.x - start.x;
+    const nextY = y + p.y - start.y;
+    if (nextX === lastX && nextY === lastY) return;
+    lastX = nextX;
+    lastY = nextY;
+    // setBounds with the explicit size: setPosition() reads the window size back, which Windows
+    // rounds up at fractional display scales, growing the window on every tick of the drag.
+    win.setBounds({ x: nextX, y: nextY, ...windowSize(store.scale) });
   }, 16);
 });
 function stopDrag() {
@@ -303,12 +319,15 @@ ipcMain.on('window:menu', (event) => {
 /** @param {number} scale */
 function setScale(scale) {
   if (!win) return;
-  store.scale = clampScale(scale);
-  if (process.platform === 'win32') win.setResizable(true);
-  win.setBounds(resizeAnchored(win.getBounds(), store.scale));
-  if (process.platform === 'win32') win.setResizable(false);
+  const next = clampScale(scale);
   const [x, y] = win.getPosition();
-  store.window = { x, y };
+  const bounds = resizeAnchored({ x, y, ...windowSize(store.scale) }, next);
+  store.scale = next;
+  if (process.platform === 'win32') win.setResizable(true);
+  win.setBounds(bounds);
+  if (process.platform === 'win32') win.setResizable(false);
+  const [ax, ay] = win.getPosition();
+  store.window = { x: ax, y: ay };
   persist();
   buildMenu();
 }
