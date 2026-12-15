@@ -76,26 +76,39 @@ export function request({
 }
 
 /**
- * Asks a running background daemon to exit (`POST /v1/exit`). Used before one-shot config
- * migration so an older daemon still reading the retired legacy voice config does not fall back
- * to defaults; the next hook starts the current code. Best-effort.
+ * Stops a running background daemon before one-shot config migration: asks it to exit, then
+ * waits until its socket stops answering so the legacy voice config is only renamed once the old
+ * daemon is gone. Returns true when no daemon answers (none was running or it exited).
  *
  * @param {{ env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, home?: string }} [ctx]
- * @returns {Promise<boolean>} true when a daemon accepted the exit request
+ * @param {{ timeoutMs?: number, pollMs?: number }} [options]
+ * @returns {Promise<boolean>}
  */
-export async function stopDaemon(ctx = {}) {
+export async function stopDaemon(ctx = {}, options = {}) {
   const token = readAuthToken(dataDir(ctx));
+  const socketPath = daemonSocketPath({ ...ctx, token });
   try {
     const { status } = await request({
-      socketPath: daemonSocketPath({ ...ctx, token }),
+      socketPath,
       path: '/v1/exit',
       method: 'POST',
       json: {},
       token,
       timeoutMs: 2000,
     });
-    return status === 200;
-  } catch {
-    return false;
+    if (status !== 200) return false;
+  } catch (error) {
+    return error instanceof NotRunningError;
   }
+  const deadline = Date.now() + (options.timeoutMs ?? 5000);
+  const pollMs = options.pollMs ?? 25;
+  while (Date.now() <= deadline) {
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    try {
+      await request({ socketPath, path: '/v1/status', token, timeoutMs: 1000 });
+    } catch (error) {
+      if (error instanceof NotRunningError) return true;
+    }
+  }
+  return false;
 }

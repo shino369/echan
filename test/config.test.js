@@ -378,6 +378,26 @@ describe('needsLegacyVoiceMigration and migrateLegacyConfigSafely', () => {
     expect(existsSync(`${legacyVoice}.migrated`)).toBe(true);
   });
 
+  test('keeps the legacy voice file when the daemon cannot be stopped and retries later', async () => {
+    const dir = fresh();
+    const file = path.join(dir, 'config.json');
+    const legacyVoice = path.join(dir, 'legacy.json');
+    writeFileSync(legacyVoice, JSON.stringify({ model: 'irodori-tts-v5' }));
+    await expect(
+      migrateLegacyConfigSafely(file, { legacyVoiceFile: legacyVoice }, async () => false)
+    ).rejects.toThrow(/could not stop the running daemon/);
+    expect(existsSync(legacyVoice)).toBe(true);
+    expect(existsSync(file)).toBe(false);
+
+    const retried = await migrateLegacyConfigSafely(
+      file,
+      { legacyVoiceFile: legacyVoice },
+      async () => true
+    );
+    expect(retried).toEqual({ migratedVoice: true, migratedBubble: false });
+    expect(existsSync(legacyVoice)).toBe(false);
+  });
+
   test('does not stop the daemon when no legacy voice migration is pending', async () => {
     const dir = fresh();
     const file = path.join(dir, 'config.json');

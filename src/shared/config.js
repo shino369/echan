@@ -375,9 +375,10 @@ export function needsLegacyVoiceMigration(file, legacyVoiceFile) {
 }
 
 /**
- * Asks any running daemon to exit before a pending voice migration renames the legacy
- * `src/voice/config.json` out from under older daemon code (which would then fall back to
- * defaults), then runs the migration.
+ * Stops any running daemon before a pending voice migration renames the legacy
+ * `src/voice/config.json` out from under older daemon code (which would otherwise fall back to
+ * defaults), then runs the migration. If the daemon does not stop, the legacy file is left in
+ * place and the error tells the user to stop it; the next run retries the same pending migration.
  *
  * @param {string} file
  * @param {{ legacyVoiceFile?: string, stateFile?: string }} [sources]
@@ -385,6 +386,10 @@ export function needsLegacyVoiceMigration(file, legacyVoiceFile) {
  * @returns {Promise<{ migratedVoice: boolean, migratedBubble: boolean }>}
  */
 export async function migrateLegacyConfigSafely(file, sources = {}, stop = stopDaemon) {
-  if (needsLegacyVoiceMigration(file, sources.legacyVoiceFile)) await stop();
+  if (needsLegacyVoiceMigration(file, sources.legacyVoiceFile) && !(await stop())) {
+    throw new Error(
+      'could not stop the running daemon to migrate the legacy voice config\nFix: node cli/echan.js daemon stop, then retry'
+    );
+  }
   return migrateLegacyConfig(file, sources);
 }
