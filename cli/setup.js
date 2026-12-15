@@ -1,7 +1,7 @@
 // `echan setup`: records this clone for copied hooks, brings in an existing kyoten-voice config,
 // and checks what each mode needs, with a Fix line for anything missing. It installs nothing.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import {
@@ -12,7 +12,7 @@ import {
 } from '../src/shared/config.js';
 import { isObject } from '../src/shared/motions.js';
 import { settingsPath } from '../src/shared/paths.js';
-import { loadJson, saveJson } from '../src/shared/store.js';
+import { saveJson } from '../src/shared/store.js';
 
 /**
  * @typedef {{ name: string, ok: boolean, detail: string, fix?: string, required?: boolean }} Check
@@ -71,7 +71,19 @@ export function setup(options) {
     if (isObject(existing.tts)) {
       notes.push(`kept ${configFile} (tts already configured; edit it directly)`);
     } else {
-      const legacy = loadJson(options.voiceConfig, null);
+      if (!existsSync(options.voiceConfig)) {
+        throw new Error(`voice config not found: ${options.voiceConfig}`);
+      }
+      /** @type {unknown} */
+      let legacy;
+      try {
+        legacy = JSON.parse(readFileSync(options.voiceConfig, 'utf8'));
+      } catch (error) {
+        throw new Error(`invalid voice config JSON: ${options.voiceConfig}`, { cause: error });
+      }
+      if (!isObject(legacy)) {
+        throw new Error(`voice config must be a JSON object: ${options.voiceConfig}`);
+      }
       const { tts, progress } = extractLegacyVoiceConfig(legacy);
       updateConfig(configFile, (cur) => ({
         ...cur,

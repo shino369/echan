@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
@@ -135,6 +135,41 @@ describe('unified config flags', () => {
     expect(() => setFlag(file, 'bubble', false, { lockTimeoutMs: 40, staleMs: 60_000 })).toThrow(
       'timed out waiting for config lock'
     );
+  });
+
+  test('times out cleanly when the lock path is an unremovable stale directory', () => {
+    const file = configFile();
+    const lock = `${file}.lock`;
+    mkdirSync(lock);
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(lock, old, old);
+    expect(() => setFlag(file, 'progress', true, { lockTimeoutMs: 50, staleMs: 1000 })).toThrow(
+      'timed out waiting for config lock'
+    );
+  });
+
+  test('does not delete a stale lock while another waiter holds the reap lock, and cleans up stale reap locks', () => {
+    const file = configFile();
+    const lock = `${file}.lock`;
+    const reap = `${lock}.reap`;
+    writeFileSync(lock, 'stale');
+    writeFileSync(reap, 'active-reap');
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(lock, old, old);
+
+    // Active reap lock prevents a second waiter from unlinking lockPath.
+    expect(() => setFlag(file, 'progress', true, { lockTimeoutMs: 40, staleMs: 1000 })).toThrow(
+      'timed out waiting for config lock'
+    );
+    expect(existsSync(lock)).toBe(true);
+
+    // Once reap lock itself is stale, the waiter clears it and recovers cleanly.
+    utimesSync(reap, old, old);
+    expect(setFlag(file, 'progress', true, { lockTimeoutMs: 200, staleMs: 1000 }).progress).toBe(
+      true
+    );
+    expect(existsSync(lock)).toBe(false);
+    expect(existsSync(reap)).toBe(false);
   });
 });
 

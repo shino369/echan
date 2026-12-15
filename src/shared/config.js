@@ -29,6 +29,48 @@ function sleepSync(ms) {
 }
 
 /**
+ * Attempts single-winner removal of a stale lock file: acquires a short-lived exclusive `.reap`
+ * lock, re-checks that `lockPath` is still a regular file older than `staleMs`, and only then
+ * unlinks it so a slow waiter can never delete a freshly acquired lock.
+ *
+ * @param {string} lockPath
+ * @param {number} staleMs
+ * @returns {boolean} true if a stale lock was removed
+ */
+function reapStaleLock(lockPath, staleMs) {
+  const reapPath = `${lockPath}.reap`;
+  /** @type {number} */
+  let reapFd;
+  try {
+    reapFd = openSync(reapPath, 'wx', 0o600);
+  } catch {
+    try {
+      if (Date.now() - statSync(reapPath).mtimeMs >= staleMs) {
+        rmSync(reapPath, { force: true });
+      }
+    } catch {
+      /* c8 ignore next 2 -- transient reap lock race */
+    }
+    return false;
+  }
+  try {
+    const st = statSync(lockPath);
+    if (!st.isFile() || Date.now() - st.mtimeMs < staleMs) return false;
+    rmSync(lockPath, { force: true });
+    return true;
+  } catch {
+    /* c8 ignore next 2 -- race: lock disappeared or became unremovable during reap */
+    return false;
+  } finally {
+    try {
+      closeSync(reapFd);
+    } finally {
+      rmSync(reapPath, { force: true });
+    }
+  }
+}
+
+/**
  * Serializes concurrent read-modify-write updates to `<dataDir>/config.json` across the Electron
  * app, CLI commands, and voice CLI via an exclusive lock file with stale-lock recovery.
  *
@@ -52,16 +94,19 @@ export function withConfigLock(file, fn, options = {}) {
       fd = openSync(lockPath, 'wx', 0o600);
     } catch (error) {
       if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
+      let removed = false;
       try {
-        const age = Date.now() - statSync(lockPath).mtimeMs;
-        if (age >= staleMs) {
-          rmSync(lockPath, { force: true });
+        const st = statSync(lockPath);
+        if (Date.now() - st.mtimeMs >= staleMs) {
+          removed = reapStaleLock(lockPath, staleMs);
+        }
+      } catch (statError) {
+        /* c8 ignore next 3 -- race: lock released between openSync and statSync */
+        if (/** @type {NodeJS.ErrnoException} */ (statError).code === 'ENOENT') {
           continue;
         }
-      } catch {
-        /* c8 ignore next 2 -- race: lock released between openSync and statSync */
-        continue;
       }
+      if (removed) continue;
       if (Date.now() >= deadline) {
         throw new Error(`timed out waiting for config lock: ${lockPath}`, { cause: error });
       }

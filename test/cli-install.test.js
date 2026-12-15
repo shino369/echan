@@ -202,6 +202,34 @@ describe('echan setup', () => {
     });
   });
 
+  it('refuses missing, malformed, or non-object --voice-config without writing config.json', () => {
+    const root = fresh();
+    const configFile = path.join(root, 'data', 'config.json');
+    const base = {
+      root,
+      installFile: path.join(root, 'i.json'),
+      configFile,
+      stateFile: path.join(root, 'data', 'state.json'),
+      modelDir: root,
+      has: () => true,
+      resolve: () => fakeElectron(root),
+    };
+
+    const missing = path.join(root, 'typo.json');
+    expect(() => setup({ ...base, voiceConfig: missing })).toThrow(/typo\.json/);
+    expect(existsSync(configFile)).toBe(false);
+
+    const badJson = path.join(root, 'bad.json');
+    writeFileSync(badJson, '{not-json');
+    expect(() => setup({ ...base, voiceConfig: badJson })).toThrow(/bad\.json/);
+    expect(existsSync(configFile)).toBe(false);
+
+    const nonObj = path.join(root, 'arr.json');
+    writeFileSync(nonObj, '[1,2]');
+    expect(() => setup({ ...base, voiceConfig: nonObj })).toThrow(/arr\.json/);
+    expect(existsSync(configFile)).toBe(false);
+  });
+
   it('fails when Node or the dependencies are missing', () => {
     const root = fresh();
     const { checks } = setup({
