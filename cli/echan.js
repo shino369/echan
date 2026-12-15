@@ -16,7 +16,7 @@ import {
   settingsPath,
   socketPath,
 } from '../src/shared/paths.js';
-import { setSwitch } from '../src/shared/settings.js';
+import { setFlag } from '../src/shared/config.js';
 import { startApp } from '../src/daemon/app.js';
 import { install, uninstall } from '../install/index.js';
 import { HARNESSES } from '../install/targets.js';
@@ -311,7 +311,7 @@ async function runVoice(args, deps) {
   }
   if (sub !== 'on' && sub !== 'off') return voiceCli(args, deps);
   const on = sub === 'on';
-  setSwitch(deps.settingsFile ?? settingsPath(), 'voice', on);
+  setFlag(deps.settingsFile ?? settingsPath(), 'voice', on);
   if (on) record(deps);
   else await unlessDown(call(deps, '/v1/stop', { json: {}, daemon: true }));
   deps.out(`voice ${sub}`);
@@ -518,7 +518,7 @@ async function runPackModel(args, deps) {
 async function runAvatar(args, deps) {
   const [sub] = args;
   if (sub !== 'on' && sub !== 'off') throw new UsageError('avatar takes on or off');
-  setSwitch(deps.settingsFile ?? settingsPath(), 'avatar', sub === 'on');
+  setFlag(deps.settingsFile ?? settingsPath(), 'avatar', sub === 'on');
   if (sub === 'off') {
     await unlessDown(call(deps, '/v1/quit', { json: {} }));
     deps.out('avatar off');

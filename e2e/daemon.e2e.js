@@ -129,6 +129,11 @@ test('quitting from the CLI turns the avatar off and closes the app', async () =
   });
   await new Promise((r) => child.on('close', r));
   await closed;
-  const { loadSwitches } = await import('../src/shared/settings.js');
-  expect(loadSwitches(path.join(ctx.home, 'config.json'))).toEqual({ voice: true, avatar: false });
+  const { loadFlags } = await import('../src/shared/config.js');
+  expect(loadFlags(path.join(ctx.home, 'config.json'))).toEqual({
+    avatar: false,
+    voice: true,
+    bubble: true,
+    progress: false,
+  });
 });

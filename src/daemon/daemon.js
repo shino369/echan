@@ -20,7 +20,7 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  * @typedef {import('../voice/config.js').VoiceConfig} VoiceConfig
  * @typedef {import('../voice/hook.js').Job} Job
  * @typedef {{
- *   loadSwitches: () => import('../shared/settings.js').Switches,
+ *   loadSwitches: () => Pick<import('../shared/config.js').Flags, 'voice' | 'avatar'> & Partial<import('../shared/config.js').Flags>,
  *   loadVoiceConfig: () => VoiceConfig,
  *   engineUp: (port: number) => Promise<boolean>,
  *   startEngine?: () => Promise<boolean>,

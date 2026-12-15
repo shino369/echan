@@ -22,7 +22,7 @@ import {
   settingsPath,
   socketPath as appSocketPath,
 } from '../shared/paths.js';
-import { loadSwitches } from '../shared/settings.js';
+import { loadFlags } from '../shared/config.js';
 import { loadConfig } from '../voice/config.js';
 import { speakJob } from '../voice/say.js';
 import { engineUp } from '../voice/voice.js';
@@ -97,7 +97,7 @@ async function main() {
     process.exit(0);
   };
   const daemon = createDaemon({
-    loadSwitches: () => loadSwitches(settingsPath()),
+    loadSwitches: () => loadFlags(settingsPath()),
     loadVoiceConfig: () => loadConfig(VOICE_DIR),
     engineUp,
     startEngine: () => startEngineCli(),

@@ -1,0 +1,268 @@
+import { existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, test } from 'vitest';
+import {
+  FLAGS,
+  FLAG_DEFAULTS,
+  extractLegacyVoiceConfig,
+  loadFlags,
+  loadRawConfig,
+  migrateLegacyConfig,
+  setFlag,
+  updateTtsConfig,
+} from '../src/shared/config.js';
+import { fresh } from './support.js';
+
+const configFile = () => path.join(fresh(), 'config.json');
+
+describe('unified config flags', () => {
+  test('returns safe defaults when config.json does not exist', () => {
+    expect(FLAGS).toEqual(['avatar', 'voice', 'bubble', 'progress']);
+    expect(FLAG_DEFAULTS).toEqual({
+      avatar: false,
+      voice: false,
+      bubble: true,
+      progress: false,
+    });
+    expect(loadFlags(configFile())).toEqual({
+      avatar: false,
+      voice: false,
+      bubble: true,
+      progress: false,
+    });
+  });
+
+  test('only accepts strict booleans and falls back to defaults otherwise', () => {
+    const file = configFile();
+    writeFileSync(file, JSON.stringify({ avatar: true, voice: 'yes', bubble: 'no', progress: 1 }));
+    expect(loadFlags(file)).toEqual({
+      avatar: true,
+      voice: false,
+      bubble: true,
+      progress: false,
+    });
+
+    writeFileSync(file, '[true]');
+    expect(loadFlags(file)).toEqual(FLAG_DEFAULTS);
+  });
+
+  test('setFlag updates one boolean flag and preserves tts and other keys', () => {
+    const file = configFile();
+    writeFileSync(
+      file,
+      JSON.stringify({ avatar: true, tts: { model: 'irodori-tts-v5', voice: 'echan' } })
+    );
+
+    expect(setFlag(file, 'voice', true)).toEqual({
+      avatar: true,
+      voice: true,
+      bubble: true,
+      progress: false,
+    });
+    expect(setFlag(file, 'bubble', false)).toEqual({
+      avatar: true,
+      voice: true,
+      bubble: false,
+      progress: false,
+    });
+    expect(setFlag(file, 'progress', true)).toEqual({
+      avatar: true,
+      voice: true,
+      bubble: false,
+      progress: true,
+    });
+
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+      avatar: true,
+      voice: true,
+      bubble: false,
+      progress: true,
+      tts: { model: 'irodori-tts-v5', voice: 'echan' },
+    });
+  });
+
+  test('setFlag replaces non-object file and rejects invalid flag names or non-booleans', () => {
+    const file = configFile();
+    writeFileSync(file, '"broken"');
+    expect(setFlag(file, 'progress', true)).toEqual({
+      avatar: false,
+      voice: false,
+      bubble: true,
+      progress: true,
+    });
+
+    expect(() => setFlag(file, /** @type {any} */ ('mute'), true)).toThrow('unknown flag "mute"');
+    expect(() => setFlag(file, 'voice', /** @type {any} */ ('on'))).toThrow(
+      'flag "voice" must be a boolean'
+    );
+  });
+
+  test('updateTtsConfig updates tts section without touching top-level boolean flags', () => {
+    const file = configFile();
+    setFlag(file, 'voice', true);
+    setFlag(file, 'progress', true);
+
+    const tts = updateTtsConfig(file, (cur) => ({
+      ...cur,
+      model: 'irodori-tts-v5',
+      voice: 'echan-calm',
+    }));
+    expect(tts).toEqual({ model: 'irodori-tts-v5', voice: 'echan-calm' });
+    expect(loadRawConfig(file)).toEqual({
+      voice: true,
+      progress: true,
+      tts: { model: 'irodori-tts-v5', voice: 'echan-calm' },
+    });
+    expect(loadFlags(file)).toEqual({
+      avatar: false,
+      voice: true,
+      bubble: true,
+      progress: true,
+    });
+  });
+
+  test('recovers from a stale lock file and times out on an active lock', () => {
+    const file = configFile();
+    const lock = `${file}.lock`;
+    writeFileSync(lock, 'stale');
+    const old = new Date(Date.now() - 10_000);
+    utimesSync(lock, old, old);
+
+    expect(setFlag(file, 'progress', true).progress).toBe(true);
+    expect(existsSync(lock)).toBe(false);
+
+    writeFileSync(lock, 'active');
+    expect(() => setFlag(file, 'bubble', false, { lockTimeoutMs: 40, staleMs: 60_000 })).toThrow(
+      'timed out waiting for config lock'
+    );
+  });
+});
+
+describe('extractLegacyVoiceConfig and migrateLegacyConfig', () => {
+  test('extracts boolean or object progress and moves voice settings under tts', () => {
+    expect(
+      extractLegacyVoiceConfig({
+        model: 'irodori-tts-v5',
+        voice: 'echan',
+        progress: { enabled: true, cooldownMs: 2500, maxChars: 120 },
+      })
+    ).toEqual({
+      progress: true,
+      tts: {
+        model: 'irodori-tts-v5',
+        voice: 'echan',
+        progress: { cooldownMs: 2500, maxChars: 120 },
+      },
+    });
+
+    expect(extractLegacyVoiceConfig({ model: 'drama', progress: true })).toEqual({
+      progress: true,
+      tts: { model: 'drama' },
+    });
+
+    expect(extractLegacyVoiceConfig({ progress: { enabled: false } })).toEqual({
+      progress: false,
+      tts: {},
+    });
+
+    expect(extractLegacyVoiceConfig(null)).toEqual({ progress: undefined, tts: {} });
+  });
+
+  test('migrates legacy src/voice/config.json and state.json bubble once, renaming legacy voice file', () => {
+    const dir = fresh();
+    const file = path.join(dir, 'config.json');
+    const legacyVoice = path.join(dir, 'legacy-voice-config.json');
+    const stateFile = path.join(dir, 'state.json');
+
+    writeFileSync(file, JSON.stringify({ voice: true, avatar: true }));
+    writeFileSync(
+      legacyVoice,
+      JSON.stringify({
+        model: 'irodori-tts-v5',
+        voice: 'echan',
+        irodori: { steps: 40 },
+        progress: { enabled: true, cooldownMs: 3000 },
+      })
+    );
+    writeFileSync(
+      stateFile,
+      JSON.stringify({ scale: 1.2, avatar: { ui: { bubble: false, hooks: true } } })
+    );
+
+    const first = migrateLegacyConfig(file, { legacyVoiceFile: legacyVoice, stateFile });
+    expect(first).toEqual({ migratedVoice: true, migratedBubble: true });
+    expect(existsSync(legacyVoice)).toBe(false);
+    expect(existsSync(`${legacyVoice}.migrated`)).toBe(true);
+
+    expect(loadRawConfig(file)).toEqual({
+      voice: true,
+      avatar: true,
+      bubble: false,
+      progress: true,
+      tts: {
+        model: 'irodori-tts-v5',
+        voice: 'echan',
+        irodori: { steps: 40 },
+        progress: { cooldownMs: 3000 },
+      },
+    });
+
+    // Running again is a no-op.
+    expect(migrateLegacyConfig(file, { legacyVoiceFile: legacyVoice, stateFile })).toEqual({
+      migratedVoice: false,
+      migratedBubble: false,
+    });
+  });
+
+  test('does not overwrite existing tts, progress, or bubble in config.json', () => {
+    const dir = fresh();
+    const file = path.join(dir, 'config.json');
+    const legacyVoice = path.join(dir, 'legacy.json');
+    const stateFile = path.join(dir, 'state.json');
+
+    writeFileSync(
+      file,
+      JSON.stringify({
+        voice: false,
+        avatar: true,
+        bubble: true,
+        progress: false,
+        tts: { model: 'drama' },
+      })
+    );
+    writeFileSync(legacyVoice, JSON.stringify({ model: 'irodori-tts-v5', progress: true }));
+    writeFileSync(stateFile, JSON.stringify({ avatar: { ui: { bubble: false } } }));
+
+    expect(migrateLegacyConfig(file, { legacyVoiceFile: legacyVoice, stateFile })).toEqual({
+      migratedVoice: false,
+      migratedBubble: false,
+    });
+    expect(loadRawConfig(file).tts).toEqual({ model: 'drama' });
+    expect(loadFlags(file)).toEqual({ avatar: true, voice: false, bubble: true, progress: false });
+  });
+
+  test('ignores invalid legacy voice/state files and handles object progress without enabled', () => {
+    expect(extractLegacyVoiceConfig({ progress: { cooldownMs: 1000 } })).toEqual({
+      progress: undefined,
+      tts: { progress: { cooldownMs: 1000 } },
+    });
+    expect(extractLegacyVoiceConfig({ progress: 'bad' })).toEqual({
+      progress: undefined,
+      tts: {},
+    });
+
+    const dir = fresh();
+    const file = path.join(dir, 'config.json');
+    const legacyVoice = path.join(dir, 'bad-voice.json');
+    const stateFile = path.join(dir, 'bad-state.json');
+
+    writeFileSync(legacyVoice, '"not-an-object"');
+    writeFileSync(stateFile, JSON.stringify({ avatar: { ui: { hooks: true } } }));
+    expect(migrateLegacyConfig(file, { legacyVoiceFile: legacyVoice, stateFile })).toEqual({
+      migratedVoice: false,
+      migratedBubble: false,
+    });
+    expect(existsSync(legacyVoice)).toBe(true);
+    expect(migrateLegacyConfig(file)).toEqual({ migratedVoice: false, migratedBubble: false });
+  });
+});

@@ -1,5 +1,6 @@
-// Small JSON files in the data folder: state.json and motions.user.json.
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+// Small JSON files in the data folder: config.json, state.json, and motions.user.json.
+import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 /**
@@ -19,9 +20,14 @@ export function loadJson(file, fallback) {
 /** Writes through a temporary file and a rename, so a crash never leaves half a file. */
 export function saveJson(/** @type {string} */ file, /** @type {unknown} */ data) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-  renameSync(tmp, file);
+  const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  try {
+    writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+    renameSync(tmp, file);
+  } catch (error) {
+    rmSync(tmp, { force: true });
+    throw error;
+  }
 }
 
 /**

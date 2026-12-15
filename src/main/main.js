@@ -37,7 +37,7 @@ import {
   statePath,
   userMotionsPath,
 } from '../shared/paths.js';
-import { loadSwitches, setSwitch } from '../shared/settings.js';
+import { loadFlags, setFlag } from '../shared/config.js';
 import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
 import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
@@ -345,14 +345,14 @@ function menuTemplate() {
   const outfits = avatar.options.outfit ?? [];
   const offLook = avatar.looks.includes('user') ? 'user' : avatar.looks.find((l) => l !== 'cursor');
   const followingCursor = avatar.look === 'cursor';
-  const voice = loadSwitches(settingsPath()).voice;
+  const voice = loadFlags(settingsPath()).voice;
   return [
     {
       label: 'Voice',
       type: 'checkbox',
       checked: voice,
       enabled: !voiceBusy,
-      click: () => runVoice([loadSwitches(settingsPath()).voice ? 'off' : 'on']),
+      click: () => runVoice([loadFlags(settingsPath()).voice ? 'off' : 'on']),
     },
     ...voiceSubmenu('Voice model', 'model', voiceMenu.models),
     ...voiceSubmenu('Speaking voice', 'voice', voiceMenu.voices),
@@ -446,7 +446,7 @@ function menuTemplate() {
       // Quitting from the tray turns the avatar off, so the daemon does not start her again.
       label: 'Quit E-chan',
       click: () => {
-        setSwitch(settingsPath(), 'avatar', false);
+        setFlag(settingsPath(), 'avatar', false);
         app.quit();
       },
     },
