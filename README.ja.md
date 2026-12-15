@@ -130,12 +130,15 @@ node cli/echan.js uninstall --scope global
 ```bash
 pnpm plugin add --url shino369/echan --hook echan --skill echan   # or --dir <echan>
 pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
+pnpm plugin run echan fetch                 # the E-chan model (verified against assets.json)
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
 kyoten 自身が各 CLI にフックを接続するため、この構成では `install` は実行を拒否します。プロンプト時の通知は kyoten の `prompt` プラグインイベント経由で行われ、`pnpm plugin run echan <command>` の形式でコマンドを案内します。このイベントに対応していない古いバージョンの kyoten では `hook.json` が拒否されるため、先に kyoten を更新してください。
 
 フックは静かに動作するフェイルオープン設計で、約 60 ms で終了します。スキルはエージェントにアバター操作コマンド（`pnpm plugin run echan <command>` として実行）の使い方を教えます。
+
+プラグインがコピーするのはフックとスキルだけで、アプリ、デーモン、音声エンジンはクローンから動きます。更新するには、クローンで `git pull` と `pnpm install` を実行します。コピーも更新する場合は、`pnpm plugin remove --hook echan --skill echan` の後に `plugin add` の行をもう一度実行してください。
 
 ## Windows での注意点
 

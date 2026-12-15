@@ -164,6 +164,7 @@ clone's), the `cue`, `state`, `text`, and `params` commands, and `cues` and `rig
 ```bash
 pnpm plugin add --url shino369/echan --hook echan --skill echan   # or --dir <echan>
 pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
+pnpm plugin run echan fetch                 # the E-chan model (verified against assets.json)
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
@@ -173,6 +174,10 @@ version older than that event rejects `hook.json`, so update kyoten first.
 
 The hook is silent and fail-open, and returns in about 60 ms. The skill teaches agents the avatar
 commands, run as `pnpm plugin run echan <command>`.
+
+The plugin copies only the hook and the skill; the app, the daemon, and the voice engine run from
+the clone. To update, run `git pull` and `pnpm install` in the clone. To refresh the copies too, run
+`pnpm plugin remove --hook echan --skill echan`, then the `plugin add` line again.
 
 ## Windows notes
 
