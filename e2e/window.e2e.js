@@ -69,6 +69,8 @@ test('dragging moves E-chan without resizing her window', async () => {
   try {
     const before = await app.evaluate(({ BrowserWindow, screen }) => {
       const win = BrowserWindow.getAllWindows()[0];
+      // Hide the window from the gaze timer so only the drag handler polls the fake cursor.
+      /** @type {any} */ (win).isVisible = () => false;
       const state = /** @type {any} */ (globalThis);
       state.__fakeCursor = { x: 400, y: 400 };
       state.__cursorCalls = 0;
@@ -105,6 +107,33 @@ test('dragging moves E-chan without resizing her window', async () => {
       BrowserWindow.getAllWindows()[0].getBounds()
     );
     expect(after).toEqual({ ...before, x: before.x + 10, y: before.y + 10 });
+  } finally {
+    await app.close();
+  }
+});
+
+test('scaling keeps the bottom-right corner fixed at an odd window position', async () => {
+  const { app, page } = await launch({}, ['--force-device-scale-factor=1.5']);
+  try {
+    // At an odd DIP position Electron reports an outward-rounded window size on Windows.
+    const before = await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      win.setBounds({ x: 1001, y: 501, width: 480, height: 760 });
+      return win.getBounds();
+    });
+    expect(before).toMatchObject({ x: 1001, y: 501 });
+    await page.evaluate(() => /** @type {any} */ (window).echanHost.scale(1));
+    await expect
+      .poll(async () =>
+        app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds().width)
+      )
+      .not.toBe(before.width);
+    const after = await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].getBounds()
+    );
+    // Anchored on the known 480x760 size, not on the outward-rounded getBounds() size.
+    expect(after.x).toBe(1001 + 480 - 528);
+    expect(after.y).toBe(501 + 760 - 836);
   } finally {
     await app.close();
   }
