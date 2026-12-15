@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
 import {
@@ -9,6 +9,7 @@ import {
   loadRawConfig,
   migrateLegacyConfig,
   setFlag,
+  updateConfig,
   updateTtsConfig,
 } from '../src/shared/config.js';
 import { fresh } from './support.js';
@@ -170,6 +171,44 @@ describe('unified config flags', () => {
     );
     expect(existsSync(lock)).toBe(false);
     expect(existsSync(reap)).toBe(false);
+  });
+
+  test('never creates the config lock while another process holds the reap mutex', () => {
+    const file = configFile();
+    const lock = `${file}.lock`;
+    const reap = `${lock}.reap`;
+    writeFileSync(reap, 'active-reap');
+
+    expect(() => setFlag(file, 'progress', true, { lockTimeoutMs: 40, staleMs: 60_000 })).toThrow(
+      'timed out waiting for config lock'
+    );
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  test('writes an owner token while holding the lock and removes its own lock on release', () => {
+    const file = configFile();
+    const lock = `${file}.lock`;
+    let owner = '';
+    updateConfig(file, (cur) => {
+      owner = readFileSync(lock, 'utf8');
+      return { ...cur, voice: true };
+    });
+
+    expect(owner).not.toBe('');
+    expect(existsSync(lock)).toBe(false);
+  });
+
+  test('release leaves a lock owned by another process untouched', () => {
+    const file = configFile();
+    const lock = `${file}.lock`;
+    updateConfig(file, (cur) => {
+      // Simulate a stale reaper unlinking our lock and another process acquiring a fresh one.
+      rmSync(lock, { force: true });
+      writeFileSync(lock, 'another-owner');
+      return { ...cur, progress: true };
+    });
+
+    expect(readFileSync(lock, 'utf8')).toBe('another-owner');
   });
 });
 

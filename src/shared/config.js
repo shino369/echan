@@ -1,7 +1,18 @@
 // Single user config at <dataDir>/config.json:
 // - Four independent top-level boolean flags: avatar, voice, bubble, progress
 // - Nested `tts` object for TTS engine, model, speaker voice, style, and progress tuning
-import { closeSync, existsSync, mkdirSync, openSync, renameSync, rmSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from 'node:fs';
 import path from 'node:path';
 import { isObject } from './motions.js';
 import { loadJson, saveJson } from './store.js';
@@ -18,9 +29,11 @@ export const FLAG_DEFAULTS = Object.freeze({
 /** @typedef {(typeof FLAGS)[number]} FlagName */
 /** @typedef {{ avatar: boolean, voice: boolean, bubble: boolean, progress: boolean }} Flags */
 /** @typedef {{ lockTimeoutMs?: number, staleMs?: number }} LockOptions */
+/** @typedef {'acquired' | 'retry' | 'wait'} LockOutcome */
 
 const DEFAULT_LOCK_TIMEOUT_MS = 2000;
 const DEFAULT_STALE_MS = 5000;
+const LOCK_POLL_MS = 15;
 const WAIT_VIEW = new Int32Array(new SharedArrayBuffer(4));
 
 /** @param {number} ms */
@@ -28,51 +41,99 @@ function sleepSync(ms) {
   Atomics.wait(WAIT_VIEW, 0, 0, ms);
 }
 
+/** @returns {string} */
+function newLockToken() {
+  return `${process.pid}-${randomUUID()}`;
+}
+
 /**
- * Attempts single-winner removal of a stale lock file: acquires a short-lived exclusive `.reap`
- * lock, re-checks that `lockPath` is still a regular file older than `staleMs`, and only then
- * unlinks it so a slow waiter can never delete a freshly acquired lock.
+ * Atomically creates `filePath` and writes its owner token. Returns false when it already exists.
  *
+ * @param {string} filePath
+ * @param {string} token
+ * @returns {boolean}
+ */
+function createLockFile(filePath, token) {
+  /** @type {number} */
+  let fd;
+  try {
+    fd = openSync(filePath, 'wx', 0o600);
+  } catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') return false;
+    /* c8 ignore next -- non-EEXIST open errors propagate to the caller */
+    throw error;
+  }
+  try {
+    writeSync(fd, token);
+    return true;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * @param {string} filePath
+ * @returns {string | null}
+ */
+function readLockOwner(filePath) {
+  try {
+    return readFileSync(filePath, 'utf8');
+  } catch {
+    /* c8 ignore next 2 -- race: lock removed between listing and reading */
+    return null;
+  }
+}
+
+/**
+ * Runs `fn` while holding the short-lived `<lockPath>.reap` mutex that serializes every create,
+ * inspect, and unlink of `lockPath`, so a stale-lock reaper can never interleave with a fresh
+ * acquisition or release. Returns `null` if the mutex is still held at `deadline`.
+ *
+ * @template T
  * @param {string} lockPath
  * @param {number} staleMs
- * @returns {boolean} true if a stale lock was removed
+ * @param {number} deadline
+ * @param {() => T} fn
+ * @returns {T | null}
  */
-function reapStaleLock(lockPath, staleMs) {
+function withReapMutex(lockPath, staleMs, deadline, fn) {
   const reapPath = `${lockPath}.reap`;
-  /** @type {number} */
-  let reapFd;
-  try {
-    reapFd = openSync(reapPath, 'wx', 0o600);
-  } catch {
+  const reapToken = newLockToken();
+  while (!createLockFile(reapPath, reapToken)) {
+    let retry = false;
     try {
-      if (Date.now() - statSync(reapPath).mtimeMs >= staleMs) {
+      const st = statSync(reapPath);
+      if (st.isFile() && Date.now() - st.mtimeMs >= staleMs) {
+        rmSync(reapPath, { force: true });
+        retry = true;
+      }
+    } catch (error) {
+      /* c8 ignore next 3 -- race: reap lock removed between create and stat */
+      if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') retry = true;
+    }
+    if (retry) continue;
+    if (Date.now() >= deadline) return null;
+    sleepSync(LOCK_POLL_MS);
+  }
+  try {
+    return fn();
+  } finally {
+    /* c8 ignore next 5 -- race: reap lock replaced or unremovable while held */
+    try {
+      if (readLockOwner(reapPath) === reapToken) {
         rmSync(reapPath, { force: true });
       }
     } catch {
-      /* c8 ignore next 2 -- transient reap lock race */
-    }
-    return false;
-  }
-  try {
-    const st = statSync(lockPath);
-    if (!st.isFile() || Date.now() - st.mtimeMs < staleMs) return false;
-    rmSync(lockPath, { force: true });
-    return true;
-  } catch {
-    /* c8 ignore next 2 -- race: lock disappeared or became unremovable during reap */
-    return false;
-  } finally {
-    try {
-      closeSync(reapFd);
-    } finally {
-      rmSync(reapPath, { force: true });
+      /* uncovered: next waiter clears a stale reap lock */
     }
   }
 }
 
 /**
  * Serializes concurrent read-modify-write updates to `<dataDir>/config.json` across the Electron
- * app, CLI commands, and voice CLI via an exclusive lock file with stale-lock recovery.
+ * app, CLI commands, and voice CLI via an exclusive owner-token lock file with stale-lock
+ * recovery. Every create, stale check/unlink, and release happens under the `.reap` mutex so a
+ * reaper can never unlink a freshly acquired lock, and release only unlinks the lock it owns.
  *
  * @template T
  * @param {string} file
@@ -84,44 +145,52 @@ export function withConfigLock(file, fn, options = {}) {
   const timeoutMs = options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
   const lockPath = `${file}.lock`;
+  const token = newLockToken();
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   const deadline = Date.now() + timeoutMs;
-  /** @type {number | null} */
-  let fd = null;
+  /** @type {LockOutcome} */
+  let outcome = 'wait';
 
-  while (fd === null) {
-    try {
-      fd = openSync(lockPath, 'wx', 0o600);
-    } catch (error) {
-      if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EEXIST') throw error;
-      let removed = false;
+  while (outcome !== 'acquired') {
+    const result = withReapMutex(lockPath, staleMs, deadline, () => {
+      if (createLockFile(lockPath, token)) return /** @type {LockOutcome} */ ('acquired');
       try {
         const st = statSync(lockPath);
-        if (Date.now() - st.mtimeMs >= staleMs) {
-          removed = reapStaleLock(lockPath, staleMs);
+        if (st.isFile() && Date.now() - st.mtimeMs >= staleMs) {
+          rmSync(lockPath, { force: true });
+          return /** @type {LockOutcome} */ ('retry');
         }
-      } catch (statError) {
-        /* c8 ignore next 3 -- race: lock released between openSync and statSync */
-        if (/** @type {NodeJS.ErrnoException} */ (statError).code === 'ENOENT') {
-          continue;
+      } catch (error) {
+        /* c8 ignore next 4 -- race: lock disappeared or became unremovable between create and stat */
+        if (/** @type {NodeJS.ErrnoException} */ (error).code === 'ENOENT') {
+          return /** @type {LockOutcome} */ ('retry');
         }
       }
-      if (removed) continue;
-      if (Date.now() >= deadline) {
-        throw new Error(`timed out waiting for config lock: ${lockPath}`, { cause: error });
-      }
-      sleepSync(15);
+      return /** @type {LockOutcome} */ ('wait');
+    });
+    if (result === null) break;
+    outcome = result;
+    if (outcome === 'wait') {
+      if (Date.now() >= deadline) break;
+      sleepSync(LOCK_POLL_MS);
     }
+  }
+  if (outcome !== 'acquired') {
+    throw new Error(`timed out waiting for config lock: ${lockPath}`);
   }
 
   try {
     return fn();
   } finally {
-    try {
-      closeSync(fd);
-    } finally {
-      rmSync(lockPath, { force: true });
-    }
+    withReapMutex(lockPath, staleMs, Date.now() + timeoutMs, () => {
+      try {
+        if (readLockOwner(lockPath) === token) {
+          rmSync(lockPath, { force: true });
+        }
+      } catch {
+        /* c8 ignore next 2 -- an unremovable lock is stale-reaped by the next waiter */
+      }
+    });
   }
 }
 
