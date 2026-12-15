@@ -5,6 +5,10 @@ import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
 import { launch } from './helpers.js';
 
+const VERSION = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+).version;
+
 test.describe.configure({ mode: 'serial' });
 
 /** @type {Awaited<ReturnType<typeof launch>>} */
@@ -48,7 +52,7 @@ function firstPixel(png) {
 }
 
 test('answers health, cues, and rig over the socket', async () => {
-  expect((await get('/v1/health')).json).toMatchObject({ ok: true, version: '0.1.0' });
+  expect((await get('/v1/health')).json).toMatchObject({ ok: true, version: VERSION });
   const cues = (await get('/v1/cues')).json.cues.map((/** @type {any} */ c) => c.name);
   expect(cues).toEqual(expect.arrayContaining(['idle', 'teasing', 'pat', 'proud']));
   const rig = (await get('/v1/rig')).json;

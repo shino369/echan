@@ -1,6 +1,6 @@
 {
   "name": "echan",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "E-chan Live2D desktop avatar that agents can control",
   "type": "module",
