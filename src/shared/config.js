@@ -14,6 +14,7 @@ import {
   writeSync,
 } from 'node:fs';
 import path from 'node:path';
+import { stopDaemon } from './client.js';
 import { isObject } from './motions.js';
 import { loadJson, saveJson } from './store.js';
 
@@ -358,4 +359,37 @@ export function migrateLegacyConfig(file, { legacyVoiceFile, stateFile } = {}) {
     }
     return { migratedVoice, migratedBubble };
   });
+}
+
+/**
+ * Whether `legacyVoiceFile` still needs its one-shot import into `file`: a valid legacy voice
+ * object exists and `file` has no `tts` object yet.
+ *
+ * @param {string} file
+ * @param {string} [legacyVoiceFile]
+ * @returns {boolean}
+ */
+export function needsLegacyVoiceMigration(file, legacyVoiceFile) {
+  if (!legacyVoiceFile || !existsSync(legacyVoiceFile)) return false;
+  return !isObject(loadRawConfig(file).tts) && isObject(loadJson(legacyVoiceFile, null));
+}
+
+/**
+ * Imports legacy config only after confirming no running daemon still needs the legacy voice
+ * file: an older daemon reads `src/voice/config.json`, so renaming it under a live daemon makes
+ * that daemon fall back to defaults. When `stop` returns false (the daemon did not stop in
+ * time), the legacy file is left in place and the result is `deferred: true`, so the next entry
+ * point sees the same pending migration and retries it.
+ *
+ * @param {string} file
+ * @param {{ legacyVoiceFile?: string, stateFile?: string }} [sources]
+ * @param {{ stop?: () => Promise<boolean> }} [options]
+ * @returns {Promise<{ migratedVoice: boolean, migratedBubble: boolean, deferred: boolean }>}
+ */
+export async function migrateLegacyConfigSafely(file, sources = {}, options = {}) {
+  if (needsLegacyVoiceMigration(file, sources.legacyVoiceFile)) {
+    const stop = options.stop ?? stopDaemon;
+    if (!(await stop())) return { migratedVoice: false, migratedBubble: false, deferred: true };
+  }
+  return { ...migrateLegacyConfig(file, sources), deferred: false };
 }

@@ -37,7 +37,7 @@ import {
   statePath,
   userMotionsPath,
 } from '../shared/paths.js';
-import { loadFlags, migrateLegacyConfig, setFlag } from '../shared/config.js';
+import { loadFlags, migrateLegacyConfigSafely, setFlag } from '../shared/config.js';
 import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
 import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
@@ -83,10 +83,13 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
  */
 
 const VOICE_DIR = process.env.ECHAN_VOICE_DIR ?? path.join(SRC_DIR, 'voice');
-migrateLegacyConfig(settingsPath(), {
+const migrated = await migrateLegacyConfigSafely(settingsPath(), {
   legacyVoiceFile: path.join(VOICE_DIR, 'config.json'),
   stateFile: statePath(),
 });
+if (migrated.deferred) {
+  console.error('E-chan: kept the legacy voice config because the running daemon did not stop');
+}
 
 /** @type {Store} */
 const store = {

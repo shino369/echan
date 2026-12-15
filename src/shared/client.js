@@ -1,5 +1,6 @@
 // The CLI side of the control endpoint.
 import http from 'node:http';
+import { daemonSocketPath, dataDir, readAuthToken } from './paths.js';
 
 /** The app is not running (no socket or nobody listening). */
 export class NotRunningError extends Error {}
@@ -72,4 +73,53 @@ export function request({
       });
     } else req.end(body);
   });
+}
+
+/** @param {number} ms */
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Identifies the daemon answering on this data folder's socket by its pid and asks that instance
+ * to exit (`POST /v1/exit`), waiting until it stops answering. A replacement daemon with a
+ * different pid is left running. Used before one-shot config migration so an older daemon still
+ * reading the retired legacy voice config cannot keep speaking with fallback defaults; the next
+ * hook starts the current code. Retries with a short poll until `timeoutMs`.
+ *
+ * @param {{ env?: NodeJS.ProcessEnv, platform?: NodeJS.Platform, home?: string }} [ctx]
+ * @param {{ timeoutMs?: number, pollMs?: number }} [options]
+ * @returns {Promise<boolean>} true once no daemon with the original pid answers (none was
+ *   running, it exited, or a different-pid replacement took over); false if it did not stop in
+ *   time
+ */
+export async function stopDaemon(ctx = {}, options = {}) {
+  const deadline = Date.now() + (options.timeoutMs ?? 5000);
+  const pollMs = options.pollMs ?? 50;
+  const token = readAuthToken(dataDir(ctx));
+  const socketPath = daemonSocketPath({ ...ctx, token });
+  /** @type {number | null} */
+  let targetPid = null;
+  while (Date.now() <= deadline) {
+    try {
+      const status = await request({ socketPath, path: '/v1/status', token, timeoutMs: 1000 });
+      if (status.status === 200) {
+        const pid = /** @type {{ pid?: unknown } | undefined} */ (status.json)?.pid;
+        if (typeof pid !== 'number') return false;
+        if (targetPid !== null && pid !== targetPid) return true;
+        targetPid = pid;
+        const exit = await request({
+          socketPath,
+          path: '/v1/exit',
+          method: 'POST',
+          json: { pid },
+          token,
+          timeoutMs: 1000,
+        });
+        if (exit.status === 409) return true;
+      }
+    } catch (error) {
+      if (error instanceof NotRunningError) return true;
+    }
+    await sleep(pollMs);
+  }
+  return false;
 }

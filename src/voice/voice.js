@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { migrateLegacyConfig, updateTtsConfig } from '../shared/config.js';
+import { migrateLegacyConfigSafely, updateTtsConfig } from '../shared/config.js';
 import { isObject } from '../shared/motions.js';
 import { settingsPath, statePath } from '../shared/paths.js';
 import {
@@ -1127,10 +1127,15 @@ async function main() {
     rest = argv;
   }
   const configFile = settingsPath();
-  migrateLegacyConfig(configFile, {
+  const migrated = await migrateLegacyConfigSafely(configFile, {
     legacyVoiceFile: path.join(DIR, 'config.json'),
     stateFile: statePath(),
   });
+  if (migrated.deferred) {
+    throw new Error(
+      `could not stop the running daemon to migrate ${path.join(DIR, 'config.json')}\nFix: node cli/echan.js daemon stop, then retry`
+    );
+  }
   let config = loadConfig(configFile, { voiceDir: DIR });
   if (command === 'model') {
     const opts = parseModelOptions(rest, { allowPositionalModel: true });

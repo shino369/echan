@@ -23,7 +23,7 @@ import {
   socketPath as appSocketPath,
   statePath,
 } from '../shared/paths.js';
-import { loadFlags, migrateLegacyConfig } from '../shared/config.js';
+import { loadFlags, migrateLegacyConfigSafely } from '../shared/config.js';
 import { loadConfig } from '../voice/config.js';
 import { speakJob } from '../voice/say.js';
 import { engineUp } from '../voice/voice.js';
@@ -98,10 +98,13 @@ async function main() {
     process.exit(0);
   };
   const configFile = settingsPath();
-  migrateLegacyConfig(configFile, {
+  const migrated = await migrateLegacyConfigSafely(configFile, {
     legacyVoiceFile: path.join(VOICE_DIR, 'config.json'),
     stateFile: statePath(),
   });
+  if (migrated.deferred) {
+    throw new Error('could not stop the running daemon to migrate the legacy voice config');
+  }
   const daemon = createDaemon({
     loadSwitches: () => loadFlags(configFile),
     loadVoiceConfig: () => loadConfig(configFile, { voiceDir: VOICE_DIR }),

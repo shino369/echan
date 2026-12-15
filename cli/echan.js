@@ -448,7 +448,7 @@ async function runSetup(args, deps) {
   const { values } = parseArgs({ args, options: { 'voice-config': { type: 'string' } } });
   const root = deps.root ?? ROOT;
   const configFile = deps.settingsFile ?? settingsPath();
-  const { checks, notes } = setup({
+  const { checks, notes } = await setup({
     root,
     installFile: deps.installFile ?? installPath(),
     configFile,

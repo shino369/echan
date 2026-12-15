@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { settingsPath, statePath } from '../shared/paths.js';
-import { migrateLegacyConfig } from '../shared/config.js';
+import { migrateLegacyConfigSafely } from '../shared/config.js';
 import { IRODORI_DEFAULTS, irodoriVersion, loadConfig } from './config.js';
 import { claimGeneration, isCurrentGeneration, stopRecorded } from './proc.js';
 import { needsSpoken, spokenParts } from './spoken.js';
@@ -843,10 +843,15 @@ async function main() {
   const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
   fs.rmSync(jobFile, { force: true });
   const configFile = settingsPath();
-  migrateLegacyConfig(configFile, {
+  const migrated = await migrateLegacyConfigSafely(configFile, {
     legacyVoiceFile: path.join(DIR, 'config.json'),
     stateFile: statePath(),
   });
+  if (migrated.deferred) {
+    throw new Error(
+      `could not stop the running daemon to migrate ${path.join(DIR, 'config.json')}`
+    );
+  }
   const config = loadConfig(configFile, { voiceDir: DIR });
   const pidFile = path.join(STATE_DIR, 'say.pid');
   fs.mkdirSync(STATE_DIR, { recursive: true });

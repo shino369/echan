@@ -7,7 +7,7 @@ import path from 'node:path';
 import {
   extractLegacyVoiceConfig,
   loadRawConfig,
-  migrateLegacyConfig,
+  migrateLegacyConfigSafely,
   updateConfig,
 } from '../src/shared/config.js';
 import { isObject } from '../src/shared/motions.js';
@@ -19,7 +19,7 @@ import { saveJson } from '../src/shared/store.js';
  * @typedef {{
  *   root: string, installFile: string, modelDir: string, configFile?: string, stateFile?: string,
  *   voiceConfig?: string, nodeVersion?: string, has?: (cmd: string, flag?: string) => boolean,
- *   resolve?: (id: string) => string, speech?: () => string,
+ *   resolve?: (id: string) => string, speech?: () => string, stopDaemon?: () => Promise<boolean>,
  * }} SetupOptions
  */
 
@@ -39,8 +39,8 @@ export const recordClone = (installFile, clone) => saveJson(installFile, { schem
 const runs = (cmd, flag = '-version') =>
   spawnSync(cmd, [flag], { stdio: 'ignore', windowsHide: true }).status === 0;
 
-/** @param {SetupOptions} options @returns {{ checks: Check[], notes: string[] }} */
-export function setup(options) {
+/** @param {SetupOptions} options @returns {Promise<{ checks: Check[], notes: string[], migratedVoice: boolean }>} */
+export async function setup(options) {
   const has = options.has ?? runs;
   const resolve = options.resolve ?? createRequire(import.meta.url).resolve;
   /** @type {string[]} */
@@ -61,7 +61,16 @@ export function setup(options) {
   const configFile = options.configFile ?? settingsPath();
   const stateFile = options.stateFile ?? path.join(path.dirname(configFile), 'state.json');
   const legacyVoice = path.join(options.root, 'src', 'voice', 'config.json');
-  const migrated = migrateLegacyConfig(configFile, { legacyVoiceFile: legacyVoice, stateFile });
+  const migrated = await migrateLegacyConfigSafely(
+    configFile,
+    { legacyVoiceFile: legacyVoice, stateFile },
+    { stop: options.stopDaemon }
+  );
+  if (migrated.deferred) {
+    throw new Error(
+      `daemon is still running; cannot migrate ${legacyVoice}\nFix: node cli/echan.js daemon stop, then retry setup`
+    );
+  }
   if (migrated.migratedVoice) {
     notes.push(`migrated ${legacyVoice} into ${configFile} (renamed legacy file to .migrated)`);
   }
@@ -140,5 +149,5 @@ export function setup(options) {
       fix: 'brew install ffmpeg (macOS) or winget install Gyan.FFmpeg (Windows)',
     },
   ];
-  return { checks, notes };
+  return { checks, notes, migratedVoice: migrated.migratedVoice };
 }
