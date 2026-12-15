@@ -1,5 +1,5 @@
 /**
- * Pick one Drama style tag per request (design §5.1).
+ * Pick one Drama style tag per request (docs/voice.md §1.3).
  *
  * Taggers, in the user's order of preference: "jev" (TypeSafe Jev, needs a key;
  * without one the agent is used), "agent" (the harness's own low-tier model,

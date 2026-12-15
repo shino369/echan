@@ -1,5 +1,5 @@
 /**
- * The plugin's settings: built-in defaults (design §7), overridden by config.json
+ * The plugin's settings: built-in defaults (docs/voice.md §6), overridden by config.json
  * in the plugin folder. Paths starting with ~ are under the home folder; other
  * relative paths are under the plugin folder.
  */
@@ -231,7 +231,7 @@ export const DEFAULTS = {
   synthTimeoutMs: 45000,
   verifyTakes: true,
   /**
-   * ASR model the engine also loads to check each take for lost words (design §6):
+   * ASR model the engine also loads to check each take for lost words (docs/voice.md §6.3):
    * `qwen3-asr-0.6b` or `cohere-transcribe-2.0` (any `speech models` name passes
    * through); null or false: off, so takes play without waiting for the check.
    * A check that takes longer than asrTimeoutMs gives no answer, and the take plays.
@@ -247,7 +247,7 @@ export const DEFAULTS = {
    * spoken Japanese by the harness's low-tier LLM (Haiku / Luna / Hydrogen).
    */
   jev: true,
-  /** Long replies (design §5.4): "summary" (one call), "chunks" (1-2 sentences per part), or "full" (read as shaped). */
+  /** Long replies (docs/voice.md §1.3): "summary" (one call), "chunks" (1-2 sentences per part), or "full" (read as shaped). */
   speak: 'summary',
   spoken: {
     /** "agent" (follows harness), "agy" (Antigravity CLI stream-json), or "local" (llama-server). */

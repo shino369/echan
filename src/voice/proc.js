@@ -1,6 +1,6 @@
 /**
  * Process checks before any kill and playback generation fencing: a recorded
- * pid is killed only when it is still the process we started (design §4, §9),
+ * pid is killed only when it is still the process we started (docs/voice.md §1.2),
  * and a generation token prevents racing say.js instances from overlapping.
  */
 import { spawnSync } from 'node:child_process';

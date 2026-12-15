@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
- * Speak one reply (design §6): tag the requests, pack same-tag neighbours
+ * Speak one reply (docs/voice.md §1.1): tag the requests, pack same-tag neighbours
  * safely, make each take with the engine, verify and polish it, and play it.
  * One playback at a time: a new say.js claims a new generation token and stops
  * the previous one first, so the newest reply always wins without overlaps.
  *
  * Usage: node say.js <job.json>   ({ requests: string[], reply?: string, harness: string })
- * With `reply` and a long reply, the spoken version is said instead (design §5.4).
+ * With `reply` and a long reply, the spoken version is said instead (docs/voice.md §1.3).
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -97,7 +97,7 @@ const SENTENCE_END = /[。！？!?…、，」』）)】]$/;
 const ended = (text) => (SENTENCE_END.test(text) ? text : `${text}。`);
 
 /**
- * Join short requests to a neighbour (design §5.2): a short take plays before
+ * Join short requests to a neighbour (docs/voice.md §1.3): a short take plays before
  * the next one is made, so each short request left alone leaves a pause. Only
  * requests with the same tag (or none) are joined, so no take changes tone
  * midway, and every sentence ends with a stop (a dropped ♡ leaves none).
@@ -485,7 +485,7 @@ export async function speakAll(requests, deps) {
 }
 
 /**
- * Speak the parts of a spoken version (design §5.4) in order, each once it is
+ * Speak the parts of a spoken version (docs/voice.md §1.3) in order, each once it is
  * written; a request with no tag uses `fallback(text)` (the rules).
  *
  * @param {Promise<import('./spoken.js').Part>[]} parts

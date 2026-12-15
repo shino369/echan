@@ -7,7 +7,7 @@ export default defineConfig({
       provider: 'v8',
       // Electron main and renderer glue run under e2e (Playwright); unit coverage measures the
       // pure modules and the CLI. src/voice (ported kyoten-voice) joins the gate module by module
-      // as the daemon takes it over (design §11, P2-P3).
+      // as the daemon takes it over.
       include: [
         'src/shared/**/*.js',
         'src/tools/**/*.js',

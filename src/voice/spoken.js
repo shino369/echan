@@ -1,5 +1,5 @@
 /**
- * The spoken version of a long reply (design §5.4): a cheap model says the
+ * The spoken version of a long reply (docs/voice.md §1.3): a cheap model says the
  * reply in a few tagged sentences, either once for the whole reply ("summary")
  * or part by part ("chunks", each call made while the part before it plays).
  *

@@ -1,5 +1,5 @@
 /**
- * Shape an agent reply into the requests the TTS engine speaks (design §5, §5.2, §5.3).
+ * Shape an agent reply into the requests the TTS engine speaks (docs/voice.md §1.3).
  *
  * Pure functions: no I/O, so the Stop hook can call them inside its time limit.
  */

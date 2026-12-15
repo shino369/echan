@@ -1,7 +1,7 @@
 // The layer mixer: turns protocol ops and per-frame inputs (cursor, speech) into what the player
 // needs each frame. Pure, so the whole control model is unit-tested without WebGL.
 //
-// Layers, low to high (docs/design.md §7):
+// Layers, low to high (docs/avatar.md §5):
 //   1 states       base values (setParameter), persistent
 //   2 cue overlay  overrides, faded in and out with the cue (and crossfaded when replaced)
 //   4 speech       mouth overrides while audio plays
