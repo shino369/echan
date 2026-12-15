@@ -47,6 +47,20 @@ node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 
 <a id="bring-your-own-model-and-voice"></a>
 
+## 常用指令
+
+以下的 `echan` 在 clone 中代表 `node cli/echan.js`，在 kyoten 工作區中代表 `pnpm plugin run echan`。
+
+| 想做的事                 | 執行的指令                                                                                                |
+| ------------------------ | --------------------------------------------------------------------------------------------------------- |
+| 開啟或關閉語音與桌面角色 | `echan voice on` / `voice off`、`echan avatar on` / `avatar off`                                          |
+| 查看正在執行的項目       | `echan voice status`（引擎）、`echan ping`（應用程式）、`echan daemon status`                             |
+| 暫時讓她安靜             | `echan ui mute=on`、`ui hooks=off`、`ui bubble=off`（`=on` 即可復原）                                     |
+| 列出所有指令             | `echan help`；語音指令：`echan voice help`                                                                |
+| 列出動作、狀態與參數     | `echan cues`、`echan rig`                                                                                 |
+| 更新                     | 在 clone 中執行 `git pull` 與 `pnpm install`（更新技能與外掛的複本，請見下方代理程式 CLI 與 kyoten 章節） |
+| 從代理程式 CLI 移除      | `echan uninstall --scope global`（或 `project`）；kyoten：`pnpm plugin remove --hook echan --skill echan` |
+
 ## 匯入自訂模型與語音
 
 你可以不執行 `fetch`，改為匯入任意 [live2d-from-image](https://github.com/shino369/live2d-from-image) 產生的單檔 WebGL 預覽器：
@@ -120,6 +134,8 @@ node cli/echan.js uninstall --scope global
 | dsh         | 透過你的 Claude hooks 橋接器                  | 同左                                                          |
 
 `install` 在修改任何檔案前都會先建立備份（`<file>.echan-backup-<time>`），遇到無效的 JSON 檔案會保持原樣不修改，而 `uninstall` 只會移除 echan 自己的設定項目與技能複本。
+
+安裝的 hook 會從 clone 執行 `hooks/echan/hook.js`，因此在 clone 中執行 `git pull` 與 `pnpm install` 即可更新。技能是複本，若要更新請再次執行 `install`。
 
 在 [kyoten](https://github.com/shino369/kyoten) 工作區（含有 `.kyoten/` 資料夾的目錄）中，請改以 kyoten 外掛的方式加入 echan（見下節）：`install` 會先顯示警告，僅在確認或加上 `--yes` 時才會安裝於該處。
 

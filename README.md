@@ -62,6 +62,20 @@ node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 and SHA-256 against [assets.json](assets.json). The model is for personal, non-commercial local use
 only; see [LICENSE](LICENSE).
 
+## Everyday commands
+
+`echan` below is `node cli/echan.js` in the clone, or `pnpm plugin run echan` in a kyoten workspace.
+
+| To                                  | Run                                                                                                                  |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Turn voice or the avatar on and off | `echan voice on` / `voice off`, `echan avatar on` / `avatar off`                                                     |
+| See what is running                 | `echan voice status` (engine), `echan ping` (app), `echan daemon status`                                             |
+| Quiet her for a while               | `echan ui mute=on`, `ui hooks=off`, `ui bubble=off` (`=on` undoes)                                                   |
+| List every command                  | `echan help`; voice commands: `echan voice help`                                                                     |
+| List her cues, states, parameters   | `echan cues`, `echan rig`                                                                                            |
+| Update                              | `git pull` and `pnpm install` in the clone (to refresh the skill and plugin copies, see Agent CLIs and kyoten below) |
+| Remove from the agent CLIs          | `echan uninstall --scope global` (or `project`); kyoten: `pnpm plugin remove --hook echan --skill echan`             |
+
 ## Bring your own model and voice
 
 Import any [live2d-from-image](https://github.com/shino369/live2d-from-image) single-file WebGL
@@ -149,6 +163,9 @@ node cli/echan.js uninstall --scope global
 
 Every file `install` edits is backed up first (`<file>.echan-backup-<time>`), invalid JSON is left
 untouched, and `uninstall` removes only echan's own entries and skill copy.
+
+The installed hooks run `hooks/echan/hook.js` from the clone, so `git pull` and `pnpm install` in
+the clone update them. The skill is a copy: run `install` again to refresh it.
 
 In a [kyoten](https://github.com/shino369/kyoten) workspace (a folder with `.kyoten/`), add echan
 as a kyoten plugin instead (below):

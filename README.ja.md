@@ -47,6 +47,20 @@ node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 
 <a id="bring-your-own-model-and-voice"></a>
 
+## よく使うコマンド
+
+以下の `echan` は、クローン内では `node cli/echan.js`、kyoten ワークスペースでは `pnpm plugin run echan` を指します。
+
+| やりたいこと                       | 実行するコマンド                                                                                                         |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| 音声やアバターをオン・オフする     | `echan voice on` / `voice off`、`echan avatar on` / `avatar off`                                                         |
+| 動いているものを確認する           | `echan voice status`（エンジン）、`echan ping`（アプリ）、`echan daemon status`                                          |
+| しばらく静かにさせる               | `echan ui mute=on`、`ui hooks=off`、`ui bubble=off`（`=on` で元に戻る）                                                  |
+| すべてのコマンドを一覧する         | `echan help`、音声のコマンドは `echan voice help`                                                                        |
+| キュー、状態、パラメータを一覧する | `echan cues`、`echan rig`                                                                                                |
+| 更新する                           | クローンで `git pull` と `pnpm install`（スキルとプラグインのコピーの更新は、下のエージェント CLI と kyoten の節を参照） |
+| エージェント CLI から外す          | `echan uninstall --scope global`（または `project`）、kyoten では `pnpm plugin remove --hook echan --skill echan`        |
+
 ## 独自のモデルと音声を使う
 
 `fetch` を実行する代わりに、[live2d-from-image](https://github.com/shino369/live2d-from-image) で作成した任意の単一ファイル WebGL ビューアーをインポートできます。
@@ -120,6 +134,8 @@ node cli/echan.js uninstall --scope global
 | dsh         | Claude フックブリッジ経由                     | 同上                                                           |
 
 `install` が編集するファイルはすべて事前にバックアップされ（`<file>.echan-backup-<time>`）、不正な JSON はそのまま残されます。また、`uninstall` は echan 自身の設定項目とスキルのコピーのみを削除します。
+
+インストールされたフックはクローンの `hooks/echan/hook.js` を実行するため、クローンで `git pull` と `pnpm install` を実行すれば更新されます。スキルはコピーなので、更新するには `install` をもう一度実行してください。
 
 [kyoten](https://github.com/shino369/kyoten) ワークスペース（`.kyoten/` があるフォルダー）では、代わりに kyoten プラグインとして echan を追加してください（後述）。`install` はまず警告を出し、確認するか `--yes` を指定した場合のみインストールを実行します。
 
