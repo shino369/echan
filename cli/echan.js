@@ -49,12 +49,14 @@ Queries
   snapshot <out.png> [--scale <0.1..1>]   Save a transparent PNG of her current pose
   ping                            Exit 0 when the app is running
 
-Voice and avatar (each on or off: four modes; on also records this clone for hooks copied
-out of it, such as the kyoten plugin)
+Voice and avatar (single config.json in the data folder; on also records this clone for hooks
+copied out of it, such as the kyoten plugin)
   voice on                        Turn voice on and start the engine
   voice off                       Turn voice off, stop speaking, and stop the engine
   voice <command…>                Any engine command: status, stop, model, voice, asr, test,
                                   make, import (echan voice help prints their usage)
+  bubble on|off                   Show or hide the speech bubble (also controls bubble fallback)
+  progress on|off                 Speak or show mid-task progress notes on PostToolUse
   avatar on|off                   Show E-chan on the desktop (starts the app), or quit her
   daemon status|stop              The background process that speaks: show it, or stop it
 
@@ -517,6 +519,26 @@ async function runPackModel(args, deps) {
 }
 
 /** @param {string[]} args @param {Deps} deps */
+async function runBubble(args, deps) {
+  const [sub] = args;
+  if (sub !== 'on' && sub !== 'off') throw new UsageError('bubble takes on or off');
+  const on = sub === 'on';
+  setFlag(deps.settingsFile ?? settingsPath(), 'bubble', on);
+  await unlessDown(call(deps, '/v1/command', { json: { op: 'ui', bubble: on } }));
+  deps.out(`bubble ${sub}`);
+  return 0;
+}
+
+/** @param {string[]} args @param {Deps} deps */
+async function runProgress(args, deps) {
+  const [sub] = args;
+  if (sub !== 'on' && sub !== 'off') throw new UsageError('progress takes on or off');
+  setFlag(deps.settingsFile ?? settingsPath(), 'progress', sub === 'on');
+  deps.out(`progress ${sub}`);
+  return 0;
+}
+
+/** @param {string[]} args @param {Deps} deps */
 async function runAvatar(args, deps) {
   const [sub] = args;
   if (sub !== 'on' && sub !== 'off') throw new UsageError('avatar takes on or off');
@@ -617,6 +639,8 @@ export async function main(argv, deps = { out: console.log, err: console.error }
     ...QUERIES,
     import: runImport,
     avatar: runAvatar,
+    bubble: runBubble,
+    progress: runProgress,
     install: (args, d) => runInstall(args, d, 'install'),
     uninstall: (args, d) => runInstall(args, d, 'uninstall'),
     setup: runSetup,

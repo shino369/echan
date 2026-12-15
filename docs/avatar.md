@@ -98,8 +98,9 @@ artwork and is never committed.
 - The line is typed out (at most 60 ms a character, done within 1.5 s) and then hidden.
 - `{"text":"…","for":4}` (CLI `echan text "…"`) shows a line without audio; ≤ 200 characters,
   rendered with `textContent`, never as HTML. An optional `"tag"` plays that voice tag's cue too.
-- On/off: the menu's "Dialogue box", `echan ui bubble=on|off`, or `{"op":"ui","bubble":false}`;
-  default on. Off hides the box only; voice and lip sync go on.
+- On/off: the menu's "Speech bubble", `echan bubble on|off`, `echan ui bubble=on|off`, or
+  `{"op":"ui","bubble":false}` (stored as `bubble` in `<data>/config.json`, default on). Off hides
+  the box and skips bubble-only fallback while voice and lip sync go on.
 
 ## 4. Control protocol
 

@@ -12,7 +12,7 @@ mode (`"jev": false`) that turns file paths and commands into natural spoken wor
 It runs on **macOS (Apple Silicon / Metal)** and **Windows 11 (Vulkan, e.g. RTX 5090)**. The
 supported agent CLIs, the hooks, and the voice/avatar switches are in the [README](../README.md),
 and the daemon in [design.md](design.md); this page covers the engine, the models, the voices, and
-`src/voice/config.json`.
+`<data>/config.json` (`tts` object and top-level `progress` flag).
 
 ---
 
@@ -163,10 +163,11 @@ The voice comes with echan and its hooks ([README](../README.md#setup)). Two voi
 steps:
 
 - Bring an existing kyoten-voice config along with
-  `node cli/echan.js setup --voice-config <kyoten-voice config.json>` (it copies only when
-  `src/voice/config.json` does not exist yet).
-- To hear mid-task progress notes (`PostToolUse`, agy `PostInvocation`), set `"progress": true` in
-  `src/voice/config.json`.
+  `node cli/echan.js setup --voice-config <kyoten-voice config.json>` (imports into the `tts`
+  section of `<data>/config.json` when `tts` is not configured yet).
+- To hear or display mid-task progress notes (`PostToolUse`, agy `PostInvocation`), toggle
+  `Progress notes` in the avatar menu, run `echan progress on`, or set top-level `"progress": true`
+  in `<data>/config.json`.
 
 ---
 
@@ -342,11 +343,13 @@ with any Drama 3 quantization sharing that codec.
 
 ---
 
-## 6. Configuration (`src/voice/config.json`)
+## 6. Configuration (`<data>/config.json`)
 
 Every setting has a built-in default in [`config.js`](../src/voice/config.js). Override only what
-differs on your machine in `src/voice/config.json` (git-ignored). Paths starting with `~/` expand
-under your home directory; relative paths resolve under `src/voice/`.
+differs on your machine in `<data>/config.json`: top-level booleans (`avatar`, `voice`, `bubble`,
+`progress`) control feature switches, and all engine/synthesis keys below live inside the `tts`
+object. Paths starting with `~/` expand under your home directory; relative paths resolve under
+`src/voice/`.
 
 ### 6.1 Key Settings Reference
 
@@ -376,7 +379,7 @@ under your home directory; relative paths resolve under `src/voice/`.
 | `speak`                                      | `"summary"`                                                                                              | Long-reply mode (`> spoken.minChars`): `"summary"`, `"chunks"`, or `"full"`                                                                                                                                                                                                                       |
 | `spoken.writer`                              | `"agent"`                                                                                                | Summarizer backend: `"agent"` (follows harness), `"agy"` (Antigravity CLI `stream-json`), or `"local"` (`llama-server`)                                                                                                                                                                           |
 | `spoken.minChars` / `maxChars` / `timeoutMs` | `200` / `200` / `20000`                                                                                  | Long-reply threshold, target length, and writer timeout                                                                                                                                                                                                                                           |
-| `progress`                                   | `{ enabled: false, cooldownMs: 4000, skipWhilePlaying: true, maxChars: 140 }`                            | Opt-in mid-task progress notes (`PostToolUse` / `PostInvocation`). Set `"progress": true` to enable with defaults; always uses fast direct path (Jev/rules -> Drama, no LLM summary) and yields to final `Stop` replies                                                                           |
+| `progress` (top-level) / `tts.progress`      | `false` / `{ cooldownMs: 4000, skipWhilePlaying: true, maxChars: 140 }`                                  | Top-level `"progress": true` enables opt-in mid-task progress notes (`PostToolUse` / `PostInvocation`) for voice and/or speech bubble; `tts.progress` tunes cooldown, `skipWhilePlaying`, and `maxChars`                                                                                          |
 | `style.tagger`                               | `"jev"`                                                                                                  | `"jev"`, `"agent"`, `"agy"`, `"local"`, or `"rules"` (`style: null` disables tags)                                                                                                                                                                                                                |
 | `style.speaker` / `tags` / `rules`           | See `config.js`                                                                                          | Persona description, allowed Drama `[tags]` with `covers`/`not` criteria, and regex fallback rules                                                                                                                                                                                                |
 | `style.firstWaitMs` / `timeoutMs`            | `1000` / `10000`                                                                                         | Wait budget before request 1 falls back to rules; overall tagger timeout                                                                                                                                                                                                                          |
@@ -392,13 +395,18 @@ A full profile, Windows RTX 5090 with Jev tagging, long-reply summaries by `agy`
 
 ```json
 {
+  "voice": true,
+  "avatar": true,
+  "bubble": true,
   "progress": true,
-  "spoken": {
-    "writer": "agy"
-  },
-  "tagger": {
-    "agy": {
-      "model": "gemini-4-hydrogen-low"
+  "tts": {
+    "spoken": {
+      "writer": "agy"
+    },
+    "tagger": {
+      "agy": {
+        "model": "gemini-4-hydrogen-low"
+      }
     }
   }
 }

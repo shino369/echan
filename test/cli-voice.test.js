@@ -177,3 +177,38 @@ describe('echan avatar', () => {
     expect(await main(['avatar'], broken.deps)).toBe(2);
   });
 });
+
+describe('echan bubble and progress', () => {
+  it('bubble on/off updates config.json and notifies the running app when up', async () => {
+    const t = io();
+    expect(await main(['bubble', 'off'], t.deps)).toBe(0);
+    expect(json(t.deps.settingsFile)).toEqual({ bubble: false });
+    expect(t.request).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/v1/command', json: { op: 'ui', bubble: false } })
+    );
+    expect(t.out).toEqual(['bubble off']);
+
+    const down = io({ request: async () => Promise.reject(new NotRunningError('no')) });
+    expect(await main(['bubble', 'on'], down.deps)).toBe(0);
+    expect(json(down.deps.settingsFile)).toEqual({ bubble: true });
+    expect(down.out).toEqual(['bubble on']);
+
+    expect(await main(['bubble'], t.deps)).toBe(2);
+    expect(await main(['bubble', 'maybe'], t.deps)).toBe(2);
+  });
+
+  it('progress on/off updates config.json without touching other flags', async () => {
+    const t = io();
+    await main(['bubble', 'off'], t.deps);
+    expect(await main(['progress', 'on'], t.deps)).toBe(0);
+    expect(json(t.deps.settingsFile)).toEqual({ bubble: false, progress: true });
+    expect(t.out.at(-1)).toBe('progress on');
+
+    expect(await main(['progress', 'off'], t.deps)).toBe(0);
+    expect(json(t.deps.settingsFile)).toEqual({ bubble: false, progress: false });
+    expect(t.out.at(-1)).toBe('progress off');
+
+    expect(await main(['progress'], t.deps)).toBe(2);
+    expect(await main(['progress', 'yes'], t.deps)).toBe(2);
+  });
+});

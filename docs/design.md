@@ -2,7 +2,7 @@
 
 How the pieces fit together, and why. Usage is in the [README](../README.md); every command in
 [cli.md](cli.md); the app and its protocol in [avatar.md](avatar.md); the voice engine, models, and
-`src/voice/config.json` in [voice.md](voice.md).
+`<data>/config.json` (`tts` section) in [voice.md](voice.md).
 
 ## 1. Scope
 
@@ -97,9 +97,9 @@ guessing the name and creating the pipe first.
 
 ## 4. Modes
 
-Two switches, `voice` and `avatar`, in `<data>/config.json`, also in the tray and the CLI
-(`echan voice on|off`, `echan avatar on|off`). What each of the four combinations does is the
-README's "Voice and avatar" table.
+Four independent boolean switches — `avatar`, `voice`, `bubble`, and `progress` — live at the top
+level of `<data>/config.json`, mirrored in the avatar menu (`Voice`, `Speech bubble`,
+`Progress notes`) and CLI (`echan voice|bubble|progress|avatar on|off`).
 
 - `echan voice on` also starts the engine; `off` stops it. With voice on and the engine down, the
   daemon starts it itself before the reply (at most once a minute after a failure; the bubble
@@ -207,10 +207,14 @@ behind them:
 
 ## 9. Configuration
 
-- `<data>/config.json` holds the two switches; `<data>/state.json` the window and avatar settings.
-- Voice tuning stays in `src/voice/config.json` (git-ignored) so `voice.js` and its relative voice
-  paths resolve inside the clone. `echan setup --voice-config <file>` copies an existing
-  kyoten-voice config there when there is none yet.
+- `<data>/config.json` is the single user config file: top-level boolean flags (`avatar`, `voice`,
+  `bubble`, `progress`) plus a `tts` object for engine/model/speaker/tagger/progress tuning.
+  `<data>/state.json` holds ephemeral desktop window and avatar UI state only (`window`, `scale`,
+  `locked`, `clickThrough`, `hooks`, `mute`, `outfit`, `look`).
+- Relative voice asset paths inside `tts` (such as `voices/echan.voice.gguf`) resolve against
+  `src/voice/`. Existing legacy `src/voice/config.json` files are migrated once into
+  `<data>/config.json` and renamed to `config.json.migrated`; `echan setup --voice-config <file>`
+  imports directly into `<data>/config.json`.
 
 ## 10. Testing
 
