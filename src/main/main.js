@@ -461,7 +461,7 @@ let voiceBusy = false;
 /** Rereads the voice config and which models are on this machine, then rebuilds the menu. */
 async function refreshVoices() {
   try {
-    const config = loadConfig(VOICE_DIR);
+    const config = loadConfig(settingsPath(), { voiceDir: VOICE_DIR });
     const catalog = await readCatalog(config.speech);
     voiceMenu = voiceChoices({ config, catalog, voiceDir: VOICE_DIR, exists: existsSync });
   } catch (error) {

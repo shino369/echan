@@ -12,7 +12,7 @@ import {
 import { loadConfig } from '../../src/voice/config.js';
 import { fresh } from '../support.js';
 
-const config = loadConfig(fresh());
+const config = loadConfig(path.join(fresh(), 'config.json'));
 const event = (/** @type {any} */ e) =>
   /** @type {any} */ ({ harness: 'claude', session: null, ...e });
 

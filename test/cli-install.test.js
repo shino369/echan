@@ -147,14 +147,16 @@ describe('echan uninstall', () => {
 });
 
 describe('echan setup', () => {
-  it('records the clone, copies a voice config, and lists checks with fixes', async () => {
+  it('records the clone, imports a voice config into config.json, and lists checks with fixes', async () => {
     const root = fresh();
+    const configFile = path.join(root, 'data', 'config.json');
     mkdirSync(path.join(root, 'src', 'voice'), { recursive: true });
     const voice = path.join(root, 'kyoten-voice.json');
-    writeFileSync(voice, '{"voice":"echan-calm"}');
+    writeFileSync(voice, JSON.stringify({ voice: 'echan-calm', progress: true }));
     const electron = fakeElectron(root);
     const t = io({
       root,
+      settingsFile: configFile,
       setupOptions: {
         has: () => false,
         resolve: () => electron,
@@ -163,9 +165,10 @@ describe('echan setup', () => {
       },
     });
     expect(await main(['setup', '--voice-config', voice], t.deps)).toBe(0);
-    expect(readFileSync(path.join(root, 'src', 'voice', 'config.json'), 'utf8')).toBe(
-      '{"voice":"echan-calm"}'
-    );
+    expect(JSON.parse(readFileSync(configFile, 'utf8'))).toEqual({
+      progress: true,
+      tts: { voice: 'echan-calm' },
+    });
     expect(t.out).toContain('✓ Node.js 24 or later: found 24.1.0');
     expect(t.out.find((l) => l.startsWith('✗ ffplay'))).toMatch(/Fix: brew install ffmpeg/);
     expect(t.out.find((l) => l.startsWith('✗ voice engine'))).toMatch(/docs\/voice\.md/);
@@ -173,6 +176,30 @@ describe('echan setup', () => {
     t.out.length = 0;
     await main(['setup', '--voice-config', voice], t.deps);
     expect(t.out[1]).toMatch(/^kept .*config\.json/);
+  });
+
+  it('migrates a legacy src/voice/config.json during setup', () => {
+    const root = fresh();
+    const configFile = path.join(root, 'data', 'config.json');
+    mkdirSync(path.join(root, 'src', 'voice'), { recursive: true });
+    writeFileSync(
+      path.join(root, 'src', 'voice', 'config.json'),
+      JSON.stringify({ model: 'irodori-tts-v5', voice: 'echan', progress: true })
+    );
+    const { notes } = setup({
+      root,
+      installFile: path.join(root, 'i.json'),
+      configFile,
+      stateFile: path.join(root, 'data', 'state.json'),
+      modelDir: root,
+      has: () => true,
+      resolve: () => fakeElectron(root),
+    });
+    expect(notes.some((n) => n.startsWith('migrated '))).toBe(true);
+    expect(JSON.parse(readFileSync(configFile, 'utf8'))).toEqual({
+      progress: true,
+      tts: { model: 'irodori-tts-v5', voice: 'echan' },
+    });
   });
 
   it('fails when Node or the dependencies are missing', () => {

@@ -75,7 +75,7 @@ function startFakeEngine() {
   return new Promise((r) => engine?.listen(port, '127.0.0.1', () => r(undefined)));
 }
 
-const config = () => JSON.parse(readFileSync(path.join(voiceDir, 'config.json'), 'utf8'));
+const config = () => JSON.parse(readFileSync(path.join(ctx.home, 'config.json'), 'utf8'));
 
 /**
  * The tray template as [label, [item, checked][]] for the voice items. Drama is a file preset, so
@@ -121,21 +121,23 @@ test.beforeAll(async () => {
   );
   chmodSync(speech, 0o755);
   writeFileSync(
-    path.join(voiceDir, 'config.json'),
+    path.join(ctx.home, 'config.json'),
     JSON.stringify({
-      model: 'irodori-tts-v5',
-      irodori: { steps: 40 },
-      voice: 'echan',
-      speech,
-      port,
-      style: null,
-      asr: null,
-      verifyTakes: false,
-      leadMs: 0,
-      gapMs: 0,
+      tts: {
+        model: 'irodori-tts-v5',
+        irodori: { steps: 40 },
+        voice: 'echan',
+        speech,
+        port,
+        style: null,
+        asr: null,
+        verifyTakes: false,
+        leadMs: 0,
+        gapMs: 0,
+      },
     })
   );
-  ctx = await launch({ ECHAN_VOICE_DIR: voiceDir });
+  ctx = await launch({ ECHAN_HOME: ctx.home, ECHAN_VOICE_DIR: voiceDir });
 });
 
 test.afterAll(async () => {
@@ -188,7 +190,7 @@ test('the tray lists only downloaded models and this codec’s voices, and switc
       })
       .toContainEqual([item, true]);
   }
-  expect(config()).toMatchObject({
+  expect(config().tts).toMatchObject({
     voice: 'mine',
     voiceFile: 'voices/mine.voice.gguf',
     irodori: { steps: 16 },
@@ -197,7 +199,10 @@ test('the tray lists only downloaded models and this codec’s voices, and switc
 });
 
 test('with voice on and the engine stopped, the daemon starts it, then speaks', async () => {
-  writeFileSync(path.join(ctx.home, 'config.json'), JSON.stringify({ voice: true, avatar: true }));
+  writeFileSync(
+    path.join(ctx.home, 'config.json'),
+    JSON.stringify({ ...config(), voice: true, avatar: true })
+  );
   const hook = spawn(process.execPath, ['hooks/echan/hook.js', '--harness', 'claude'], {
     env: { ...process.env, ECHAN_HOME: ctx.home, ECHAN_VOICE_DIR: voiceDir },
     stdio: ['pipe', 'ignore', 'ignore'],

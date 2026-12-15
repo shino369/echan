@@ -19,7 +19,9 @@ export async function launch(extraEnv = {}, args = []) {
       `No model at ${MODEL}. Fix: node cli/echan.js import <Echan.html> --model3 <layout.model3.json>`
     );
   }
-  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-e2e-')));
+  const home = extraEnv.ECHAN_HOME
+    ? realpathSync(extraEnv.ECHAN_HOME)
+    : realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-e2e-')));
   const env = { ...process.env, ECHAN_E2E: '1', ECHAN_HOME: home, ECHAN_MODEL: MODEL, ...extraEnv };
   const app = await electron.launch({ args: ['.', ...args], env });
   const page = await app.firstWindow();

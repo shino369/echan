@@ -12,6 +12,8 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { settingsPath, statePath } from '../shared/paths.js';
+import { migrateLegacyConfig } from '../shared/config.js';
 import { IRODORI_DEFAULTS, irodoriVersion, loadConfig } from './config.js';
 import { claimGeneration, isCurrentGeneration, stopRecorded } from './proc.js';
 import { needsSpoken, spokenParts } from './spoken.js';
@@ -840,7 +842,12 @@ async function main() {
   const jobFile = process.argv[2];
   const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
   fs.rmSync(jobFile, { force: true });
-  const config = loadConfig(DIR);
+  const configFile = settingsPath();
+  migrateLegacyConfig(configFile, {
+    legacyVoiceFile: path.join(DIR, 'config.json'),
+    stateFile: statePath(),
+  });
+  const config = loadConfig(configFile, { voiceDir: DIR });
   const pidFile = path.join(STATE_DIR, 'say.pid');
   fs.mkdirSync(STATE_DIR, { recursive: true });
   // Claim generation before killing the previous process so any racing say.js

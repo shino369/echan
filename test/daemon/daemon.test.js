@@ -13,7 +13,7 @@ import { daemonSocketPath } from '../../src/shared/paths.js';
 import { request } from '../../src/shared/client.js';
 import { fresh } from '../support.js';
 
-const config = loadConfig(fresh());
+const config = loadConfig(path.join(fresh(), 'config.json'));
 
 /** @param {string} reply @param {string} [session] */
 const stop = (reply, session = 's') => ({

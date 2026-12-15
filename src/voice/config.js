@@ -1,11 +1,15 @@
 /**
- * The plugin's settings: built-in defaults (docs/voice.md §6), overridden by config.json
- * in the plugin folder. Paths starting with ~ are under the home folder; other
- * relative paths are under the plugin folder.
+ * The voice synthesis settings: built-in defaults (docs/voice.md §6), overridden by the `tts`
+ * object (and top-level `progress` boolean) in `<dataDir>/config.json`. Paths starting with ~ are
+ * under the home folder; other relative paths resolve against `voiceDir` (`src/voice/`).
  */
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { isObject } from '../shared/motions.js';
+
+const DEFAULT_VOICE_DIR = fileURLToPath(new URL('.', import.meta.url));
 
 export const STYLE_DEFAULTS = {
   tagger: 'jev',
@@ -344,27 +348,35 @@ function resolvePath(p, dir, home) {
 }
 
 /**
- * @param {string} dir the plugin folder
- * @param {(file: string, enc: 'utf8') => string} [read]
- * @param {string} [home]
- * @param {NodeJS.Platform} [platform]
+ * Load voice synthesis configuration from the single `<dataDir>/config.json` (`tts` object +
+ * top-level `progress` boolean). Relative asset paths resolve against `voiceDir`.
+ *
+ * @param {string} configFile path to `<dataDir>/config.json`
+ * @param {{
+ *   voiceDir?: string,
+ *   read?: (file: string, enc: 'utf8') => string,
+ *   home?: string,
+ *   platform?: NodeJS.Platform,
+ * }} [options]
  * @returns {VoiceConfig}
  */
-export function loadConfig(
-  dir,
-  read = (f, e) => fs.readFileSync(f, e),
-  home = os.homedir(),
-  platform = process.platform
-) {
-  /** @type {Partial<typeof DEFAULTS>} */
-  let user = {};
+export function loadConfig(configFile, options = {}) {
+  const dir = options.voiceDir ?? DEFAULT_VOICE_DIR;
+  const read = options.read ?? ((f, e) => fs.readFileSync(f, e));
+  const home = options.home ?? os.homedir();
+  const platform = options.platform ?? process.platform;
+  /** @type {Record<string, any>} */
+  let raw = {};
   try {
-    user = JSON.parse(read(path.join(dir, 'config.json'), 'utf8'));
+    const parsed = JSON.parse(read(configFile, 'utf8'));
+    if (isObject(parsed)) raw = parsed;
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') {
       throw error;
     }
   }
+  /** @type {Partial<typeof DEFAULTS>} */
+  const user = isObject(raw.tts) ? raw.tts : {};
   const style = user.style === null ? null : { ...STYLE_DEFAULTS, ...(user.style ?? {}) };
   const tagger = {
     jev: { ...DEFAULTS.tagger.jev, ...(user.tagger?.jev ?? {}) },
@@ -397,16 +409,17 @@ export function loadConfig(
       ...(user.irodori?.tagMap ?? {}),
     },
   };
-  const rawProgress = /** @type {unknown} */ (user.progress);
-  const progress =
-    typeof rawProgress === 'boolean'
-      ? { ...DEFAULTS.progress, enabled: rawProgress }
-      : rawProgress === null || rawProgress === undefined
-        ? { ...DEFAULTS.progress }
-        : {
-            ...DEFAULTS.progress,
-            .../** @type {Partial<typeof DEFAULTS.progress>} */ (rawProgress),
-          };
+  const rawProgressTuning = /** @type {unknown} */ (user.progress);
+  const tuning = isObject(rawProgressTuning) ? rawProgressTuning : {};
+  const progress = {
+    ...DEFAULTS.progress,
+    ...(typeof tuning.cooldownMs === 'number' ? { cooldownMs: tuning.cooldownMs } : {}),
+    ...(typeof tuning.skipWhilePlaying === 'boolean'
+      ? { skipWhilePlaying: tuning.skipWhilePlaying }
+      : {}),
+    ...(typeof tuning.maxChars === 'number' ? { maxChars: tuning.maxChars } : {}),
+    enabled: typeof raw.progress === 'boolean' ? raw.progress : DEFAULTS.progress.enabled,
+  };
   const speech = platform === 'win32' ? SPEECH_DEFAULT.win32 : SPEECH_DEFAULT.posix;
   const voice = user.voice ?? DEFAULTS.voice;
   const voiceKey = typeof voice === 'string' ? voice.trim().toLowerCase() : '';

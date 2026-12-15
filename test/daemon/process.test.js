@@ -46,17 +46,19 @@ beforeAll(async () => {
   const { mkdirSync } = await import('node:fs');
   mkdirSync(home, { recursive: true, mode: 0o700 });
   mkdirSync(voiceDir, { recursive: true });
-  writeFileSync(path.join(home, 'config.json'), JSON.stringify({ voice: true }));
   writeFileSync(
-    path.join(voiceDir, 'config.json'),
+    path.join(home, 'config.json'),
     JSON.stringify({
-      port,
-      style: null,
-      asr: null,
-      verifyTakes: false,
-      leadMs: 0,
-      gapMs: 0,
-      player: [process.execPath, player, heard],
+      voice: true,
+      tts: {
+        port,
+        style: null,
+        asr: null,
+        verifyTakes: false,
+        leadMs: 0,
+        gapMs: 0,
+        player: [process.execPath, player, heard],
+      },
     })
   );
 });

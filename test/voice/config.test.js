@@ -8,6 +8,51 @@ import {
   VOICE_PRESETS,
 } from '../../src/voice/config.js';
 
+/** @param {object} raw */
+const load = (raw) =>
+  loadConfig('/data/config.json', {
+    voiceDir: '/plug',
+    read: vi.fn(() => JSON.stringify(raw)),
+    home: '/home/me',
+  });
+
+describe('unified config loading', () => {
+  test('reads synthesis settings from tts and progress enabled strictly from top-level boolean', () => {
+    const cfg = load({
+      voice: true,
+      avatar: true,
+      bubble: false,
+      progress: true,
+      tts: {
+        model: 'irodori-tts-v5',
+        voice: 'echan-calm',
+        progress: { enabled: false, cooldownMs: 2500, maxChars: 120 },
+      },
+    });
+    expect(cfg.model).toBe('irodori-tts-v5');
+    expect(cfg.engine).toBe('irodori');
+    expect(cfg.irodori.steps).toBe(40);
+    expect(cfg.voice).toBe('echan-calm');
+    expect(cfg.voiceFile).toBe(path.join('/plug', 'voices/echan-calm-irodori.voice.gguf'));
+    expect(cfg.progress).toEqual({
+      enabled: true,
+      cooldownMs: 2500,
+      skipWhilePlaying: true,
+      maxChars: 120,
+    });
+  });
+
+  test('ignores top-level boolean voice as speaker name and defaults progress.enabled to false', () => {
+    const cfg = load({
+      voice: true,
+      tts: { progress: { enabled: true, cooldownMs: 1000 } },
+    });
+    expect(cfg.voice).toBe('echan');
+    expect(cfg.progress.enabled).toBe(false);
+    expect(cfg.progress.cooldownMs).toBe(1000);
+  });
+});
+
 describe('Irodori-TTS v5 presets', () => {
   test('should run v5 at 40 steps by default and 16 steps as the faster preset', () => {
     expect(resolveModelPreset('irodori-tts-v5')).toEqual({
@@ -26,11 +71,7 @@ describe('Irodori-TTS v5 presets', () => {
   });
 
   test('should load a v5 preset with its steps and the Irodori voice file', () => {
-    const cfg = loadConfig(
-      '/plug',
-      vi.fn(() => JSON.stringify({ model: 'irodori-tts-v5' })),
-      '/home/me'
-    );
+    const cfg = load({ tts: { model: 'irodori-tts-v5' } });
     expect(cfg.model).toBe('irodori-tts-v5');
     expect(cfg.engine).toBe('irodori');
     expect(cfg.irodori.steps).toBe(40);
@@ -66,56 +107,51 @@ describe('irodoriVersion', () => {
 });
 
 describe('voice presets', () => {
-  /** @param {object} user */
-  const load = (user) =>
-    loadConfig(
-      '/plug',
-      vi.fn(() => JSON.stringify(user)),
-      '/home/me'
-    );
+  /** @param {object} tts */
+  const loadTts = (tts) => load({ tts });
 
   test('should keep echan on its current files for every engine', () => {
     expect(VOICE_PRESETS.echan).toMatchObject({
       drama: 'voices/echan.voice.gguf',
       irodori: 'voices/echan-irodori.voice.gguf',
     });
-    expect(load({}).voiceFile).toBe(path.join('/plug', 'voices/echan.voice.gguf'));
-    expect(load({ model: 'irodori-tts-mf' }).voiceFile).toBe(
+    expect(loadTts({}).voiceFile).toBe(path.join('/plug', 'voices/echan.voice.gguf'));
+    expect(loadTts({ model: 'irodori-tts-mf' }).voiceFile).toBe(
       path.join('/plug', 'voices/echan-irodori.voice.gguf')
     );
   });
 
   test('should pick the echan-calm file that matches the engine', () => {
-    const drama = load({ voice: 'echan-calm' });
+    const drama = loadTts({ voice: 'echan-calm' });
     expect(drama.voice).toBe('echan-calm');
     expect(drama.voiceFile).toBe(path.join('/plug', 'voices/echan-calm.voice.gguf'));
     for (const model of ['irodori-tts-mf', 'irodori-tts-v5']) {
-      expect(load({ voice: 'echan-calm', model }).voiceFile).toBe(
+      expect(loadTts({ voice: 'echan-calm', model }).voiceFile).toBe(
         path.join('/plug', 'voices/echan-calm-irodori.voice.gguf')
       );
     }
   });
 
   test('should let an explicit voiceFile win over the preset', () => {
-    expect(load({ voice: 'echan-calm', voiceFile: '~/my.voice.gguf' }).voiceFile).toBe(
+    expect(loadTts({ voice: 'echan-calm', voiceFile: '~/my.voice.gguf' }).voiceFile).toBe(
       path.join('/home/me', 'my.voice.gguf')
     );
   });
 
   test('should match a built-in voice preset name regardless of case or surrounding spaces', () => {
-    expect(load({ voice: ' Echan-Calm ' }).voiceFile).toBe(
+    expect(loadTts({ voice: ' Echan-Calm ' }).voiceFile).toBe(
       path.join('/plug', 'voices/echan-calm.voice.gguf')
     );
-    expect(load({ voice: 'ECHAN-CALM', model: 'irodori-tts-v5' }).voiceFile).toBe(
+    expect(loadTts({ voice: 'ECHAN-CALM', model: 'irodori-tts-v5' }).voiceFile).toBe(
       path.join('/plug', 'voices/echan-calm-irodori.voice.gguf')
     );
   });
 
   test('should keep the per-engine default file for a voice name that is not a preset', () => {
-    expect(load({ voice: 'mine', model: 'irodori-tts-mf' }).voiceFile).toBe(
+    expect(loadTts({ voice: 'mine', model: 'irodori-tts-mf' }).voiceFile).toBe(
       path.join('/plug', 'voices/echan-irodori.voice.gguf')
     );
-    expect(load({ voice: 'toString' }).voiceFile).toBe(
+    expect(loadTts({ voice: 'toString' }).voiceFile).toBe(
       path.join('/plug', 'voices/echan.voice.gguf')
     );
   });

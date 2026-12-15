@@ -445,12 +445,14 @@ async function runInstall(args, deps, mode) {
 async function runSetup(args, deps) {
   const { values } = parseArgs({ args, options: { 'voice-config': { type: 'string' } } });
   const root = deps.root ?? ROOT;
+  const configFile = deps.settingsFile ?? settingsPath();
   const { checks, notes } = setup({
     root,
     installFile: deps.installFile ?? installPath(),
+    configFile,
     modelDir: modelDir(),
-    // After a copied voice config, so its "speech" path counts.
-    speech: () => loadConfig(path.join(root, 'src', 'voice')).speech,
+    // After importing a voice config, so its "tts.speech" path counts.
+    speech: () => loadConfig(configFile, { voiceDir: path.join(root, 'src', 'voice') }).speech,
     ...(values['voice-config'] && { voiceConfig: path.resolve(values['voice-config']) }),
     ...deps.setupOptions,
   });

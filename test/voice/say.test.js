@@ -27,15 +27,22 @@ import {
 } from '../../src/voice/say.js';
 
 describe('loadConfig', () => {
+  /** @param {object} raw */
+  const load = (raw) =>
+    loadConfig('/data/config.json', {
+      voiceDir: '/plug',
+      read: vi.fn(() => JSON.stringify(raw)),
+      home: '/home/me',
+    });
+
   test('should merge config.json over the defaults and expand ~ and relative paths', () => {
-    const read = vi.fn(() =>
-      JSON.stringify({
+    const config = load({
+      tts: {
         port: 9000,
         model: '~/m.gguf',
         style: { tagger: 'agent' },
-      })
-    );
-    const config = loadConfig('/plug', read, '/home/me');
+      },
+    });
     expect(config.port).toBe(9000);
     expect(config.model).toBe(path.join('/home/me', 'm.gguf'));
     expect(config.voiceFile).toBe(path.join('/plug', 'voices/echan.voice.gguf'));
@@ -57,8 +64,7 @@ describe('loadConfig', () => {
   });
 
   test('should merge spoken settings over their defaults', () => {
-    const read = vi.fn(() => JSON.stringify({ speak: 'chunks', spoken: { minChars: 300 } }));
-    const config = loadConfig('/plug', read, '/home/me');
+    const config = load({ tts: { speak: 'chunks', spoken: { minChars: 300 } } });
     expect(config.speak).toBe('chunks');
     expect(config.spoken).toEqual({
       writer: 'agent',
@@ -71,47 +77,30 @@ describe('loadConfig', () => {
   });
 
   test('should default to the one-call summary', () => {
-    expect(
-      loadConfig(
-        '/plug',
-        vi.fn(() => '{}'),
-        '/home/me'
-      ).speak
-    ).toBe('summary');
+    expect(load({}).speak).toBe('summary');
   });
 
   test('should use the defaults when config.json is missing', () => {
     const read = vi.fn(() => {
       throw Object.assign(new Error('nope'), { code: 'ENOENT' });
     });
-    expect(loadConfig('/plug', read, '/home/me').port).toBe(8199);
+    expect(
+      loadConfig('/data/config.json', { voiceDir: '/plug', read, home: '/home/me' }).port
+    ).toBe(8199);
   });
 
   test('should keep style null when config turns tags off', () => {
-    const read = vi.fn(() => JSON.stringify({ style: null }));
-    expect(loadConfig('/plug', read, '/home/me').style).toBeNull();
+    expect(load({ tts: { style: null } }).style).toBeNull();
   });
 
-  test('should accept boolean or object progress config', () => {
-    expect(
-      loadConfig(
-        '/plug',
-        vi.fn(() => JSON.stringify({ progress: true })),
-        '/home/me'
-      ).progress
-    ).toEqual({
+  test('should read progress enabled from top-level flag and tuning from tts.progress', () => {
+    expect(load({ progress: true }).progress).toEqual({
       enabled: true,
       cooldownMs: 4000,
       skipWhilePlaying: true,
       maxChars: 140,
     });
-    expect(
-      loadConfig(
-        '/plug',
-        vi.fn(() => JSON.stringify({ progress: { enabled: true, cooldownMs: 2500 } })),
-        '/home/me'
-      ).progress
-    ).toEqual({
+    expect(load({ progress: true, tts: { progress: { cooldownMs: 2500 } } }).progress).toEqual({
       enabled: true,
       cooldownMs: 2500,
       skipWhilePlaying: true,
@@ -120,34 +109,22 @@ describe('loadConfig', () => {
   });
 
   test('should disable Jev and switch the default tagger to agent when jev is false', () => {
-    const cfg = loadConfig(
-      '/plug',
-      vi.fn(() => JSON.stringify({ jev: false })),
-      '/home/me'
-    );
+    const cfg = load({ tts: { jev: false } });
     expect(cfg.jev).toBe(false);
     expect(cfg.style?.tagger).toBe('agent');
     expect(cfg.spoken.writer).toBe('agent');
 
-    const explicit = loadConfig(
-      '/plug',
-      vi.fn(() => JSON.stringify({ jev: false, style: { tagger: 'rules' } })),
-      '/home/me'
-    );
+    const explicit = load({ tts: { jev: false, style: { tagger: 'rules' } } });
     expect(explicit.style?.tagger).toBe('rules');
   });
 
   test('should detect Irodori-TTS models, preserve catalog names, and switch default voiceFile', () => {
-    const cfg = loadConfig(
-      '/plug',
-      vi.fn(() =>
-        JSON.stringify({
-          model: 'irodori-tts-mf',
-          irodori: { steps: 16, tagEmoji: { '[甘えるように]': '' } },
-        })
-      ),
-      '/home/me'
-    );
+    const cfg = load({
+      tts: {
+        model: 'irodori-tts-mf',
+        irodori: { steps: 16, tagEmoji: { '[甘えるように]': '' } },
+      },
+    });
     expect(cfg.engine).toBe('irodori');
     expect(cfg.model).toBe('irodori-tts-mf');
     expect(cfg.voiceFile).toBe(path.join('/plug', 'voices/echan-irodori.voice.gguf'));
@@ -155,16 +132,12 @@ describe('loadConfig', () => {
     expect(cfg.irodori.tagEmoji['[甘えるように]']).toBe('');
     expect(cfg.irodori.tagEmoji['[囁き]']).toBe('👂');
 
-    const localIrodori = loadConfig(
-      '/plug',
-      vi.fn(() =>
-        JSON.stringify({
-          model: '~/Models/Irodori-TTS-859M-v4.1-F16.gguf',
-          voiceFile: 'voices/custom.voice.gguf',
-        })
-      ),
-      '/home/me'
-    );
+    const localIrodori = load({
+      tts: {
+        model: '~/Models/Irodori-TTS-859M-v4.1-F16.gguf',
+        voiceFile: 'voices/custom.voice.gguf',
+      },
+    });
     expect(localIrodori.engine).toBe('irodori');
     expect(localIrodori.model).toBe(path.join('/home/me', 'Models/Irodori-TTS-859M-v4.1-F16.gguf'));
     expect(localIrodori.voiceFile).toBe(path.join('/plug', 'voices/custom.voice.gguf'));
@@ -181,11 +154,7 @@ describe('loadConfig', () => {
     });
     expect(resolveModelPreset('drama-3-ja').engine).toBe('drama');
 
-    const presetCfg = loadConfig(
-      '/plug',
-      vi.fn(() => JSON.stringify({ model: 'irodori-tts-16' })),
-      '/home/me'
-    );
+    const presetCfg = load({ tts: { model: 'irodori-tts-16' } });
     expect(presetCfg.model).toBe('irodori-tts');
     expect(presetCfg.engine).toBe('irodori');
     expect(presetCfg.irodori.steps).toBe(16);
@@ -194,13 +163,13 @@ describe('loadConfig', () => {
 });
 
 describe('loadConfig asr', () => {
-  /** @param {object} user */
-  const load = (user) =>
-    loadConfig(
-      '/plug',
-      vi.fn(() => JSON.stringify(user)),
-      '/home/me'
-    );
+  /** @param {object} tts */
+  const load = (tts) =>
+    loadConfig('/data/config.json', {
+      voiceDir: '/plug',
+      read: vi.fn(() => JSON.stringify({ tts })),
+      home: '/home/me',
+    });
 
   test('should default to Qwen3-ASR 0.6B and pass any model name through', () => {
     expect(load({}).asr).toBe('qwen3-asr-0.6b');
@@ -216,7 +185,12 @@ describe('loadConfig asr', () => {
 describe('loadConfig on Windows', () => {
   test('should default speech to the install.ps1 location', () => {
     const read = vi.fn(() => '{}');
-    const config = loadConfig('C:/k/plug', read, 'C:/Users/me', 'win32');
+    const config = loadConfig('C:/data/config.json', {
+      voiceDir: 'C:/k/plug',
+      read,
+      home: 'C:/Users/me',
+      platform: 'win32',
+    });
     expect(config.speech.replaceAll('\\', '/')).toBe(
       'C:/Users/me/AppData/Local/Programs/speech.cpp/current/speech.exe'
     );
@@ -1162,20 +1136,22 @@ describe('synthesize', () => {
       '🫶えらいね。すごいよ。'
     );
 
-    const irodoriCfg = loadConfig(
-      '/plug',
-      vi.fn(() =>
+    const irodoriCfg = loadConfig('/data/config.json', {
+      voiceDir: '/plug',
+      read: vi.fn(() =>
         JSON.stringify({
-          model: 'irodori-tts',
-          irodori: {
-            instructions: '甘くてかわいい声。',
-            steps: 16,
-            speed: 1.05,
+          tts: {
+            model: 'irodori-tts',
+            irodori: {
+              instructions: '甘くてかわいい声。',
+              steps: 16,
+              speed: 1.05,
+            },
           },
         })
       ),
-      '/home/me'
-    );
+      home: '/home/me',
+    });
     expect(speechRequestBody('echan', '[囁き]ないしょだよ。', irodoriCfg, 7)).toEqual({
       input: '👂ないしょだよ。',
       voice: 'echan',
@@ -1214,11 +1190,14 @@ describe('synthesize', () => {
 });
 
 describe('formatIrodoriInput on v5', () => {
-  const v5 = loadConfig(
-    '/plug',
-    vi.fn(() => JSON.stringify({ model: 'irodori-tts-v5' })),
-    '/home/me'
-  ).irodori;
+  /** @param {object} tts */
+  const loadTts = (tts) =>
+    loadConfig('/data/config.json', {
+      voiceDir: '/plug',
+      read: vi.fn(() => JSON.stringify({ tts })),
+      home: '/home/me',
+    });
+  const v5 = loadTts({ model: 'irodori-tts-v5' }).irodori;
 
   test('should map each plugin tag to its v5 English tag', () => {
     expect(
@@ -1260,18 +1239,12 @@ describe('formatIrodoriInput on v5', () => {
   });
 
   test('should take a user tagMap over the defaults, scoping any <tag> value', () => {
-    const cfg = loadConfig(
-      '/plug',
-      vi.fn(() =>
-        JSON.stringify({
-          model: 'irodori-tts-v5',
-          irodori: {
-            tagMap: { '[優しく]': '<soft>', '[得意げに]': '' },
-          },
-        })
-      ),
-      '/home/me'
-    );
+    const cfg = loadTts({
+      model: 'irodori-tts-v5',
+      irodori: {
+        tagMap: { '[優しく]': '<soft>', '[得意げに]': '' },
+      },
+    });
     expect(cfg.irodori.tagMap['[からかうように]']).toBe('[playfully teasing]');
     expect(formatIrodoriInput('[優しく]えらいね。[得意げに]ふふん。', cfg.irodori, 5)).toBe(
       '<soft>えらいね。</soft>ふふん。'
@@ -1279,38 +1252,22 @@ describe('formatIrodoriInput on v5', () => {
   });
 
   test('should send v5 tags in the request body for a v5 model and emoji for v4.1', () => {
-    const v5Cfg = loadConfig(
-      '/plug',
-      vi.fn(() => JSON.stringify({ model: 'irodori-tts-v5-16' })),
-      '/home/me'
-    );
+    const v5Cfg = loadTts({ model: 'irodori-tts-v5-16' });
     expect(speechRequestBody('echan', '[からかうように]ほらほら。', v5Cfg)).toEqual({
       input: '[playfully teasing]ほらほら。',
       voice: 'echan',
       response_format: 'pcm',
       steps: 16,
     });
-    const mfCfg = loadConfig(
-      '/plug',
-      vi.fn(() => JSON.stringify({ model: 'irodori-tts-mf' })),
-      '/home/me'
-    );
+    const mfCfg = loadTts({ model: 'irodori-tts-mf' });
     expect(speechRequestBody('echan', '[からかうように]ほらほら。', mfCfg).input).toBe(
       '😏ほらほら。'
     );
   });
 
   test('should keep consecutive scoped tags separate when packing for v5 so later sentences stay whispered', () => {
-    const v5Cfg = loadConfig(
-      '/plug',
-      vi.fn(() => JSON.stringify({ model: 'irodori-tts-v5' })),
-      '/home/me'
-    );
-    const mfCfg = loadConfig(
-      '/plug',
-      vi.fn(() => JSON.stringify({ model: 'irodori-tts-mf' })),
-      '/home/me'
-    );
+    const v5Cfg = loadTts({ model: 'irodori-tts-v5' });
+    const mfCfg = loadTts({ model: 'irodori-tts-mf' });
     const noPack = scopedTags(v5Cfg);
     expect([...noPack]).toEqual(['[囁き]']);
     expect(scopedTags(mfCfg).size).toBe(0);
@@ -1342,11 +1299,11 @@ describe('formatIrodoriInput on v5', () => {
 });
 
 describe('shouldUseSpoken', () => {
-  const baseCfg = loadConfig(
-    '/plug',
-    vi.fn(() => '{}'),
-    '/home/me'
-  );
+  const baseCfg = loadConfig('/data/config.json', {
+    voiceDir: '/plug',
+    read: vi.fn(() => '{}'),
+    home: '/home/me',
+  });
 
   test('should keep short replies and progress notes on the fast path when jev is true', () => {
     expect(shouldUseSpoken({ reply: 'テストだよ。' }, ['テストだよ。'], baseCfg)).toBe(false);

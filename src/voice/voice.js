@@ -12,6 +12,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { migrateLegacyConfig, updateTtsConfig } from '../shared/config.js';
+import { isObject } from '../shared/motions.js';
+import { settingsPath, statePath } from '../shared/paths.js';
 import {
   DEFAULTS,
   MODEL_PRESETS,
@@ -501,33 +504,26 @@ export function importArgs(
 }
 
 /**
- * Merge `{ voice, voiceFile }` into `<dir>/config.json` without losing existing settings.
- * Paths inside `dir` are saved as relative POSIX paths (e.g. `voices/myvoice.voice.gguf`).
+ * Merge `{ voice, voiceFile }` into `tts` in `<dataDir>/config.json` without losing existing
+ * settings. Paths inside `dir` (`src/voice/`) are saved as relative POSIX paths.
  *
  * @param {string} dir
  * @param {{ voice: string, voiceFile: string }} update
- * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> }} [deps]
+ * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'>, configFile?: string }} [deps]
  * @returns {{ voice: string, voiceFile: string }}
  */
 export function applyVoiceConfig(dir, update, deps = {}) {
-  const files = deps.fs ?? fs;
-  const configPath = path.join(dir, 'config.json');
-  /** @type {Record<string, unknown>} */
-  let current = {};
-  try {
-    current = JSON.parse(String(files.readFileSync(configPath, 'utf8')));
-  } catch (error) {
-    if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') {
-      throw error;
-    }
-  }
+  const configFile = deps.configFile ?? settingsPath();
   const rel = path.relative(dir, path.resolve(dir, update.voiceFile));
   const storedFile =
     rel && !rel.startsWith('..') && !path.isAbsolute(rel)
       ? rel.replaceAll('\\', '/')
       : update.voiceFile.replaceAll('\\', '/');
-  const next = { ...current, voice: update.voice, voiceFile: storedFile };
-  files.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`);
+  updateVoiceTts(
+    configFile,
+    (current) => ({ ...current, voice: update.voice, voiceFile: storedFile }),
+    deps.fs
+  );
   return { voice: update.voice, voiceFile: storedFile };
 }
 
@@ -619,15 +615,16 @@ const DEFAULT_VOICE_FILES = new Set(
 );
 
 /**
- * Read `<dir>/config.json` as an object (`{}` when it does not exist).
+ * Read `<configFile>` as an object (`{}` when it does not exist) using an injected `fs` mock.
  *
  * @param {string} configPath
  * @param {Pick<typeof fs, 'readFileSync'>} files
  * @returns {Record<string, any>}
  */
-function readUserConfig(configPath, files) {
+function readRawConfigMock(configPath, files) {
   try {
-    return JSON.parse(String(files.readFileSync(configPath, 'utf8')));
+    const parsed = JSON.parse(String(files.readFileSync(configPath, 'utf8')));
+    return isObject(parsed) ? parsed : {};
   } catch (error) {
     if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'ENOENT') {
       throw error;
@@ -637,43 +634,69 @@ function readUserConfig(configPath, files) {
 }
 
 /**
- * Write a voice to `<dir>/config.json` (`voice.js voice <name>`): a preset, or an own voice whose
- * file is `voices/<name>.voice.gguf`. A preset drops a built-in or voices/ `voiceFile` so
- * loadConfig picks the preset's file for the engine; a custom `voiceFile` elsewhere is kept (it
+ * Atomically updates `tts` in `<dataDir>/config.json` (via `updateTtsConfig`), or through an
+ * injected in-memory `fs` in unit tests.
+ *
+ * @param {string} configPath
+ * @param {(currentTts: Record<string, any>) => Record<string, any>} updater
+ * @param {Pick<typeof fs, 'readFileSync' | 'writeFileSync'>} [files]
+ * @returns {Record<string, any>}
+ */
+function updateVoiceTts(configPath, updater, files) {
+  if (!files) return updateTtsConfig(configPath, updater);
+  const raw = readRawConfigMock(configPath, files);
+  const prevTts = isObject(raw.tts) ? raw.tts : {};
+  const nextTts = updater({ ...prevTts });
+  const next = { ...raw, tts: nextTts };
+  files.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`);
+  return nextTts;
+}
+
+/**
+ * Write a voice to `tts` in `<dataDir>/config.json` (`voice.js voice <name>`): a preset, or an own
+ * voice whose file is `voices/<name>.voice.gguf`. A preset drops a built-in or voices/ `voiceFile`
+ * so loadConfig picks the preset's file for the engine; a custom `voiceFile` elsewhere is kept (it
  * still wins) and reported.
  *
  * @param {string} dir
  * @param {string} name
- * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> & Partial<Pick<typeof fs, 'existsSync'>> }} [deps]
+ * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> & Partial<Pick<typeof fs, 'existsSync'>>, configFile?: string }} [deps]
  * @returns {{ voice: string, customVoiceFile: string | null }}
  */
 export function applyVoicePreset(dir, name, deps = {}) {
-  const files = deps.fs ?? fs;
-  const configPath = path.join(dir, 'config.json');
+  const files = deps.fs;
+  const configPath = deps.configFile ?? settingsPath();
   const voice = name.trim().toLowerCase();
   if (!Object.hasOwn(VOICE_PRESETS, voice)) {
     const own = name.trim();
     const file = `voices/${own}.voice.gguf`;
     if (
       OWN_VOICE_NAME.test(own) &&
-      files.existsSync?.(path.join(dir, 'voices', `${own}.voice.gguf`))
+      (files?.existsSync ?? fs.existsSync)(path.join(dir, 'voices', `${own}.voice.gguf`))
     ) {
-      const next = { ...readUserConfig(configPath, files), voice: own, voiceFile: file };
-      files.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`);
+      updateVoiceTts(configPath, (cur) => ({ ...cur, voice: own, voiceFile: file }), files);
       return { voice: own, customVoiceFile: null };
     }
     throw new Error(
       `unknown voice "${name}" (presets: ${Object.keys(VOICE_PRESETS).join(', ')}, or a file in voices/); for a voice of your own, run voice.js import or voice.js make`
     );
   }
-  /** @type {Record<string, unknown>} */
-  const next = { ...readUserConfig(configPath, files), voice };
-  const existing = typeof next.voiceFile === 'string' ? next.voiceFile.replaceAll('\\', '/') : null;
+  /** @type {string | null} */
   let customVoiceFile = null;
-  if (existing && (DEFAULT_VOICE_FILES.has(existing) || /^voices\/[^/]+$/.test(existing)))
-    delete next.voiceFile;
-  else if (existing) customVoiceFile = existing;
-  files.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`);
+  updateVoiceTts(
+    configPath,
+    (cur) => {
+      /** @type {Record<string, any>} */
+      const next = { ...cur, voice };
+      const existing =
+        typeof next.voiceFile === 'string' ? next.voiceFile.replaceAll('\\', '/') : null;
+      if (existing && (DEFAULT_VOICE_FILES.has(existing) || /^voices\/[^/]+$/.test(existing)))
+        delete next.voiceFile;
+      else if (existing) customVoiceFile = existing;
+      return next;
+    },
+    files
+  );
   return { voice, customVoiceFile };
 }
 
@@ -694,18 +717,17 @@ const ASR_CHOICES = Object.freeze({
 });
 
 /**
- * Write the take checker to `<dir>/config.json` (`voice.js asr <choice>`).
+ * Write the take checker to `tts` in `<dataDir>/config.json` (`voice.js asr <choice>`).
  * Only the listed choices and their model names are accepted: a mistyped
  * model would stop `speech serve` from loading. Other ASR models can still be
- * set as `asr` in config.json.
+ * set as `tts.asr` in config.json.
  *
- * @param {string} dir
+ * @param {string} _dir
  * @param {string} choice
- * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> }} [deps]
+ * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'>, configFile?: string }} [deps]
  * @returns {{ asr: string | false }}
  */
-export function applyAsrConfig(dir, choice, deps = {}) {
-  const files = deps.fs ?? fs;
+export function applyAsrConfig(_dir, choice, deps = {}) {
   const key = choice.trim().toLowerCase();
   const found = Object.values(ASR_CHOICES).find((c) => c.asr === key);
   const asr = Object.hasOwn(ASR_CHOICES, key)
@@ -713,12 +735,11 @@ export function applyAsrConfig(dir, choice, deps = {}) {
     : found?.asr;
   if (asr === undefined) {
     throw new Error(
-      `unknown checker "${choice}" (choices: ${Object.keys(ASR_CHOICES).join(', ')}); set another ASR model as "asr" in config.json`
+      `unknown checker "${choice}" (choices: ${Object.keys(ASR_CHOICES).join(', ')}); set another ASR model as "tts.asr" in config.json`
     );
   }
-  const configPath = path.join(dir, 'config.json');
-  const next = { ...readUserConfig(configPath, files), asr };
-  files.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`);
+  const configPath = deps.configFile ?? settingsPath();
+  updateVoiceTts(configPath, (cur) => ({ ...cur, asr }), deps.fs);
   return { asr };
 }
 
@@ -753,13 +774,13 @@ export function voicePresetLines(config) {
 }
 
 /**
- * Merge a model preset (and optional `--device` / `--steps`) into `<dir>/config.json`
+ * Merge a model preset (and optional `--device` / `--steps`) into `tts` in `<dataDir>/config.json`
  * without losing unrelated user settings. Built-in default `voiceFile` values are
  * cleared when switching engines so `loadConfig` picks the matching codec default.
  *
- * @param {string} dir
+ * @param {string} _dir
  * @param {{ model?: string, device?: string, steps?: number | null }} update
- * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> }} [deps]
+ * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'>, configFile?: string }} [deps]
  * @returns {{
  *   preset: string | null,
  *   model: string,
@@ -769,84 +790,106 @@ export function voicePresetLines(config) {
  *   customVoiceFile: string | null,
  * }}
  */
-export function applyModelConfig(dir, update, deps = {}) {
-  const files = deps.fs ?? fs;
-  const configPath = path.join(dir, 'config.json');
-  const current = readUserConfig(configPath, files);
-  const next = { ...current };
-  const resolved = resolveModelPreset(
-    update.model ?? (typeof current.model === 'string' ? current.model : DEFAULTS.model)
-  );
-  const effectiveEngine =
-    update.model !== undefined
-      ? resolved.engine
-      : detectEngine(
-          resolved.model,
-          typeof current.engine === 'string' ? current.engine : undefined
-        );
-  let customVoiceFile = null;
-
-  if (update.model !== undefined) {
-    next.model = resolved.model;
-    delete next.engine;
-    const existingVoiceFile =
-      typeof next.voiceFile === 'string' ? next.voiceFile.replaceAll('\\', '/') : null;
-    if (existingVoiceFile && DEFAULT_VOICE_FILES.has(existingVoiceFile)) {
-      delete next.voiceFile;
-    } else if (existingVoiceFile) {
-      customVoiceFile = existingVoiceFile;
-    }
-  } else if (update.steps === null && resolved.preset && resolved.steps !== null) {
-    // Expand saved preset names (e.g. "irodori-tts-16") so loadConfig does not
-    // re-apply the preset's steps after `--steps default`.
-    next.model = resolved.model;
-  }
-
-  const nextSteps =
-    update.steps !== undefined
-      ? update.steps
-      : update.model !== undefined
-        ? resolved.steps
-        : next.irodori && Object.hasOwn(next.irodori, 'steps')
-          ? next.irodori.steps
-          : (resolved.steps ?? null);
-
-  if (update.steps !== undefined || update.model !== undefined) {
-    const nextIrodori = next.irodori && typeof next.irodori === 'object' ? { ...next.irodori } : {};
-    const savedModelPreset = Object.hasOwn(MODEL_PRESETS, resolved.model.toLowerCase())
-      ? MODEL_PRESETS[/** @type {keyof typeof MODEL_PRESETS} */ (resolved.model.toLowerCase())]
-      : null;
-    if (effectiveEngine === 'irodori' && nextSteps !== null) {
-      nextIrodori.steps = nextSteps;
-    } else if (
-      effectiveEngine === 'irodori' &&
-      nextSteps === null &&
-      savedModelPreset?.steps !== null &&
-      savedModelPreset?.steps !== undefined
-    ) {
-      nextIrodori.steps = null;
-    } else {
-      delete nextIrodori.steps;
-    }
-    if (Object.keys(nextIrodori).length > 0) next.irodori = nextIrodori;
-    else delete next.irodori;
-  }
-
-  if (update.device !== undefined) {
-    const dev = update.device.trim();
-    if (!dev || dev === 'auto' || dev === 'default') delete next.device;
-    else next.device = dev;
-  }
-
-  files.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`);
-  return {
-    preset: resolved.preset,
-    model: resolved.model,
-    engine: effectiveEngine,
-    steps: effectiveEngine === 'irodori' ? nextSteps : null,
-    device: typeof next.device === 'string' ? next.device : null,
-    customVoiceFile,
+export function applyModelConfig(_dir, update, deps = {}) {
+  const configPath = deps.configFile ?? settingsPath();
+  /** @type {{
+   *   preset: string | null,
+   *   model: string,
+   *   engine: 'drama' | 'irodori',
+   *   steps: number | null,
+   *   device: string | null,
+   *   customVoiceFile: string | null,
+   * }} */
+  let result = {
+    preset: null,
+    model: DEFAULTS.model,
+    engine: 'drama',
+    steps: null,
+    device: null,
+    customVoiceFile: null,
   };
+  updateVoiceTts(
+    configPath,
+    (current) => {
+      const next = { ...current };
+      const resolved = resolveModelPreset(
+        update.model ?? (typeof current.model === 'string' ? current.model : DEFAULTS.model)
+      );
+      const effectiveEngine =
+        update.model !== undefined
+          ? resolved.engine
+          : detectEngine(
+              resolved.model,
+              typeof current.engine === 'string' ? current.engine : undefined
+            );
+      let customVoiceFile = null;
+
+      if (update.model !== undefined) {
+        next.model = resolved.model;
+        delete next.engine;
+        const existingVoiceFile =
+          typeof next.voiceFile === 'string' ? next.voiceFile.replaceAll('\\', '/') : null;
+        if (existingVoiceFile && DEFAULT_VOICE_FILES.has(existingVoiceFile)) {
+          delete next.voiceFile;
+        } else if (existingVoiceFile) {
+          customVoiceFile = existingVoiceFile;
+        }
+      } else if (update.steps === null && resolved.preset && resolved.steps !== null) {
+        // Expand saved preset names (e.g. "irodori-tts-16") so loadConfig does not
+        // re-apply the preset's steps after `--steps default`.
+        next.model = resolved.model;
+      }
+
+      const nextSteps =
+        update.steps !== undefined
+          ? update.steps
+          : update.model !== undefined
+            ? resolved.steps
+            : next.irodori && Object.hasOwn(next.irodori, 'steps')
+              ? next.irodori.steps
+              : (resolved.steps ?? null);
+
+      if (update.steps !== undefined || update.model !== undefined) {
+        const nextIrodori =
+          next.irodori && typeof next.irodori === 'object' ? { ...next.irodori } : {};
+        const savedModelPreset = Object.hasOwn(MODEL_PRESETS, resolved.model.toLowerCase())
+          ? MODEL_PRESETS[/** @type {keyof typeof MODEL_PRESETS} */ (resolved.model.toLowerCase())]
+          : null;
+        if (effectiveEngine === 'irodori' && nextSteps !== null) {
+          nextIrodori.steps = nextSteps;
+        } else if (
+          effectiveEngine === 'irodori' &&
+          nextSteps === null &&
+          savedModelPreset?.steps !== null &&
+          savedModelPreset?.steps !== undefined
+        ) {
+          nextIrodori.steps = null;
+        } else {
+          delete nextIrodori.steps;
+        }
+        if (Object.keys(nextIrodori).length > 0) next.irodori = nextIrodori;
+        else delete next.irodori;
+      }
+
+      if (update.device !== undefined) {
+        const dev = update.device.trim();
+        if (!dev || dev === 'auto' || dev === 'default') delete next.device;
+        else next.device = dev;
+      }
+
+      result = {
+        preset: resolved.preset,
+        model: resolved.model,
+        engine: effectiveEngine,
+        steps: effectiveEngine === 'irodori' ? nextSteps : null,
+        device: typeof next.device === 'string' ? next.device : null,
+        customVoiceFile,
+      };
+      return next;
+    },
+    deps.fs
+  );
+  return result;
 }
 
 /**
@@ -1083,7 +1126,12 @@ async function main() {
     command = 'model';
     rest = argv;
   }
-  let config = loadConfig(DIR);
+  const configFile = settingsPath();
+  migrateLegacyConfig(configFile, {
+    legacyVoiceFile: path.join(DIR, 'config.json'),
+    stateFile: statePath(),
+  });
+  let config = loadConfig(configFile, { voiceDir: DIR });
   if (command === 'model') {
     const opts = parseModelOptions(rest, { allowPositionalModel: true });
     if (opts.model === undefined && opts.device === undefined && opts.steps === undefined) {
@@ -1091,8 +1139,8 @@ async function main() {
       return 0;
     }
     const prev = config;
-    const applied = applyModelConfig(DIR, opts);
-    config = loadConfig(DIR);
+    const applied = applyModelConfig(DIR, opts, { configFile });
+    config = loadConfig(configFile, { voiceDir: DIR });
     printModel('config.json updated', applied);
     await reloadIfUp(
       config,
@@ -1107,8 +1155,8 @@ async function main() {
       return 0;
     }
     const prev = config;
-    const applied = applyVoicePreset(DIR, rest.join(' '));
-    config = loadConfig(DIR);
+    const applied = applyVoicePreset(DIR, rest.join(' '), { configFile });
+    config = loadConfig(configFile, { voiceDir: DIR });
     console.log(`config.json updated: voice="${applied.voice}" (${config.voiceFile})`);
     if (applied.customVoiceFile) {
       console.log(
@@ -1124,8 +1172,8 @@ async function main() {
       return 0;
     }
     const prev = config;
-    const applied = applyAsrConfig(DIR, rest.join(' '));
-    config = loadConfig(DIR);
+    const applied = applyAsrConfig(DIR, rest.join(' '), { configFile });
+    config = loadConfig(configFile, { voiceDir: DIR });
     console.log(`config.json updated: asr=${JSON.stringify(applied.asr)}`);
     await reloadIfUp(config, prev.asr !== config.asr);
     return 0;
@@ -1136,8 +1184,8 @@ async function main() {
     let failed = false;
     if (opts.model !== undefined || opts.device !== undefined || opts.steps !== undefined) {
       const prev = config;
-      const applied = applyModelConfig(DIR, opts);
-      config = loadConfig(DIR);
+      const applied = applyModelConfig(DIR, opts, { configFile });
+      config = loadConfig(configFile, { voiceDir: DIR });
       printModel('model', applied);
       if (modelChanged(prev, config) && (await engineUp(config.port))) {
         console.log(await reloadEngine(config, STATE_DIR, engineDeps(config)));
@@ -1246,10 +1294,14 @@ async function main() {
       if (status !== 0) return status;
       console.log(`voice file created: ${outPath}`);
       if (parsed.use) {
-        const applied = applyVoiceConfig(DIR, {
-          voice: parsed.name,
-          voiceFile: outPath,
-        });
+        const applied = applyVoiceConfig(
+          DIR,
+          {
+            voice: parsed.name,
+            voiceFile: outPath,
+          },
+          { configFile }
+        );
         console.log(
           `config.json updated: voice="${applied.voice}", voiceFile="${applied.voiceFile}"\nreload engine: node voice.js off && node voice.js on`
         );

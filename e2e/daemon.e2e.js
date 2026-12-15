@@ -17,6 +17,7 @@ let engine;
 /** @type {string[]} */
 const asked = [];
 let voiceDir = '';
+let port = 0;
 
 /** A buzzy 1.5 s tone: loud enough to open her mouth. */
 function tone() {
@@ -51,13 +52,9 @@ test.beforeAll(async () => {
     res.end(tone());
   });
   await new Promise((r) => engine.listen(0, '127.0.0.1', () => r(undefined)));
-  const port = /** @type {import('node:net').AddressInfo} */ (engine.address()).port;
+  port = /** @type {import('node:net').AddressInfo} */ (engine.address()).port;
   voiceDir = path.join(ctx.home, 'voice');
   mkdirSync(voiceDir, { recursive: true });
-  writeFileSync(
-    path.join(voiceDir, 'config.json'),
-    JSON.stringify({ port, style: null, asr: null, verifyTakes: false, leadMs: 0, gapMs: 0 })
-  );
 });
 
 test.afterAll(async () => {
@@ -72,9 +69,15 @@ test.afterAll(async () => {
   await ctx?.app.close();
 });
 
-/** @param {{ voice: boolean, avatar: boolean }} switches */
+/** @param {{ voice: boolean, avatar: boolean, bubble?: boolean, progress?: boolean }} switches */
 const setSwitches = (switches) =>
-  writeFileSync(path.join(ctx.home, 'config.json'), JSON.stringify(switches));
+  writeFileSync(
+    path.join(ctx.home, 'config.json'),
+    JSON.stringify({
+      ...switches,
+      tts: { port, style: null, asr: null, verifyTakes: false, leadMs: 0, gapMs: 0 },
+    })
+  );
 
 /** Runs the hook as Claude Code would. @param {unknown} payload */
 function hook(payload) {
