@@ -215,8 +215,7 @@ behind them:
   `src/voice/`. Existing legacy `src/voice/config.json` files are migrated once into
   `<data>/config.json` and renamed to `config.json.migrated`; `echan setup --voice-config <file>`
   imports directly into `<data>/config.json`. Before the legacy file is renamed, any running
-  daemon is stopped (identified by pid and waited for), so the next hook starts the current code;
-  if it does not stop in time, the migration is deferred and retried on the next run.
+  daemon is asked to exit so the next hook starts the current code.
 
 ## 10. Testing
 

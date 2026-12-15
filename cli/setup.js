@@ -64,13 +64,8 @@ export async function setup(options) {
   const migrated = await migrateLegacyConfigSafely(
     configFile,
     { legacyVoiceFile: legacyVoice, stateFile },
-    { stop: options.stopDaemon }
+    options.stopDaemon
   );
-  if (migrated.deferred) {
-    throw new Error(
-      `daemon is still running; cannot migrate ${legacyVoice}\nFix: node cli/echan.js daemon stop, then retry setup`
-    );
-  }
   if (migrated.migratedVoice) {
     notes.push(`migrated ${legacyVoice} into ${configFile} (renamed legacy file to .migrated)`);
   }

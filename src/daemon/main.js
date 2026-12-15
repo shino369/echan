@@ -98,13 +98,10 @@ async function main() {
     process.exit(0);
   };
   const configFile = settingsPath();
-  const migrated = await migrateLegacyConfigSafely(configFile, {
+  await migrateLegacyConfigSafely(configFile, {
     legacyVoiceFile: path.join(VOICE_DIR, 'config.json'),
     stateFile: statePath(),
   });
-  if (migrated.deferred) {
-    throw new Error('could not stop the running daemon to migrate the legacy voice config');
-  }
   const daemon = createDaemon({
     loadSwitches: () => loadFlags(configFile),
     loadVoiceConfig: () => loadConfig(configFile, { voiceDir: VOICE_DIR }),

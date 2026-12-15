@@ -843,15 +843,10 @@ async function main() {
   const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
   fs.rmSync(jobFile, { force: true });
   const configFile = settingsPath();
-  const migrated = await migrateLegacyConfigSafely(configFile, {
+  await migrateLegacyConfigSafely(configFile, {
     legacyVoiceFile: path.join(DIR, 'config.json'),
     stateFile: statePath(),
   });
-  if (migrated.deferred) {
-    throw new Error(
-      `could not stop the running daemon to migrate ${path.join(DIR, 'config.json')}`
-    );
-  }
   const config = loadConfig(configFile, { voiceDir: DIR });
   const pidFile = path.join(STATE_DIR, 'say.pid');
   fs.mkdirSync(STATE_DIR, { recursive: true });

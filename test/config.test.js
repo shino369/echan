@@ -358,7 +358,7 @@ describe('needsLegacyVoiceMigration and migrateLegacyConfigSafely', () => {
     expect(needsLegacyVoiceMigration(file, legacyVoice)).toBe(false);
   });
 
-  test('stops the daemon before renaming the legacy voice file and waits for it', async () => {
+  test('stops the daemon before renaming the legacy voice file', async () => {
     const dir = fresh();
     const file = path.join(dir, 'config.json');
     const legacyVoice = path.join(dir, 'legacy.json');
@@ -367,40 +367,15 @@ describe('needsLegacyVoiceMigration and migrateLegacyConfigSafely', () => {
     const result = await migrateLegacyConfigSafely(
       file,
       { legacyVoiceFile: legacyVoice },
-      {
-        stop: async () => {
-          legacyAtStop = existsSync(legacyVoice);
-          return true;
-        },
+      async () => {
+        legacyAtStop = existsSync(legacyVoice);
+        return true;
       }
     );
     expect(legacyAtStop).toBe(true);
-    expect(result).toEqual({ migratedVoice: true, migratedBubble: false, deferred: false });
+    expect(result).toEqual({ migratedVoice: true, migratedBubble: false });
     expect(existsSync(legacyVoice)).toBe(false);
     expect(existsSync(`${legacyVoice}.migrated`)).toBe(true);
-  });
-
-  test('defers migration when the daemon cannot be stopped and retries later', async () => {
-    const dir = fresh();
-    const file = path.join(dir, 'config.json');
-    const legacyVoice = path.join(dir, 'legacy.json');
-    writeFileSync(legacyVoice, JSON.stringify({ model: 'irodori-tts-v5' }));
-    const deferred = await migrateLegacyConfigSafely(
-      file,
-      { legacyVoiceFile: legacyVoice },
-      { stop: async () => false }
-    );
-    expect(deferred).toEqual({ migratedVoice: false, migratedBubble: false, deferred: true });
-    expect(existsSync(legacyVoice)).toBe(true);
-    expect(existsSync(file)).toBe(false);
-
-    const retried = await migrateLegacyConfigSafely(
-      file,
-      { legacyVoiceFile: legacyVoice },
-      { stop: async () => true }
-    );
-    expect(retried).toEqual({ migratedVoice: true, migratedBubble: false, deferred: false });
-    expect(existsSync(legacyVoice)).toBe(false);
   });
 
   test('does not stop the daemon when no legacy voice migration is pending', async () => {
@@ -409,18 +384,12 @@ describe('needsLegacyVoiceMigration and migrateLegacyConfigSafely', () => {
     const stateFile = path.join(dir, 'state.json');
     writeFileSync(stateFile, JSON.stringify({ avatar: { ui: { bubble: false } } }));
     let stops = 0;
-    const result = await migrateLegacyConfigSafely(
-      file,
-      { stateFile },
-      {
-        stop: async () => {
-          stops++;
-          return false;
-        },
-      }
-    );
+    const result = await migrateLegacyConfigSafely(file, { stateFile }, async () => {
+      stops++;
+      return false;
+    });
     expect(stops).toBe(0);
-    expect(result).toEqual({ migratedVoice: false, migratedBubble: true, deferred: false });
+    expect(result).toEqual({ migratedVoice: false, migratedBubble: true });
   });
 
   test('uses the shared daemon stop by default', async () => {
@@ -432,7 +401,7 @@ describe('needsLegacyVoiceMigration and migrateLegacyConfigSafely', () => {
     process.env.ECHAN_HOME = fresh();
     try {
       const result = await migrateLegacyConfigSafely(file, { legacyVoiceFile: legacyVoice });
-      expect(result).toEqual({ migratedVoice: true, migratedBubble: false, deferred: false });
+      expect(result).toEqual({ migratedVoice: true, migratedBubble: false });
     } finally {
       if (previous === undefined) delete process.env.ECHAN_HOME;
       else process.env.ECHAN_HOME = previous;

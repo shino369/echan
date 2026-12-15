@@ -555,43 +555,7 @@ describe('startDaemonServer', () => {
       });
       expect((await post('/v1/stop', {})).json).toEqual({ ok: true });
       expect((await request({ socketPath, path: '/v1/nothing', token })).status).toBe(404);
-      expect(
-        (
-          await request({
-            socketPath,
-            method: 'POST',
-            path: '/v1/exit',
-            raw: Buffer.from('not-json'),
-            token,
-          })
-        ).status
-      ).toBe(400);
-      expect((await post('/v1/exit', { pid: process.pid + 1 })).status).toBe(409);
-      expect((await post('/v1/exit', { pid: process.pid })).json).toEqual({ ok: true });
-      await new Promise((r) => setImmediate(r));
-      expect(onExit).toHaveBeenCalledOnce();
-    } finally {
-      daemon.close();
-      await close();
-    }
-  });
-
-  it('exits on /v1/exit without a pid for older callers', async () => {
-    const dir = fresh();
-    const token = 'e'.repeat(64);
-    const socketPath = daemonSocketPath({ env: { ...process.env, ECHAN_HOME: dir }, token });
-    const { daemon } = setup();
-    const onExit = vi.fn();
-    const { close } = await startDaemonServer({ socketPath, daemon, onExit, token });
-    try {
-      const res = await request({
-        socketPath,
-        method: 'POST',
-        path: '/v1/exit',
-        json: {},
-        token,
-      });
-      expect(res.json).toEqual({ ok: true });
+      expect((await post('/v1/exit', {})).json).toEqual({ ok: true });
       await new Promise((r) => setImmediate(r));
       expect(onExit).toHaveBeenCalledOnce();
     } finally {

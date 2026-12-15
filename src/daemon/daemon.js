@@ -2,7 +2,6 @@
 // The voice rules (dedupe, cooldown, engine check, reply shaping) are kyoten-voice's, unchanged.
 import http from 'node:http';
 import { listenPrivate } from '../shared/listen.js';
-import { isObject } from '../shared/motions.js';
 import { validAuthToken } from '../shared/paths.js';
 import { redactSecrets } from '../agents/redact.js';
 import { handleStop, progressOf, replyOf, selectProgress } from '../voice/hook.js';
@@ -289,18 +288,13 @@ export async function startDaemonServer({ socketPath, daemon, onExit, token }) {
       const answer = daemon.event(body);
       return sendJson(res, answer.ok ? 200 : 400, answer);
     }
-    if (route === 'POST /v1/exit') {
-      const body = await readJson(req);
-      if (!isObject(body)) return sendJson(res, 400, { ok: false, error: 'invalid body' });
-      if (typeof body.pid === 'number' && body.pid !== process.pid) {
-        return sendJson(res, 409, { ok: false, error: 'daemon pid mismatch' });
-      }
-      sendJson(res, 200, { ok: true });
-      return setImmediate(onExit);
-    }
     req.resume();
     if (route === 'GET /v1/status') return sendJson(res, 200, daemon.status());
     if (route === 'POST /v1/stop') return sendJson(res, 200, daemon.stop());
+    if (route === 'POST /v1/exit') {
+      sendJson(res, 200, { ok: true });
+      return setImmediate(onExit);
+    }
     return sendJson(res, 404, { ok: false, error: `no route ${route}` });
   });
   server.requestTimeout = 10_000;

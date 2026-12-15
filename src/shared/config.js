@@ -375,21 +375,16 @@ export function needsLegacyVoiceMigration(file, legacyVoiceFile) {
 }
 
 /**
- * Imports legacy config only after confirming no running daemon still needs the legacy voice
- * file: an older daemon reads `src/voice/config.json`, so renaming it under a live daemon makes
- * that daemon fall back to defaults. When `stop` returns false (the daemon did not stop in
- * time), the legacy file is left in place and the result is `deferred: true`, so the next entry
- * point sees the same pending migration and retries it.
+ * Asks any running daemon to exit before a pending voice migration renames the legacy
+ * `src/voice/config.json` out from under older daemon code (which would then fall back to
+ * defaults), then runs the migration.
  *
  * @param {string} file
  * @param {{ legacyVoiceFile?: string, stateFile?: string }} [sources]
- * @param {{ stop?: () => Promise<boolean> }} [options]
- * @returns {Promise<{ migratedVoice: boolean, migratedBubble: boolean, deferred: boolean }>}
+ * @param {() => Promise<boolean>} [stop]
+ * @returns {Promise<{ migratedVoice: boolean, migratedBubble: boolean }>}
  */
-export async function migrateLegacyConfigSafely(file, sources = {}, options = {}) {
-  if (needsLegacyVoiceMigration(file, sources.legacyVoiceFile)) {
-    const stop = options.stop ?? stopDaemon;
-    if (!(await stop())) return { migratedVoice: false, migratedBubble: false, deferred: true };
-  }
-  return { ...migrateLegacyConfig(file, sources), deferred: false };
+export async function migrateLegacyConfigSafely(file, sources = {}, stop = stopDaemon) {
+  if (needsLegacyVoiceMigration(file, sources.legacyVoiceFile)) await stop();
+  return migrateLegacyConfig(file, sources);
 }

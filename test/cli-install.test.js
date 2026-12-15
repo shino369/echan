@@ -213,56 +213,6 @@ describe('echan setup', () => {
     });
   });
 
-  it('stops a running daemon before migrating during setup', async () => {
-    const root = fresh();
-    const configFile = path.join(root, 'data', 'config.json');
-    const legacy = path.join(root, 'src', 'voice', 'config.json');
-    mkdirSync(path.join(root, 'src', 'voice'), { recursive: true });
-    writeFileSync(legacy, JSON.stringify({ model: 'irodori-tts-v5', voice: 'echan' }));
-    let legacyAtStop = false;
-    const stopDaemon = vi.fn(async () => {
-      legacyAtStop = existsSync(legacy);
-      return true;
-    });
-    const t = io({
-      root,
-      settingsFile: configFile,
-      setupOptions: {
-        nodeVersion: '24.1.0',
-        has: () => true,
-        resolve: () => fakeElectron(root),
-        stopDaemon,
-      },
-    });
-
-    expect(await main(['setup'], t.deps)).toBe(0);
-    expect(stopDaemon).toHaveBeenCalledOnce();
-    expect(legacyAtStop).toBe(true);
-    expect(existsSync(legacy)).toBe(false);
-  });
-
-  it('keeps the legacy voice config when setup cannot stop the daemon', async () => {
-    const root = fresh();
-    const configFile = path.join(root, 'data', 'config.json');
-    const legacy = path.join(root, 'src', 'voice', 'config.json');
-    mkdirSync(path.join(root, 'src', 'voice'), { recursive: true });
-    writeFileSync(legacy, JSON.stringify({ model: 'irodori-tts-v5' }));
-    await expect(
-      setup({
-        root,
-        installFile: path.join(root, 'i.json'),
-        configFile,
-        stateFile: path.join(root, 'data', 'state.json'),
-        modelDir: root,
-        has: () => true,
-        resolve: () => fakeElectron(root),
-        stopDaemon: async () => false,
-      })
-    ).rejects.toThrow(/daemon is still running/);
-    expect(existsSync(legacy)).toBe(true);
-    expect(existsSync(configFile)).toBe(false);
-  });
-
   it('refuses missing, malformed, or non-object --voice-config without writing config.json', async () => {
     const root = fresh();
     const configFile = path.join(root, 'data', 'config.json');
