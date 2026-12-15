@@ -10,8 +10,8 @@ const GAP = 0.13;
 const EDGE = 0.02;
 /** Font scales, largest first, tried when a line does not fit above her head (to 40 %). */
 const FONT_SCALES = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4];
-/** How far (as a fraction of window height) the box may drop toward her head near the screen top. */
-const TOP_DROP = 0.12;
+/** Lowest the box bottom may drop near the screen top, as a fraction of window height (her head centre is about 0.31). */
+const HEAD_LINE = 0.3;
 
 /** @typedef {{ x: number, y: number, width: number, height: number }} Area */
 
@@ -94,10 +94,11 @@ export function createBubble(el) {
     el.style.right = 'auto';
     const topEdge = area.y > 0 ? area.y + margin : 0;
     const baseBottom = parseFloat(style.bottom);
+    const maxDrop = Math.max(0, height * HEAD_LINE - (height - baseBottom));
     let dropped = 0;
     if (area.y > 0) {
       const needed = topEdge - el.getBoundingClientRect().top;
-      dropped = Math.min(height * TOP_DROP, Math.max(0, needed));
+      dropped = Math.min(maxDrop, Math.max(0, needed));
       if (dropped > 0) el.style.bottom = `${baseBottom - dropped}px`;
     }
     const base = parseFloat(style.fontSize);

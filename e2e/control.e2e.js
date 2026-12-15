@@ -218,6 +218,7 @@ test('keeps the speech bubble inside the screen when E-chan is near an edge', as
         right: rect.right,
         top: rect.top,
         bottom: rect.bottom,
+        fontSize: el.style.fontSize,
         tail:
           rect.left +
           parseFloat(style.borderLeftWidth) +
@@ -228,6 +229,7 @@ test('keeps the speech bubble inside the screen when E-chan is near an edge', as
     return {
       bounds: view.bounds,
       workArea: view.workArea,
+      fontSize: box.fontSize,
       screen: {
         left: view.bounds.x + box.left,
         right: view.bounds.x + box.right,
@@ -293,6 +295,12 @@ test('keeps the speech bubble inside the screen when E-chan is near an edge', as
     await expect.poll(reported).toMatchObject({ inside: true, tailInside: true });
     const top = (await measure()).screen.top;
     expect(top).toBeGreaterThanOrEqual(initial.workArea.y);
+
+    // 120 px above the top, it can still drop toward her head at full font size.
+    await move(initial.workArea.x - 120, initial.workArea.y - 120);
+    await show(long);
+    await expect.poll(reported).toEqual(inside);
+    expect((await measure()).fontSize).toBe('');
   } finally {
     await move(initial.bounds.x, initial.bounds.y);
     await ctx.page.evaluate(() => /** @type {any} */ (window).__echan.bubble.hide());
