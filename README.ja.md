@@ -47,19 +47,9 @@ node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 
 <a id="bring-your-own-model-and-voice"></a>
 
-## よく使うコマンド
+## コマンド一覧
 
-以下の `echan` は、クローン内では `node cli/echan.js`、kyoten ワークスペースでは `pnpm plugin run echan` を指します。
-
-| やりたいこと                       | 実行するコマンド                                                                                                         |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| 音声やアバターをオン・オフする     | `echan voice on` / `voice off`、`echan avatar on` / `avatar off`                                                         |
-| 動いているものを確認する           | `echan voice status`（エンジン）、`echan ping`（アプリ）、`echan daemon status`                                          |
-| しばらく静かにさせる               | `echan ui mute=on`、`ui hooks=off`、`ui bubble=off`（`=on` で元に戻る）                                                  |
-| すべてのコマンドを一覧する         | `echan help`、音声のコマンドは `echan voice help`                                                                        |
-| キュー、状態、パラメータを一覧する | `echan cues`、`echan rig`                                                                                                |
-| 更新する                           | クローンで `git pull` と `pnpm install`（スキルとプラグインのコピーの更新は、下のエージェント CLI と kyoten の節を参照） |
-| エージェント CLI から外す          | `echan uninstall --scope global`（または `project`）、kyoten では `pnpm plugin remove --hook echan --skill echan`        |
+`node cli/echan.js help` ですべてのコマンドを、`node cli/echan.js voice help` で音声エンジンのコマンドを表示します。両方を [docs/cli.md](docs/cli.md) にまとめてあり、このヘルプから生成しています（`pnpm docs:cli`）。kyoten ワークスペースでは `pnpm plugin run echan <command>` として実行します。
 
 ## 独自のモデルと音声を使う
 

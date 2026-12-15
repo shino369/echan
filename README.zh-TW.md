@@ -47,19 +47,9 @@ node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 
 <a id="bring-your-own-model-and-voice"></a>
 
-## 常用指令
+## 指令列表
 
-以下的 `echan` 在 clone 中代表 `node cli/echan.js`，在 kyoten 工作區中代表 `pnpm plugin run echan`。
-
-| 想做的事                 | 執行的指令                                                                                                |
-| ------------------------ | --------------------------------------------------------------------------------------------------------- |
-| 開啟或關閉語音與桌面角色 | `echan voice on` / `voice off`、`echan avatar on` / `avatar off`                                          |
-| 查看正在執行的項目       | `echan voice status`（引擎）、`echan ping`（應用程式）、`echan daemon status`                             |
-| 暫時讓她安靜             | `echan ui mute=on`、`ui hooks=off`、`ui bubble=off`（`=on` 即可復原）                                     |
-| 列出所有指令             | `echan help`；語音指令：`echan voice help`                                                                |
-| 列出動作、狀態與參數     | `echan cues`、`echan rig`                                                                                 |
-| 更新                     | 在 clone 中執行 `git pull` 與 `pnpm install`（更新技能與外掛的複本，請見下方代理程式 CLI 與 kyoten 章節） |
-| 從代理程式 CLI 移除      | `echan uninstall --scope global`（或 `project`）；kyoten：`pnpm plugin remove --hook echan --skill echan` |
+`node cli/echan.js help` 會列出所有指令，`node cli/echan.js voice help` 會列出語音引擎的指令。[docs/cli.md](docs/cli.md) 收錄了兩者，內容由這些說明自動產生（`pnpm docs:cli`）。在 kyoten 工作區中，請以 `pnpm plugin run echan <command>` 執行。
 
 ## 匯入自訂模型與語音
 
