@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createDaemon,
@@ -18,6 +20,30 @@ const stop = (reply, session = 's') => ({
   harness: 'claude',
   payload: { hook_event_name: 'Stop', session_id: session, last_assistant_message: reply },
 });
+
+/** @param {string} session @param {string} text */
+function codexProgress(session, text) {
+  const transcript_path = path.join(fresh(), 'rollout.jsonl');
+  const turn_id = `turn-${session}`;
+  const entry = {
+    type: 'event_msg',
+    payload: {
+      type: 'item_completed',
+      turn_id,
+      item: {
+        type: 'AgentMessage',
+        phase: 'commentary',
+        id: 'msg-1',
+        content: [{ type: 'Text', text }],
+      },
+    },
+  };
+  fs.writeFileSync(transcript_path, JSON.stringify(entry) + '\n');
+  return {
+    harness: 'codex',
+    payload: { hook_event_name: 'PostToolUse', session_id: session, turn_id, transcript_path },
+  };
+}
 
 /** @param {Partial<import('../../src/daemon/daemon.js').DaemonDeps>} over */
 function setup(over = {}) {
@@ -270,6 +296,45 @@ describe('createDaemon', () => {
     expect(sinks[0].stop).toHaveBeenCalledOnce();
     expect(daemon.status().speaking).toBe(false);
     release();
+  });
+
+  it('captures Codex commentary before a queued turn finishes', async () => {
+    const { daemon, spoken } = setup({
+      loadVoiceConfig: () => ({ ...config, progress: { ...config.progress, enabled: true } }),
+    });
+    open.push(daemon);
+    const text = '最初のテストを実行するね。';
+    const event = codexProgress('s1', text);
+
+    expect(daemon.event(event)).toEqual({ ok: true });
+    fs.appendFileSync(
+      event.payload.transcript_path,
+      '{"type":"event_msg","payload":{"type":"task_complete"}}\n'
+    );
+    await flush(daemon);
+
+    expect(spoken).toEqual([text]);
+  });
+
+  it('remembers Codex commentary when a different session speaks in between', async () => {
+    const { daemon, spoken } = setup({
+      loadVoiceConfig: () => ({
+        ...config,
+        progress: { ...config.progress, enabled: true, cooldownMs: 0 },
+      }),
+    });
+    open.push(daemon);
+    const firstText = '最初のテストを実行するね。';
+    const secondText = '次のテストを実行するね。';
+    const first = codexProgress('s1', firstText);
+    const second = codexProgress('s2', secondText);
+
+    for (const event of [first, second, first]) {
+      daemon.event(event);
+      await flush(daemon);
+    }
+
+    expect(spoken).toEqual([firstText, secondText]);
   });
 
   it('skips progress notes while a reply plays', async () => {

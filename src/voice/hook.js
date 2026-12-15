@@ -16,10 +16,12 @@ import { toSpeech } from './speech.js';
  *   event?: string,
  *   harness?: string,
  *   session?: string | null,
+ *   progressNote?: ProgressNote | null,
  *   raw?: {
  *     last_assistant_message?: unknown,
  *     transcript_path?: unknown,
  *     transcriptPath?: unknown,
+ *     turn_id?: unknown,
  *     terminationReason?: unknown,
  *     conversationId?: unknown,
  *     session_id?: unknown,
@@ -144,6 +146,34 @@ export function lastProgressFromClaudeTranscript(file) {
   return note();
 }
 
+/** @param {unknown} file @param {unknown} turnId @returns {ProgressNote | null} */
+function lastProgressFromCodexTranscript(file, turnId) {
+  if (typeof file !== 'string' || !path.isAbsolute(file) || !file.endsWith('.jsonl')) return null;
+  if (typeof turnId !== 'string' || !turnId) return null;
+
+  // Completed items carry the turn ID even when the Bash hook comes from a nested tool call.
+  const latest = readTranscriptTail(file)?.findLast((entry) => {
+    if (entry?.type !== 'event_msg') return false;
+    const event = entry.payload;
+    return (
+      event?.type === 'task_started' ||
+      event?.type === 'task_complete' ||
+      (event?.type === 'item_completed' &&
+        (event.item?.type === 'AgentMessage' || event.item?.type === 'UserMessage'))
+    );
+  })?.payload;
+  if (latest?.turn_id !== turnId) return null;
+  const item = latest.item;
+  if (item?.type !== 'AgentMessage' || item.phase !== 'commentary') return null;
+  if (typeof item.id !== 'string' || !Array.isArray(item.content)) return null;
+  const text = item.content
+    .filter((/** @type {any} */ block) => block?.type === 'Text' && typeof block.text === 'string')
+    .map((/** @type {any} */ block) => block.text)
+    .join('\n')
+    .trim();
+  return text ? { id: `turn:${turnId}:message:${item.id}`, text } : null;
+}
+
 /**
  * The reply text for Stop events: `last_assistant_message` (Claude Code and
  * Codex), else in Claude Code the transcript's last assistant message, else in
@@ -180,12 +210,15 @@ export function replyOf(input) {
  * @param {HookInput} input
  * @returns {ProgressNote | null}
  */
-function progressOf(input) {
+export function progressOf(input) {
   const raw = input.raw ?? {};
   if (input.harness === 'agy') {
     return lastProgressFromAgyTranscript(raw.transcriptPath ?? raw.transcript_path);
   }
   if (input.harness === 'claude') return lastProgressFromClaudeTranscript(raw.transcript_path);
+  if (input.harness === 'codex') {
+    return lastProgressFromCodexTranscript(raw.transcript_path, raw.turn_id);
+  }
   return null;
 }
 
@@ -232,7 +265,7 @@ export async function handleStop(input, config, deps) {
  *   start: (job: Job) => void,
  *   isPlaying: () => boolean,
  *   readState: () => ProgressState,
- *   writeState: (s: ProgressState) => void,
+ *   writeState: (s: Required<ProgressState>) => void,
  * }} deps
  * @returns {Promise<{ spoken: boolean, reason?: string }>}
  */
@@ -247,7 +280,7 @@ export async function handleProgress(input, config, deps) {
   if (typeof prev.lastAt === 'number' && now - prev.lastAt < prog.cooldownMs) {
     return { spoken: false, reason: 'cooldown' };
   }
-  const note = progressOf(input);
+  const note = input.progressNote === undefined ? progressOf(input) : input.progressNote;
   if (!note) return { spoken: false, reason: 'no progress note' };
   const session = input.session ?? String(input.raw?.conversationId ?? input.raw?.session_id ?? '');
   const key = session ? `${session}:${note.id}` : note.id;

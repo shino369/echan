@@ -4,7 +4,7 @@ import http from 'node:http';
 import { listenPrivate } from '../shared/listen.js';
 import { validAuthToken } from '../shared/paths.js';
 import { redactSecrets } from '../agents/redact.js';
-import { handleEvent, replyOf } from '../voice/hook.js';
+import { handleEvent, progressOf, replyOf } from '../voice/hook.js';
 import { bubbleLines, showLines, toolHook } from './avatar.js';
 import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
@@ -12,6 +12,7 @@ import { createRunner } from './runner.js';
 export const IDLE_MS = 30 * 60 * 1000;
 export const MAX_EVENT_BYTES = 2 * 1024 * 1024;
 export const MAX_QUEUE = 64;
+const MAX_PROGRESS_SESSIONS = 64;
 /** After a failed engine start, events wait this long before the daemon tries again. */
 export const ENGINE_RETRY_MS = 60 * 1000;
 
@@ -40,8 +41,10 @@ export function createDaemon(deps) {
   const idleMs = deps.idleMs ?? IDLE_MS;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let idleTimer;
-  /** @type {import('../voice/hook.js').ProgressState} */
-  let progress = {};
+  /** @type {Map<string, string>} */
+  const lastNoteBySession = new Map();
+  /** @type {number | undefined} */
+  let lastProgressAt;
   /** @type {Promise<void>} */
   let queue = Promise.resolve();
   let queued = 0;
@@ -114,12 +117,21 @@ export function createDaemon(deps) {
     const config = deps.loadVoiceConfig();
     let reason = 'voice off';
     if (switches.voice) {
+      const session = `${input.harness}:${input.session ?? ''}`;
       const result = await handleEvent(input, config, {
         up: upOrStart,
         start: (job) => void runner.start({ kind: 'speak', job, config, toApp }),
         isPlaying: () => runner.busy,
-        readState: () => progress,
-        writeState: (state) => (progress = state),
+        readState: () => ({ lastId: lastNoteBySession.get(session), lastAt: lastProgressAt }),
+        writeState: ({ lastId, lastAt }) => {
+          lastProgressAt = lastAt;
+          lastNoteBySession.delete(session);
+          lastNoteBySession.set(session, lastId);
+          if (lastNoteBySession.size > MAX_PROGRESS_SESSIONS) {
+            const oldest = lastNoteBySession.keys().next().value;
+            if (oldest !== undefined) lastNoteBySession.delete(oldest);
+          }
+        },
       });
       log(`${input.harness} ${input.event}: ${result.spoken ? 'speaking' : result.reason}`);
       if (result.spoken) return;
@@ -149,6 +161,10 @@ export function createDaemon(deps) {
       const input = toHookInput(body);
       if (!input) return { ok: false, error: 'not a hook event' };
       if (queued >= MAX_QUEUE) return { ok: false, error: 'daemon queue full' };
+      // Codex can append a final reply or start another turn as soon as this event is acknowledged.
+      if (input.harness === 'codex' && input.event === 'post_tool') {
+        input.progressNote = progressOf(input);
+      }
       armIdle();
       queued++;
       queue = queue

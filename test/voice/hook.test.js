@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { DEFAULTS } from '../../src/voice/config.js';
 import {
   handleEvent,
   handleProgress,
@@ -423,6 +424,87 @@ describe('handleProgress and handleEvent', () => {
       )
     ).toEqual({ spoken: true });
     expect(events).toEqual(['write', 'up']);
+  });
+});
+
+describe('Codex progress notes', () => {
+  /** @type {import('../../src/voice/config.js').VoiceConfig} */
+  const progressConfig = {
+    ...DEFAULTS,
+    ...config,
+    engine: 'drama',
+    progress: { enabled: true, cooldownMs: 0, skipWhilePlaying: false, maxChars: 140 },
+  };
+  const commentary = {
+    type: 'AgentMessage',
+    id: 'msg-1',
+    phase: 'commentary',
+    content: [{ type: 'Text', text: 'フックの音声を確認するね。' }],
+  };
+
+  /** @param {string} turnId @param {object} item */
+  const itemCompleted = (turnId, item) => ({
+    type: 'event_msg',
+    payload: { type: 'item_completed', turn_id: turnId, item },
+  });
+
+  test('reads the latest commentary in the hook turn once across tool completions', async () => {
+    const transcript_path = path.join(fresh(), 'rollout.jsonl');
+    jsonl(transcript_path, [
+      itemCompleted('turn-1', {
+        ...commentary,
+        id: 'older',
+        content: [{ type: 'Text', text: 'もう読んだ途中経過だよ。' }],
+      }),
+      itemCompleted('turn-1', commentary),
+      itemCompleted('turn-1', { type: 'CommandExecution', id: 'exec-1' }),
+    ]);
+    const event = {
+      event: 'post_tool',
+      harness: 'codex',
+      session: 'session-1',
+      raw: { transcript_path, turn_id: 'turn-1' },
+    };
+    /** @type {import('../../src/voice/hook.js').ProgressState} */
+    let state = {};
+    const d = deps({
+      isPlaying: () => false,
+      readState: () => state,
+      writeState: (/** @type {typeof state} */ next) => (state = next),
+    });
+
+    expect(await handleEvent(event, progressConfig, d)).toEqual({ spoken: true });
+    expect(d.start).toHaveBeenCalledWith({
+      requests: ['フックの音声を確認するね。'],
+      harness: 'codex',
+      progress: true,
+    });
+    expect(await handleEvent(event, progressConfig, d)).toEqual({
+      spoken: false,
+      reason: 'already spoken',
+    });
+    expect(d.start).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['an older turn', itemCompleted('turn-2', commentary)],
+    ['a final reply', itemCompleted('turn-1', { ...commentary, phase: 'final_answer' })],
+    ['a new user message', itemCompleted('turn-1', { type: 'UserMessage' })],
+    ['an empty commentary', itemCompleted('turn-1', { ...commentary, content: [] })],
+    ['a completed turn', { type: 'event_msg', payload: { type: 'task_complete' } }],
+  ])('skips stale commentary when the newest entry is %s', async (_name, entry) => {
+    const transcript_path = path.join(fresh(), 'rollout.jsonl');
+    jsonl(transcript_path, [itemCompleted('turn-1', commentary), entry]);
+    const d = deps({ isPlaying: () => false, readState: () => ({}) });
+
+    expect(
+      await handleEvent(
+        { event: 'post_tool', harness: 'codex', raw: { transcript_path, turn_id: 'turn-1' } },
+        progressConfig,
+        d
+      )
+    ).toEqual({ spoken: false, reason: 'no progress note' });
+    expect(d.start).not.toHaveBeenCalled();
   });
 });
 
