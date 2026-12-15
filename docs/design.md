@@ -1,12 +1,12 @@
-# echan — E-chan voice and avatar for coding agents (design)
+# echan — architecture
 
-How the pieces fit together. Usage is in the [README](../README.md); the app and its protocol in
-[avatar.md](avatar.md); the voice engine, models, and `src/voice/config.json` in
-[voice.md](voice.md).
+How the pieces fit together, and why. Usage is in the [README](../README.md); every command in
+[cli.md](cli.md); the app and its protocol in [avatar.md](avatar.md); the voice engine, models, and
+`src/voice/config.json` in [voice.md](voice.md).
 
-## 1. Goal
+## 1. Scope
 
-One GitHub repository, `shino369/echan`, that gives a coding agent a voice and a body:
+One GitHub repository, `shino369/echan`, gives a coding agent a voice and a body:
 
 - **Voice:** the agent's replies (and optional progress notes) spoken with Drama-3-Japanese or
   Irodori-TTS on a local engine, with persona tags, spoken rewrites, and take checking.
@@ -16,7 +16,7 @@ One GitHub repository, `shino369/echan`, that gives a coding agent a voice and a
 - **Two install paths:** clone the repo and run `echan install` for Claude Code, Codex, Antigravity
   CLI (`agy`), or DeepSeek Harness (`dsh`); or add it as a kyoten plugin (§7).
 
-### Non-goals
+### Out of scope
 
 - npm publishing, `npx`, or a packaged (signed) `.app` / `.exe`. Users run from a clone.
 - A hosted service or any network access beyond the local engine and the agent CLIs the user
@@ -80,15 +80,20 @@ voice with it.
 
 ### 3.3 Processes and sockets
 
-| Process        | Socket (macOS / Linux; Windows named pipe)       | Clients                             |
-| -------------- | ------------------------------------------------ | ----------------------------------- |
-| daemon         | `<data>/daemon.sock` · `\\.\pipe\echan-<user>-d` | hook, `echan` CLI                   |
-| app (optional) | `<data>/control.sock` · `\\.\pipe\echan-<user>`  | daemon (audio), `echan` CLI, agents |
-| engine         | `127.0.0.1:8199` (speech.cpp's own server)       | daemon                              |
+| Process        | Socket (macOS / Linux; Windows named pipe)               | Clients                             |
+| -------------- | -------------------------------------------------------- | ----------------------------------- |
+| daemon         | `<data>/daemon.sock` · `\\.\pipe\echan-<user>-<token>-d` | hook, `echan` CLI                   |
+| app (optional) | `<data>/control.sock` · `\\.\pipe\echan-<user>-<token>`  | daemon (audio), `echan` CLI, agents |
+| engine         | `127.0.0.1:8199` (speech.cpp's own server)               | daemon                              |
 
 `<data>` is the per-user data folder (`~/Library/Application Support/echan`, `%APPDATA%\echan`,
 `$XDG_CONFIG_HOME/echan`, or `ECHAN_HOME`). Both sockets share the same hardening (0700 folder,
-umask 177, schema-checked JSON, limits; avatar.md §7).
+umask 177, schema-checked JSON, limits; avatar.md §7), and both servers require
+`Authorization: Bearer <token>`, checked in constant time. The token is 256 random bits in
+`<data>/auth.token` (0600), created by the daemon's first start; the hook and the CLI read it
+there. On Windows, where Node cannot put an ACL on a named pipe, `<token>` in the pipe name (its
+first 12 hex characters, after a hash of `ECHAN_HOME` when set) also keeps other users from
+guessing the name and creating the pipe first.
 
 ## 4. Modes
 
@@ -138,6 +143,7 @@ daemon reads (`raw` slimmed), plus the harness and event the installer put on it
 ```
 echan/
   cli/echan.js            one CLI: install, voice, avatar, daemon, setup, fetch, import, cue, …
+  cli/docs.js             pnpm docs:cli: docs/cli.md from the help text
   src/agents/             harness names, transcripts, redaction
   src/voice/              say, speech, spoken, tag, config, engine control, voices/
   src/daemon/             event queue, cancel, sinks (ffplay, app), idle exit
@@ -150,6 +156,7 @@ echan/
   assets.json             release asset name, version, SHA-256
   motions.json            E-chan's motion set
   test/ e2e/              unit (Vitest, 95 % floor) and Playwright e2e
+  .github/workflows/      CI: typecheck, lint, format, unit coverage on Ubuntu and Windows
 ```
 
 ## 7. Install paths
@@ -190,6 +197,8 @@ behind them:
 - **E-chan model:** a release asset `echan-model-<version>.tar.gz` (PSD2Live runtime, rig,
   `rig.json`, `web_ui.json`, LICENSE) under the personal-use terms in `LICENSE`. `assets.json` pins
   name, size, and SHA-256; `echan fetch` downloads from the GitHub release and refuses a mismatch.
+  It unpacks in Node, not with `tar`: only the model files and LICENSE, refusing links, path
+  traversal, and oversized archives.
 - **Voices:** the E-chan voice files are Drama-3-Japanese / Irodori-TTS outputs and stay in the
   repo (`src/voice/voices/`).
 - **Bring your own:** `echan import <viewer.html>` for a model; `echan voice import <audio>` for a
@@ -211,4 +220,7 @@ behind them:
 - Installers: each writer against fixture config files (add, re-add, uninstall, backup, foreign
   entries untouched).
 - e2e: hook → daemon → fake engine → app (lip sync and bubble), and → ffplay sink (a fake player).
-- Manual: each CLI once, live; Windows 11 is still to be checked on a real machine.
+- CI (Node 24, Ubuntu and Windows) runs typecheck, lint, format, and the unit tests with coverage.
+  e2e needs the E-chan model, which is not in the repository, so it runs locally
+  (`ECHAN_E2E_MODEL=<model-dir> pnpm test:e2e`), on macOS and Windows 11.
+- Manual: each CLI once, live, on macOS and Windows 11.
