@@ -16,13 +16,12 @@
 
 ## デモ
 
-Claude Code では、エーちゃんがエージェントの返答を口パクしながら読み上げ、一行ずつセリフ枠に表示します。
-
-https://github.com/user-attachments/assets/d98ccac8-3421-46ef-9c48-1a7650678da8
-
-Antigravity CLI（`agy`）で、別の衣装に着替えた様子です。
-
-https://github.com/user-attachments/assets/0e7ab030-85e4-409f-b723-8ee714b3c8b0
+<table>
+  <tr>
+    <td width="50%"><video src="https://github.com/user-attachments/assets/d98ccac8-3421-46ef-9c48-1a7650678da8"></video></td>
+    <td width="50%"><video src="https://github.com/user-attachments/assets/0e7ab030-85e4-409f-b723-8ee714b3c8b0"></video></td>
+  </tr>
+</table>
 
 ## 主な特徴
 
