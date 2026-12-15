@@ -96,9 +96,10 @@ artwork and is never committed.
   `offset` is the line's first sample in the stream. When the played position reaches it, the
   renderer shows the text and plays the cue its leading voice tag maps to (`motions.json` `tags`).
 - The line is typed out (at most 60 ms a character, done within 1.5 s) and then hidden. The box
-  stays inside whatever part of the window is on screen: it narrows to the visible width, slides
-  between the screen edges with its tail still pointing at her head, and shrinks (to 40 %) or
-  drops toward her head when the window is pushed near the top edge.
+  draws over her model, stays inside whatever part of the window is on screen, narrows to the
+  visible width, and slides between the screen edges with its tail still pointing at her head.
+  Near the top edge it drops toward her head, then flips below her head at full size with its
+  tail pointing up, shrinking (to 40 %) only as a last resort.
 - `{"text":"…","for":4}` (CLI `echan text "…"`) shows a line without audio; ≤ 200 characters,
   rendered with `textContent`, never as HTML. An optional `"tag"` plays that voice tag's cue too.
 - On/off: the menu's "Speech bubble", `echan bubble on|off`, `echan ui bubble=on|off`, or

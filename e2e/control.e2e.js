@@ -256,6 +256,17 @@ test('keeps the speech bubble inside the screen when E-chan is near an edge', as
   };
   const inside = { inside: true, tailInside: true, tailNearHead: true };
   try {
+    // The bubble must draw above the avatar canvas when they overlap.
+    const stack = await ctx.page.evaluate(() => {
+      const bubble = /** @type {HTMLElement} */ (document.getElementById('bubble'));
+      const stage = /** @type {HTMLElement} */ (document.getElementById('stage'));
+      return {
+        bubble: Number(getComputedStyle(bubble).zIndex) || 0,
+        stage: Number(getComputedStyle(stage).zIndex) || 0,
+      };
+    });
+    expect(stack.bubble).toBeGreaterThan(stack.stage);
+
     // While the line types out, the box starts small: the tail must stay attached to it.
     const first = await ctx.page.evaluate(async (/** @type {string} */ text) => {
       /** @type {any} */ (window).__echan.bubble.say(text, 5);
@@ -301,6 +312,23 @@ test('keeps the speech bubble inside the screen when E-chan is near an edge', as
     await show(long);
     await expect.poll(reported).toEqual(inside);
     expect((await measure()).fontSize).toBe('');
+
+    // Further up, it flips below her head at full size instead of shrinking.
+    await move(initial.workArea.x - 120, initial.workArea.y - 180);
+    await show(long);
+    await expect.poll(reported).toEqual(inside);
+    const flipped = await measure();
+    expect(flipped.fontSize).toBe('');
+    expect(flipped.screen.top).toBeGreaterThan(flipped.bounds.y + flipped.bounds.height * 0.31);
+    const tail = await ctx.page.evaluate(() => {
+      const style = getComputedStyle(
+        /** @type {HTMLElement} */ (document.getElementById('bubble')),
+        '::after'
+      );
+      return { top: style.borderTopColor, bottom: style.borderBottomColor };
+    });
+    expect(tail.bottom).not.toBe('rgba(0, 0, 0, 0)');
+    expect(tail.top).toBe('rgba(0, 0, 0, 0)');
   } finally {
     await move(initial.bounds.x, initial.bounds.y);
     await ctx.page.evaluate(() => /** @type {any} */ (window).__echan.bubble.hide());

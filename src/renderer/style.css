@@ -53,6 +53,7 @@ body {
   pointer-events: none;
   white-space: pre-wrap;
   word-break: break-word;
+  z-index: 1;
 }
 
 /* A small heart on the bottom-left corner (the top has no room for it in a full box). */
@@ -76,6 +77,14 @@ body {
   bottom: -1.5vh;
   border: 0.9vh solid transparent;
   border-top: 1.3vh solid #f2a7cf;
+}
+
+/* Below her head the tail sits on top and points up. */
+#bubble.below::after {
+  bottom: auto;
+  top: -1.5vh;
+  border-top: 0.9vh solid transparent;
+  border-bottom: 1.3vh solid #f2a7cf;
 }
 
 #bubble[hidden],

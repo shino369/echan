@@ -12,6 +12,10 @@ const EDGE = 0.02;
 const FONT_SCALES = [0.9, 0.8, 0.7, 0.6, 0.5, 0.4];
 /** Lowest the box bottom may drop near the screen top, as a fraction of window height (her head centre is about 0.31). */
 const HEAD_LINE = 0.3;
+/** Below this above-head scale, flip the box below her head at full size instead. */
+const MIN_ABOVE_SCALE = 0.8;
+/** Top of the flipped box below her head, as a fraction of window height. */
+const BELOW_TOP = 0.42;
 
 /** @typedef {{ x: number, y: number, width: number, height: number }} Area */
 
@@ -73,6 +77,8 @@ export function createBubble(el) {
     el.style.left = '';
     el.style.right = '';
     el.style.bottom = '';
+    el.style.top = '';
+    el.classList.remove('below');
     el.style.removeProperty('--tail-x');
     el.textContent = text;
     const width = window.innerWidth;
@@ -102,14 +108,38 @@ export function createBubble(el) {
       if (dropped > 0) el.style.bottom = `${baseBottom - dropped}px`;
     }
     const base = parseFloat(style.fontSize);
-    for (const scale of FONT_SCALES) {
+    let scale = 1;
+    for (const next of FONT_SCALES) {
       if (el.getBoundingClientRect().top >= topEdge) break;
-      el.style.fontSize = `${base * scale}px`;
+      scale = next;
+      el.style.fontSize = `${base * next}px`;
     }
     const overflow = topEdge - el.getBoundingClientRect().top;
     if (overflow > 0) {
       dropped += overflow;
       el.style.bottom = `${baseBottom - dropped}px`;
+    }
+    if (area.y > 0 && scale < MIN_ABOVE_SCALE) {
+      const aboveFont = el.style.fontSize;
+      const aboveBottom = el.style.bottom;
+      el.style.fontSize = '';
+      el.style.bottom = '';
+      const boxHeight = el.getBoundingClientRect().height;
+      const visibleTop = area.y + margin;
+      const visibleBottom = Math.min(area.y + area.height, height) - margin;
+      if (boxHeight <= visibleBottom - visibleTop) {
+        el.classList.add('below');
+        const top = Math.min(
+          Math.max(height * BELOW_TOP, visibleTop),
+          Math.max(visibleTop, visibleBottom - boxHeight)
+        );
+        el.style.top = `${top}px`;
+        el.style.bottom = 'auto';
+        position();
+        return;
+      }
+      el.style.fontSize = aboveFont;
+      el.style.bottom = aboveBottom;
     }
     position();
   }
