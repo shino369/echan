@@ -28,6 +28,39 @@ export function createBubble(el) {
   let chars = [];
   let shown = 0;
 
+  /** Where the box can sit in the window viewport. @returns {Area} */
+  function onScreen() {
+    return visible ?? { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
+  }
+
+  /** Places the box horizontally for its current width, keeping its tail at her head. */
+  function position() {
+    // Measure from the left edge so a previous offset never caps the shrink-to-fit width.
+    el.style.left = '0px';
+    el.style.right = 'auto';
+    const width = window.innerWidth;
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    const tailStyle = getComputedStyle(el, '::after');
+    const halfTail = parseFloat(tailStyle.borderLeftWidth);
+    const borderLeft = parseFloat(style.borderLeftWidth);
+    const borderRight = parseFloat(style.borderRightWidth);
+    const minTail = Math.min(rect.width / 2, halfTail);
+    const maxTail = Math.max(rect.width / 2, rect.width - halfTail);
+    const placed = placeBubble({
+      width: rect.width,
+      area: onScreen(),
+      viewportWidth: width,
+      tailX: width * TAIL_X,
+      preferredTail: rect.width - borderRight - width * GAP - halfTail,
+      minTail,
+      maxTail,
+      margin: width * EDGE,
+    });
+    el.style.left = `${placed.left}px`;
+    el.style.setProperty('--tail-x', `${placed.tail - borderLeft}px`);
+  }
+
   /**
    * Lays out the whole [text] above her head inside the visible screen: cap the box to the
    * on-screen width, shrink the font until it clears the screen top, then place the box between
@@ -44,7 +77,7 @@ export function createBubble(el) {
     el.textContent = text;
     const width = window.innerWidth;
     const height = window.innerHeight;
-    const area = visible ?? { x: 0, y: 0, width, height };
+    const area = onScreen();
     const style = getComputedStyle(el);
     const margin = width * EDGE;
     const leftEdge = area.x > 0 ? area.x + margin : 0;
@@ -57,6 +90,8 @@ export function createBubble(el) {
     // The CSS right anchor caps the default box; a clipped screen edge may cap it further.
     const maxBox = Math.min(width - parseFloat(style.right), rightEdge - leftEdge);
     el.style.maxWidth = `${Math.max(0, maxBox - padAndBorder)}px`;
+    el.style.left = '0px';
+    el.style.right = 'auto';
     const topEdge = area.y > 0 ? area.y + margin : 0;
     const baseBottom = parseFloat(style.bottom);
     let dropped = 0;
@@ -75,28 +110,7 @@ export function createBubble(el) {
       dropped += overflow;
       el.style.bottom = `${baseBottom - dropped}px`;
     }
-    const rect = el.getBoundingClientRect();
-    const tailStyle = getComputedStyle(el, '::after');
-    const halfTail = parseFloat(tailStyle.borderLeftWidth);
-    const borderLeft = parseFloat(style.borderLeftWidth);
-    const borderRight = parseFloat(style.borderRightWidth);
-    const minTail = Math.min(rect.width / 2, halfTail);
-    const maxTail = Math.max(rect.width / 2, rect.width - halfTail);
-    const preferredTail = rect.width - borderRight - width * GAP - halfTail;
-    const placed = placeBubble({
-      width: rect.width,
-      area,
-      viewportWidth: width,
-      tailX: width * TAIL_X,
-      preferredTail:
-        preferredTail < minTail || preferredTail > maxTail ? rect.width / 2 : preferredTail,
-      minTail,
-      maxTail,
-      margin,
-    });
-    el.style.left = `${placed.left}px`;
-    el.style.right = 'auto';
-    el.style.setProperty('--tail-x', `${placed.tail - borderLeft}px`);
+    position();
   }
 
   function hide() {
@@ -120,6 +134,7 @@ export function createBubble(el) {
       if (!enabled || el.hidden || chars.length === 0) return;
       layout(chars.join(''));
       el.textContent = chars.slice(0, shown).join('');
+      position();
     },
     /**
      * Types [text] out (at most 60 ms a character, done within a third of [seconds] and 1.5 s),
@@ -134,9 +149,11 @@ export function createBubble(el) {
       el.hidden = false;
       layout(text);
       el.textContent = '';
+      position();
       typeTimer = setInterval(() => {
         shown++;
         el.textContent = chars.slice(0, shown).join('');
+        position();
         if (shown >= chars.length) clearInterval(typeTimer);
       }, step);
       hideTimer = setTimeout(hide, seconds * 1000);

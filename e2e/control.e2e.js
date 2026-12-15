@@ -254,6 +254,27 @@ test('keeps the speech bubble inside the screen when E-chan is near an edge', as
   };
   const inside = { inside: true, tailInside: true, tailNearHead: true };
   try {
+    // While the line types out, the box starts small: the tail must stay attached to it.
+    const first = await ctx.page.evaluate(async (/** @type {string} */ text) => {
+      /** @type {any} */ (window).__echan.bubble.say(text, 5);
+      const el = /** @type {HTMLElement} */ (document.getElementById('bubble'));
+      while (el.textContent !== text[0]) await new Promise((r) => requestAnimationFrame(r));
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      const tail = getComputedStyle(el, '::after');
+      return {
+        left: rect.left,
+        right: rect.right,
+        tail:
+          rect.left +
+          parseFloat(style.borderLeftWidth) +
+          parseFloat(tail.left) +
+          parseFloat(tail.borderLeftWidth),
+      };
+    }, long);
+    expect(first.tail).toBeGreaterThanOrEqual(first.left);
+    expect(first.tail).toBeLessThanOrEqual(first.right);
+
     // Left edge: the window itself hangs 120 px off screen, so the box must slide right.
     await move(initial.workArea.x - 120, initial.workArea.y);
     await show(long);
