@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { redactSecrets } from '../../src/agents/redact.js';
 import { japaneseShare, splitRequests, toSpeech } from '../../src/voice/speech.js';
 
 const config = { maxChars: 600, chunkChars: 80 };
@@ -179,6 +180,34 @@ describe('toSpeech', () => {
     );
     expect(out).not.toMatch(/ghp_/);
     expect(out).toContain('キーは');
+  });
+
+  test('reuses clean text without changing its speech', () => {
+    const text = 'できたよ。テストも通ったよ。';
+    expect(redactSecrets(text)).toBe(text);
+    expect(toSpeech(text, config, { clean: true })).toEqual(['できたよ。', 'テストも通ったよ。']);
+    const crlf = '一行目だよ。\r\n二行目だよ。';
+    expect(redactSecrets(crlf)).toBe(crlf);
+    expect(toSpeech(crlf, config, { clean: true })).toEqual(toSpeech(crlf, config));
+  });
+
+  test('still redacts matches created by stripping markup when text is clean', () => {
+    const raw = '`TOKEN`=abc だよ。';
+    expect(redactSecrets(raw)).toBe(raw);
+
+    expect(toSpeech(raw, config, { clean: true })).toEqual(toSpeech(raw, config));
+    expect(toSpeech(raw, config, { clean: true })).toEqual(['TOKEN= だよ。']);
+  });
+
+  test('shapes a long keyword blob in linear time', () => {
+    const blob = 'TOKEN'.repeat(20_000);
+
+    const started = performance.now();
+    const result = toSpeech(blob, config, { clean: true });
+    const elapsed = performance.now() - started;
+
+    expect(result).toEqual([]);
+    expect(elapsed).toBeLessThan(200);
   });
 
   test('skips a reply that is mostly not Japanese', () => {

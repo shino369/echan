@@ -43,6 +43,8 @@ function isReference(value) {
  * @typedef {object} SecretRule
  * @property {RegExp} pattern global
  * @property {(match: string, ...groups: string[]) => string} replace
+ * @property {RegExp} hint case-insensitive; every `pattern` match must contain one of its matches,
+ *   so a failed hint lets `redactSecrets` skip the rule without changing its result
  */
 
 /**
@@ -53,80 +55,105 @@ function isReference(value) {
  */
 const SECRET_RULES = [
   {
+    hint: /-----begin /i,
     pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g,
     replace: () => '[REDACTED PRIVATE KEY]',
   },
   {
+    hint: /bearer/i,
     pattern: /\bBearer\s+[A-Za-z0-9._~+/=-]+/gi,
     replace: () => `Bearer ${REDACTED}`,
   },
   {
+    hint: /basic/i,
     pattern: /\b(Authorization\s*:\s*Basic\s+)[A-Za-z0-9+/=]+/gi,
     replace: (_match, prefix) => `${prefix}${REDACTED}`,
   },
   {
+    hint: /:\/\//i,
     // The authority ends at `/`, `?`, or `#`: an `@` after a query or fragment
     // (an email in `?invite=reader@example.com`) is not a credential.
     pattern: /\b([a-z][a-z0-9+.-]*:\/\/)([^/\s?#@]+)@/gi,
     replace: (match, scheme, creds) => (creds.includes(REDACTED) ? match : `${scheme}${REDACTED}@`),
   },
   {
+    hint: /token|secret|password|api_key|apikey|access_key/i,
+    // The keyword lookahead keeps the match linear: a long identifier without a
+    // separator fails it once instead of backtracking over every split.
     pattern:
-      /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|ACCESS_KEY)[A-Za-z0-9_]*)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|\S+)/gi,
+      /\b(?=[A-Za-z0-9_]*?(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|ACCESS_KEY))([A-Za-z0-9_]+)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|\S+)/gi,
     replace: (match, name, separator, value) =>
       isNumericTokenCount(name, value) || isReference(value)
         ? match
         : `${name}${separator}${REDACTED}`,
   },
   {
+    hint: /akia|asia/i,
     pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
     replace: () => REDACTED,
   },
   {
+    hint: /gh[pousr]_/i,
     pattern: /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
     replace: () => REDACTED,
   },
   {
+    hint: /github_pat_/i,
     pattern: /\bgithub_pat_[A-Za-z0-9_]{20,}/g,
     replace: () => REDACTED,
   },
   {
+    hint: /sk-/i,
     pattern: /\bsk-[A-Za-z0-9_-]{20,}/g,
     replace: () => REDACTED,
   },
   {
+    hint: /[sr]k_(?:live|test)_/i,
     pattern: /\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}/g,
     replace: () => REDACTED,
   },
   {
+    hint: /aiza/i,
     pattern: /\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/g,
     replace: () => REDACTED,
   },
   {
+    hint: /glpat-/i,
     pattern: /\bglpat-[A-Za-z0-9_-]{20,}(?![A-Za-z0-9_-])/g,
     replace: () => REDACTED,
   },
   {
+    hint: /npm_/i,
     pattern: /\bnpm_[A-Za-z0-9]{20,}\b/g,
     replace: () => REDACTED,
   },
   {
+    hint: /hf_/i,
     pattern: /\bhf_[A-Za-z0-9]{20,}\b/g,
     replace: () => REDACTED,
   },
   {
+    hint: /xox[baprs]-/i,
     pattern: /\bxox[baprs]-[A-Za-z0-9-]{10,}/g,
     replace: () => REDACTED,
   },
   {
+    hint: /hooks\.slack\.com/i,
     pattern: /https:\/\/hooks\.slack\.com\/services\/T[A-Z0-9]+\/B[A-Z0-9]+\/[A-Za-z0-9]+/g,
     replace: () => REDACTED,
   },
   {
+    hint: /eyj/i,
     pattern: /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
     replace: () => REDACTED,
   },
 ];
+
+/** One case-insensitive gate for all rules: clean text is rejected in a single scan. */
+const SECRET_HINT = new RegExp(
+  SECRET_RULES.map((rule) => `(?:${rule.hint.source})`).join('|'),
+  'i'
+);
 
 /**
  * Replace known secret patterns in a string.
@@ -135,5 +162,10 @@ const SECRET_RULES = [
  * @returns {string}
  */
 export function redactSecrets(text) {
-  return SECRET_RULES.reduce((result, rule) => result.replace(rule.pattern, rule.replace), text);
+  if (!SECRET_HINT.test(text)) return text;
+  return SECRET_RULES.reduce(
+    (result, rule) =>
+      rule.hint.test(result) ? result.replace(rule.pattern, rule.replace) : result,
+    text
+  );
 }

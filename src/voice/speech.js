@@ -48,49 +48,226 @@ export function japaneseShare(text) {
 /** @param {string} text */
 const hasJapanese = (text) => new RegExp(JAPANESE.source, 'u').test(text);
 
+/** `[\w.-]`: characters a path segment can hold. @param {number} code */
+const isPathChar = (code) =>
+  (code >= 48 && code <= 57) ||
+  (code >= 65 && code <= 90) ||
+  (code >= 97 && code <= 122) ||
+  code === 95 ||
+  code === 46 ||
+  code === 45;
+/** @param {number} code */
+const isLetter = (code) => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+/** @param {number} code */
+const isDigit = (code) => code >= 48 && code <= 57;
+/** @param {number} code */
+const isPathSlash = (code) => code === 47 || code === 92;
+
+/**
+ * End of the `[\w.-]+` run starting at `i`.
+ *
+ * @param {string} text
+ * @param {number} i
+ * @returns {number}
+ */
+function pathWordEnd(text, i) {
+  let p = i + 1;
+  while (p < text.length && isPathChar(text.charCodeAt(p))) p += 1;
+  return p;
+}
+
+/**
+ * End of the digits run starting at `i`.
+ *
+ * @param {string} text
+ * @param {number} i
+ * @returns {number}
+ */
+function digitEnd(text, i) {
+  let p = i;
+  while (p < text.length && isDigit(text.charCodeAt(p))) p += 1;
+  return p;
+}
+
+/**
+ * End of one or more `[\\/][\w.-]+` segments starting at `i`, then optional `:digits(:digits)?`;
+ * -1 when no segment starts there.
+ *
+ * @param {string} text
+ * @param {number} i
+ * @returns {number}
+ */
+function pathTailEnd(text, i) {
+  const n = text.length;
+  let p = i;
+  let segments = 0;
+  while (p < n && isPathSlash(text.charCodeAt(p))) {
+    const start = p + 1;
+    if (start >= n || !isPathChar(text.charCodeAt(start))) break;
+    p = pathWordEnd(text, start);
+    segments += 1;
+  }
+  if (segments === 0) return -1;
+  if (p < n && text.charCodeAt(p) === 58) {
+    const first = digitEnd(text, p + 1);
+    if (first > p + 1) {
+      p = first;
+      if (p < n && text.charCodeAt(p) === 58) {
+        const second = digitEnd(text, p + 1);
+        if (second > p + 1) p = second;
+      }
+    }
+  }
+  return p;
+}
+
+/**
+ * Replace path-like tokens containing a letter with a space; numeric paths (`20/24`)
+ * stay. Matches the former regex exactly in linear time, without backtracking over
+ * a long word that has no slash.
+ *
+ * @param {string} text
+ * @returns {string}
+ */
+export function stripPaths(text) {
+  if (!text.includes('/') && !text.includes('\\')) return text;
+  const n = text.length;
+  let out = '';
+  let last = 0;
+  let i = 0;
+  while (i < n) {
+    const code = text.charCodeAt(i);
+    let start = -1;
+    let end = -1;
+    if (code === 126) {
+      // `~` prefix (optionally followed by a slash), then a path tail.
+      let p = i + 1;
+      if (p < n && isPathSlash(text.charCodeAt(p))) p += 1;
+      if (p < n && isPathChar(text.charCodeAt(p))) {
+        const tail = pathTailEnd(text, pathWordEnd(text, p));
+        if (tail >= 0) {
+          start = i;
+          end = tail;
+        }
+      }
+      if (start < 0) {
+        i += 1;
+        continue;
+      }
+    } else if (isPathSlash(code)) {
+      // A leading slash, then a segment and a tail: `/a/b`.
+      const p = i + 1;
+      const tail =
+        p < n && isPathChar(text.charCodeAt(p)) ? pathTailEnd(text, pathWordEnd(text, p)) : -1;
+      if (tail < 0) {
+        i += 1;
+        continue;
+      }
+      start = i;
+      end = tail;
+    } else if (isPathChar(code)) {
+      const wordEnd = pathWordEnd(text, i);
+      if (
+        wordEnd < n &&
+        text.charCodeAt(wordEnd) === 58 &&
+        isLetter(text.charCodeAt(wordEnd - 1))
+      ) {
+        // A drive prefix (`C:`) can start mid-word right before its colon.
+        let p = wordEnd + 1;
+        if (p < n && isPathSlash(text.charCodeAt(p))) p += 1;
+        const tail =
+          p < n && isPathChar(text.charCodeAt(p)) ? pathTailEnd(text, pathWordEnd(text, p)) : -1;
+        if (tail >= 0) {
+          start = wordEnd - 1;
+          end = tail;
+        }
+      } else if (wordEnd < n && isPathSlash(text.charCodeAt(wordEnd))) {
+        const tail = pathTailEnd(text, wordEnd);
+        if (tail >= 0) {
+          start = i;
+          end = tail;
+        }
+      }
+      if (start < 0) {
+        const boundary = wordEnd < n ? text.charCodeAt(wordEnd) : -1;
+        i = boundary === 58 || isPathSlash(boundary) ? wordEnd + 1 : wordEnd;
+        continue;
+      }
+    } else {
+      i += 1;
+      continue;
+    }
+    out += text.slice(last, start);
+    const path = text.slice(start, end);
+    out += /[A-Za-z]/.test(path) ? ' ' : path;
+    last = end;
+    i = end;
+  }
+  return last === 0 ? text : out + text.slice(last);
+}
+
 /**
  * Remove everything that is not prose: code, tables, HTML, images, URLs, paths,
  * markdown symbols, pictographs, and secrets.
  *
  * @param {string} text
+ * @param {{ clean?: boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`
  * @returns {string}
  */
-function stripMarkup(text) {
+function stripMarkup(text, { clean = false } = {}) {
   const kept = [];
   let fence = null;
   let table = false;
+  let dropped = false;
   for (const line of text.split(/\r?\n/)) {
     const open = line.match(/^\s*(`{3,}|~{3,})/);
     if (fence) {
       if (open && open[1][0] === fence[0] && open[1].length >= fence.length) fence = null;
+      dropped = true;
       continue;
     }
     if (open) {
       fence = open[1];
+      dropped = true;
       continue;
     }
-    if (/^\s*\|/.test(line) || BOX_FRAME.test(line)) continue;
+    if (/^\s*\|/.test(line) || BOX_FRAME.test(line)) {
+      dropped = true;
+      continue;
+    }
     if (TABLE_DELIMITER.test(line)) {
       if (kept.at(-1)?.includes('|')) kept.pop();
       table = true;
+      dropped = true;
       continue;
     }
-    if (table && line.includes('|')) continue;
+    if (table && line.includes('|')) {
+      dropped = true;
+      continue;
+    }
     table = false;
     kept.push(line);
   }
   // Inline code first: a secret-like `TOKEN=value` inside it must not eat the closing
   // backtick, or every later pair flips and prose is dropped while code is read.
-  const prose = kept
-    .join('\n')
-    .replace(/`+([^`\n]*)`+([ \t]*[はがをでにともへ])?/g, (_, code, particle = '') => {
+  const joined = kept.join('\n');
+  let codeChanged = false;
+  const prose = joined.replace(
+    /`+([^`\n]*)`+([ \t]*[はがをでにともへ])?/g,
+    (match, code, particle = '') => {
       const word = code.trim().replace(/^["']|["']$/g, '');
       // A Japanese particle makes the command part of the sentence.
       const spoken = particle ? SPOKEN_CHECKS.get(word.replace(/[ \t]+/g, ' ')) : undefined;
-      return `${spoken ?? (SHORT_CODE.test(word) ? word : ' ')}${particle}`;
-    });
-  return (
-    redactSecrets(prose)
+      const keptText = `${spoken ?? (SHORT_CODE.test(word) ? word : ' ')}${particle}`;
+      if (keptText !== match) codeChanged = true;
+      return keptText;
+    }
+  );
+  // A clean input can skip re-redacting only when stripping changed nothing before
+  // redaction; markup removal can bring text together into a new secret pattern.
+  const safe = clean && !dropped && !codeChanged && joined === text ? prose : redactSecrets(prose);
+  const withoutPaths = stripPaths(
+    safe
       .split(REDACTED)
       .join(' ')
       .replace(/<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
@@ -98,10 +275,9 @@ function stripMarkup(text) {
       .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
       .replace(/https?:\/\/[^\s()（）「」、。]+/g, ' ')
-      .replace(
-        /(?:~|\.{1,2}|[A-Za-z]:)?[\\/]?[\w.-]+(?:[\\/][\w.-]+)+(?::\d+(?::\d+)?)?/g,
-        (path) => (/[A-Za-z]/.test(path) ? ' ' : path)
-      )
+  );
+  return (
+    withoutPaths
       .replace(/\b[\w-]+\.[a-z]{1,5}:\d+\b/gi, ' ')
       .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, '')
       .replace(/(\*\*|~~|\*)(?=\S)([^\n]*?\S)\1/g, '$2')
@@ -274,11 +450,12 @@ export function splitRequests(text, chunkChars) {
  *
  * @param {unknown} text the agent's reply
  * @param {{ maxChars: number, chunkChars: number }} config
+ * @param {{ clean?: boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`
  * @returns {string[]}
  */
-export function toSpeech(text, config) {
+export function toSpeech(text, config, options = {}) {
   if (typeof text !== 'string' || text.trim() === '') return [];
-  const prose = stripMarkup(text);
+  const prose = stripMarkup(text, options);
   if (japaneseShare(prose) < MIN_JAPANESE_SHARE) return [];
   const out = [];
   let total = 0;

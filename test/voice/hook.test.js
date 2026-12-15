@@ -122,6 +122,17 @@ describe('handleStop', () => {
     expect(job.harness).toBe('claude');
     expect(job.reply).toContain('できたよ');
     expect(job.reply).not.toContain('sk-abcdefghijklmnopqrstuvwxyz123456');
+    expect(job.clean).toBe(false);
+  });
+
+  test('should mark a clean reply so the writer does not redact it again', async () => {
+    const d = deps();
+    expect(
+      await handleStop({ harness: 'claude', raw: { last_assistant_message: japanese } }, config, d)
+    ).toEqual({ spoken: true });
+    const job = d.start.mock.calls[0][0];
+    expect(job.reply).toBe(japanese);
+    expect(job.clean).toBe(true);
   });
 
   test('should speak a continuation stop like any other', async () => {
@@ -394,6 +405,7 @@ describe('handleProgress and handleEvent', () => {
     ).toEqual({ spoken: true });
     expect(d.start.mock.calls[0][0]).toMatchObject({
       reply: '4ファイル（utils/plugins/hooks.js）に cli を実装するよ！',
+      clean: true,
       harness: 'agy',
       progress: true,
     });

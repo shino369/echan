@@ -145,6 +145,17 @@ describe('redact', () => {
       expect(redactSecrets(text)).toBe(`${REDACTED} and ${REDACTED}`);
       expect(redactSecrets(text)).toBe(`${REDACTED} and ${REDACTED}`);
     });
+
+    test('should scan long keyword blobs in linear time', () => {
+      const blob = 'TOKEN'.repeat(20_000);
+
+      const started = performance.now();
+      const result = redactSecrets(blob);
+      const elapsed = performance.now() - started;
+
+      expect(result).toBe(blob);
+      expect(elapsed).toBeLessThan(100);
+    });
   });
 
   describe('token counts', () => {

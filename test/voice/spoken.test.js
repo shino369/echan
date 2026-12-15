@@ -369,6 +369,13 @@ describe('spokenParts', () => {
     );
   });
 
+  test('should pass an already clean reply to the writer without redacting it again', async () => {
+    const run = ok('[甘えるように]できた。\n');
+    const clean = `${'あ'.repeat(20)}。できたよ。`;
+    await spokenParts(clean, config, { harness: 'claude', run, env: {}, clean: true })[0];
+    expect(/** @type {any} */ (run).mock.calls[0][2].input).toContain(clean);
+  });
+
   test('should stop calling the writer once cancelled via isAlive', async () => {
     let alive = true;
     const run = vi.fn(async () => {

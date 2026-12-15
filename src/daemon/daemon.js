@@ -72,7 +72,7 @@ export function createDaemon(deps) {
 
   /**
    * @typedef {{ kind: 'speak', job: Job, config: VoiceConfig, toApp: boolean }
-   *   | { kind: 'bubble', reply: string, harness: string, config: VoiceConfig, progress?: boolean }} Task
+   *   | { kind: 'bubble', reply: string, clean?: boolean, harness: string, config: VoiceConfig, progress?: boolean }} Task
    */
   const runner = createRunner({
     /** @param {Task} task */
@@ -82,6 +82,7 @@ export function createDaemon(deps) {
           harness: task.harness,
           log,
           progress: task.progress,
+          clean: task.clean === true,
         });
         await showLines(lines, { send: deps.app.send, isAlive: ctx.isAlive });
         return;
@@ -158,7 +159,9 @@ export function createDaemon(deps) {
             kind: 'speak',
             job: {
               requests: picked.requests,
-              ...(effectiveConfig.jev === false ? { reply: redactSecrets(picked.note.text) } : {}),
+              ...(effectiveConfig.jev === false
+                ? { reply: picked.redacted, clean: picked.clean }
+                : {}),
               harness: input.harness ?? 'claude',
               progress: true,
             },
@@ -174,7 +177,8 @@ export function createDaemon(deps) {
       writeState({ lastId: picked.key, lastAt: picked.now });
       void runner.start({
         kind: 'bubble',
-        reply: redactSecrets(picked.note.text),
+        reply: picked.redacted,
+        clean: picked.clean,
         harness: input.harness ?? 'claude',
         config: effectiveConfig,
         progress: true,
@@ -197,9 +201,11 @@ export function createDaemon(deps) {
     if (!toApp || !bubbleOn || (reason !== 'voice off' && reason !== 'engine down')) return;
     const reply = replyOf(input);
     if (!reply) return;
+    const redacted = redactSecrets(reply);
     void runner.start({
       kind: 'bubble',
-      reply: redactSecrets(reply),
+      reply: redacted,
+      clean: redacted === reply,
       harness: input.harness ?? 'claude',
       config: effectiveConfig,
     });

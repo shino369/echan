@@ -269,13 +269,14 @@ async function write(prompt, config, style, deps) {
  *
  * @param {string} reply the reply as the agent wrote it
  * @param {SpokenConfig & { style: Style }} config
- * @param {{ harness: string, env?: NodeJS.ProcessEnv, run?: Run, fetch?: typeof fetch, log?: (line: string) => void, isAlive?: () => boolean }} deps
+ * @param {{ harness: string, env?: NodeJS.ProcessEnv, run?: Run, fetch?: typeof fetch, log?: (line: string) => void, isAlive?: () => boolean, clean?: boolean }} deps
+ *   `clean`: `redactSecrets(reply)` already returned `reply`, so re-redacting it is a no-op
  * @returns {Promise<Part>[]}
  */
 export function spokenParts(reply, config, deps) {
   const style = config.style;
   const { spoken } = config;
-  const text = cutInput(redactSecrets(reply), spoken.inputChars);
+  const text = cutInput(deps.clean ? reply : redactSecrets(reply), spoken.inputChars);
   const chunks = config.speak === 'chunks' ? chunkReply(text, spoken.chunkChars) : [text];
   let left = config.speak === 'chunks' ? config.maxChars : spoken.maxChars;
   /** @type {Promise<unknown>} */

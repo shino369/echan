@@ -91,6 +91,22 @@ describe('bubbleLines', () => {
     expect(lines.length).toBeLessThanOrEqual(2);
     expect(lines.map((l) => l.text).join('').length).toBeLessThanOrEqual(BUBBLE_CHARS);
   });
+
+  it('passes clean text through to the speech shaper and the writer', async () => {
+    expect(await bubbleLines('できたよ。', config, { ...deps, clean: true })).toHaveLength(1);
+
+    const parts = vi.fn(() => [
+      Promise.resolve({ requests: ['終わったよ。'], tags: ['[得意げに]'] }),
+    ]);
+    const longReply = 'テストを直したよ。'.repeat(20);
+    const lines = await bubbleLines(longReply, config, {
+      ...deps,
+      clean: true,
+      parts: /** @type {any} */ (parts),
+    });
+    expect(lines[0].text).toBe('終わったよ。');
+    expect(/** @type {any} */ (parts).mock.calls[0][2]).toMatchObject({ clean: true });
+  });
 });
 
 describe('showLines', () => {

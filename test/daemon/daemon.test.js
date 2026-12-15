@@ -163,6 +163,7 @@ describe('createDaemon', () => {
     expect(deps.engineUp).not.toHaveBeenCalled();
     expect(deps.speak).not.toHaveBeenCalled();
     expect(deps.bubble.mock.calls[0][0]).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(deps.bubble.mock.calls[0][2]).toMatchObject({ clean: false });
     expect(deps.app.send).toHaveBeenCalledWith({ hook: 'stop' });
     expect(deps.app.send).toHaveBeenCalledWith(
       expect.objectContaining({ tag: '[優しく]', for: expect.any(Number) })
@@ -268,7 +269,11 @@ describe('createDaemon', () => {
     expect(deps.speak).not.toHaveBeenCalled();
     expect(deps.bubble).toHaveBeenCalledTimes(1);
     expect(deps.bubble.mock.calls[0][0]).toBe('最初のテストを実行するね。');
-    expect(deps.bubble.mock.calls[0][2]).toMatchObject({ harness: 'codex', progress: true });
+    expect(deps.bubble.mock.calls[0][2]).toMatchObject({
+      harness: 'codex',
+      progress: true,
+      clean: true,
+    });
     expect(deps.log).toHaveBeenCalledWith('codex post_tool: dialogue box');
 
     // Same progress note is deduplicated.
@@ -327,6 +332,7 @@ describe('createDaemon', () => {
     await flush(daemon);
     expect(deps.speak).toHaveBeenCalledOnce();
     expect(deps.speak.mock.calls[0][0].reply).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789');
+    expect(deps.speak.mock.calls[0][0].clean).toBe(false);
 
     const silent = setup({
       loadSwitches: () => ({ voice: false, avatar: true, bubble: false, progress: false }),

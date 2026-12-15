@@ -745,7 +745,7 @@ async function transcribeTake(port, pcm, rate, timeoutMs) {
  * Speak one job (a reply or a progress note) to `play`: the spoken rewrite when the config asks
  * for it, else the tagged sentences. Stops as soon as `isAlive` turns false. Never throws.
  *
- * @param {{ requests: string[], reply?: string, harness: string, progress?: boolean }} job
+ * @param {{ requests: string[], reply?: string, clean?: boolean, harness: string, progress?: boolean }} job
  * @param {import('./config.js').VoiceConfig} config
  * @param {{
  *   play: (pcm: Buffer, rate: number) => void, onLine?: (input: string) => void,
@@ -797,6 +797,7 @@ export async function speakJob(job, config, { play, onLine, isAlive, log }) {
         harness: job.harness,
         isAlive,
         log,
+        clean: job.clean === true,
       }).map((part, idx) =>
         part.then((p) =>
           packPart(

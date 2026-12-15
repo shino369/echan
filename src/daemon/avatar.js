@@ -34,11 +34,17 @@ export function toolHook(input) {
 /**
  * @param {string} reply
  * @param {import('../voice/config.js').VoiceConfig} config
- * @param {{ harness: string, log: (line: string) => void, parts?: typeof spokenParts, progress?: boolean }} deps
+ * @param {{ harness: string, log: (line: string) => void, parts?: typeof spokenParts, progress?: boolean, clean?: boolean }} deps
+ *   `clean`: `redactSecrets(reply)` already returned `reply`
  * @returns {Promise<Line[]>}
  */
 export async function bubbleLines(reply, config, deps) {
-  const requests = toSpeech(reply, { maxChars: config.maxChars, chunkChars: config.chunkChars });
+  const clean = deps.clean === true;
+  const requests = toSpeech(
+    reply,
+    { maxChars: config.maxChars, chunkChars: config.chunkChars },
+    { clean }
+  );
   if (requests.length === 0) return [];
   const style = config.style;
   if (!deps.progress && style && requests.join('').length > BUBBLE_CHARS) {
@@ -50,7 +56,7 @@ export async function bubbleLines(reply, config, deps) {
         speak: 'summary',
         spoken: { ...config.spoken, maxChars: BUBBLE_CHARS, minChars: BUBBLE_CHARS },
       },
-      { harness: deps.harness, log: deps.log }
+      { harness: deps.harness, log: deps.log, clean }
     );
     const part = await first;
     return part.requests

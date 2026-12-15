@@ -27,7 +27,7 @@ import { toSpeech } from './speech.js';
  *     session_id?: unknown,
  *   },
  * }} HookInput
- * @typedef {{ requests: string[], reply?: string, harness: string, progress?: boolean }} Job
+ * @typedef {{ requests: string[], reply?: string, clean?: boolean, harness: string, progress?: boolean }} Job
  * @typedef {{ id: string, text: string }} ProgressNote
  * @typedef {{ lastId?: string, lastAt?: number }} ProgressState
  */
@@ -237,11 +237,14 @@ export async function handleStop(input, config, deps) {
   }
   const reply = replyOf(input);
   if (!reply) return { spoken: false, reason: 'no reply' };
-  const requests = toSpeech(reply, config);
+  const redacted = redactSecrets(reply);
+  const clean = redacted === reply;
+  const requests = toSpeech(reply, config, { clean });
   if (requests.length === 0) return { spoken: false, reason: 'nothing to speak' };
   deps.start({
     requests,
-    reply: redactSecrets(reply),
+    reply: redacted,
+    clean,
     harness: input.harness ?? 'claude',
   });
   return { spoken: true };
@@ -261,7 +264,7 @@ export async function handleStop(input, config, deps) {
  *   isPlaying: () => boolean,
  *   readState: () => ProgressState,
  * }} deps
- * @returns {{ ok: true, key: string, now: number, note: ProgressNote, requests: string[] } | { ok: false, reason: string }}
+ * @returns {{ ok: true, key: string, now: number, note: ProgressNote, requests: string[], redacted: string, clean: boolean } | { ok: false, reason: string }}
  */
 export function selectProgress(input, config, deps) {
   const prog = config.progress;
@@ -279,12 +282,18 @@ export function selectProgress(input, config, deps) {
   const session = input.session ?? String(input.raw?.conversationId ?? input.raw?.session_id ?? '');
   const key = session ? `${session}:${note.id}` : note.id;
   if (prev.lastId === key) return { ok: false, reason: 'already spoken' };
-  const requests = toSpeech(note.text, {
-    maxChars: prog.maxChars,
-    chunkChars: config.chunkChars,
-  });
+  const redacted = redactSecrets(note.text);
+  const clean = redacted === note.text;
+  const requests = toSpeech(
+    note.text,
+    {
+      maxChars: prog.maxChars,
+      chunkChars: config.chunkChars,
+    },
+    { clean }
+  );
   if (requests.length === 0) return { ok: false, reason: 'nothing to speak' };
-  return { ok: true, key, now, note, requests };
+  return { ok: true, key, now, note, requests, redacted, clean };
 }
 
 /**
@@ -319,7 +328,7 @@ export async function handleProgress(input, config, deps) {
   }
   deps.start({
     requests: picked.requests,
-    ...(config.jev === false ? { reply: redactSecrets(picked.note.text) } : {}),
+    ...(config.jev === false ? { reply: picked.redacted, clean: picked.clean } : {}),
     harness: input.harness ?? 'claude',
     progress: true,
   });
