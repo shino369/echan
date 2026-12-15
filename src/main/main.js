@@ -2,7 +2,7 @@
 // drag handling, cursor gaze, persistence, and the control server that forwards commands to the
 // renderer (where the mixer runs).
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, watch } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +37,7 @@ import {
   statePath,
   userMotionsPath,
 } from '../shared/paths.js';
-import { loadFlags, setFlag } from '../shared/config.js';
+import { loadFlags, migrateLegacyConfig, setFlag } from '../shared/config.js';
 import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
 import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
@@ -82,6 +82,12 @@ app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
  * }} Store
  */
 
+const VOICE_DIR = process.env.ECHAN_VOICE_DIR ?? path.join(SRC_DIR, 'voice');
+migrateLegacyConfig(settingsPath(), {
+  legacyVoiceFile: path.join(VOICE_DIR, 'config.json'),
+  stateFile: statePath(),
+});
+
 /** @type {Store} */
 const store = {
   scale: 1,
@@ -100,7 +106,7 @@ let tray = null;
 /** What the renderer last reported, mirrored for the tray menu. */
 let avatar = {
   state: {},
-  ui: { bubble: true, hooks: true, mute: false },
+  ui: { bubble: loadFlags(settingsPath()).bubble, hooks: true, mute: false },
   look: 'cursor',
   looks: ['cursor'],
   options: /** @type {Record<string, string[]>} */ ({}),
@@ -196,16 +202,21 @@ ipcMain.on('avatar:ready', (event, info) => {
 ipcMain.handle('avatar:config', (event) => {
   if (!fromAvatar(event)) return null;
   const own = path.join(MODEL_DIR, 'motions.json');
+  const flags = loadFlags(settingsPath());
+  const savedUi = isRecord(store.avatar?.ui) ? store.avatar.ui : {};
   return {
     motions: loadJson(existsSync(own) ? own : path.join(REPO_DIR, 'motions.json'), null),
     ownMotions: existsSync(own),
     userMotions: loadJson(userMotionsPath(), null),
-    saved: store.avatar,
+    saved: {
+      ...store.avatar,
+      ui: { ...savedUi, bubble: flags.bubble },
+    },
     e2e: E2E,
   };
 });
-const isRecord = (/** @type {unknown} */ v) =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
+/** @param {unknown} v @returns {v is Record<string, any>} */
+const isRecord = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const CUE_NAME_RE = /^[\p{L}\p{N}_.-]{1,40}$/u;
 const LOOK_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
@@ -245,7 +256,11 @@ ipcMain.on('avatar:changed', (event, info) => {
     }
   }
   avatar = next;
-  store.avatar = { state: avatar.state, ui: avatar.ui, look: avatar.look };
+  store.avatar = {
+    state: avatar.state,
+    ui: { hooks: avatar.ui.hooks, mute: avatar.ui.mute },
+    look: avatar.look,
+  };
   persist();
   buildMenu();
 });
@@ -345,14 +360,35 @@ function menuTemplate() {
   const outfits = avatar.options.outfit ?? [];
   const offLook = avatar.looks.includes('user') ? 'user' : avatar.looks.find((l) => l !== 'cursor');
   const followingCursor = avatar.look === 'cursor';
-  const voice = loadFlags(settingsPath()).voice;
+  const flags = loadFlags(settingsPath());
   return [
     {
       label: 'Voice',
       type: 'checkbox',
-      checked: voice,
+      checked: flags.voice,
       enabled: !voiceBusy,
       click: () => runVoice([loadFlags(settingsPath()).voice ? 'off' : 'on']),
+    },
+    {
+      label: 'Speech bubble',
+      type: 'checkbox',
+      checked: flags.bubble,
+      click: () => {
+        const next = !loadFlags(settingsPath()).bubble;
+        setFlag(settingsPath(), 'bubble', next);
+        send({ op: 'ui', bubble: next });
+        buildMenu();
+      },
+    },
+    {
+      label: 'Progress notes',
+      type: 'checkbox',
+      checked: flags.progress,
+      click: () => {
+        const next = !loadFlags(settingsPath()).progress;
+        setFlag(settingsPath(), 'progress', next);
+        buildMenu();
+      },
     },
     ...voiceSubmenu('Voice model', 'model', voiceMenu.models),
     ...voiceSubmenu('Speaking voice', 'voice', voiceMenu.voices),
@@ -365,12 +401,6 @@ function menuTemplate() {
       },
     },
     { type: 'separator' },
-    {
-      label: 'Dialogue box',
-      type: 'checkbox',
-      checked: ui.bubble,
-      click: () => send({ op: 'ui', bubble: !ui.bubble }),
-    },
     {
       label: 'Hook reactions',
       type: 'checkbox',
@@ -453,7 +483,6 @@ function menuTemplate() {
   ];
 }
 
-const VOICE_DIR = process.env.ECHAN_VOICE_DIR ?? path.join(SRC_DIR, 'voice');
 /** @type {ReturnType<typeof voiceChoices>} */
 let voiceMenu = { models: [], voices: [] };
 let voiceBusy = false;
@@ -675,6 +704,7 @@ async function start() {
         const result = await answer('state');
         return {
           ...result,
+          flags: loadFlags(settingsPath()),
           window: {
             bounds: win?.getBounds(),
             scale: store.scale,
@@ -699,7 +729,14 @@ async function start() {
         }
         return png;
       },
-      command: (body) => answer('command', body),
+      command: async (body) => {
+        const res = await answer('command', body);
+        if (isRecord(body) && body.op === 'ui' && typeof body.bubble === 'boolean') {
+          setFlag(settingsPath(), 'bubble', body.bubble);
+          buildMenu();
+        }
+        return res;
+      },
       chunk: (body) => answer('chunk', body),
       quit: async () => {
         setImmediate(() => app.quit());
@@ -721,7 +758,27 @@ async function start() {
       },
     },
   });
+  /** @type {import('node:fs').FSWatcher | null} */
+  let configWatcher = null;
+  const syncConfig = debounce(() => {
+    const flags = loadFlags(settingsPath());
+    if (flags.bubble !== avatar.ui.bubble) {
+      send({ op: 'ui', bubble: flags.bubble });
+    }
+    void refreshVoices();
+  }, 150);
+  try {
+    mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
+    configWatcher = watch(dataDir(), (_event, name) => {
+      if (!name || name === 'config.json') syncConfig();
+    });
+    configWatcher.on('error', () => {});
+  } catch {
+    // Watching is best-effort; menu clicks and tray popups re-read config.json directly.
+  }
+
   app.on('before-quit', () => {
+    configWatcher?.close();
     persist.flush();
     server.close();
   });
