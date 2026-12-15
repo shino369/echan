@@ -184,4 +184,4 @@ gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
 
 ## ライセンス
 
-プログラム本体（デスクトップアプリ、CLI、フック、スキル、モーションセット、テスト、ドキュメント）は MIT ライセンスです。エーちゃんのモデル、イラスト、アプリアイコン（`assets/`）、README プレビュー（`docs/preview.webp`）は対象外であり、ZipZipPipe によるオリジナルキャラクターコンセプトに基づき、shino369 が全著作権を留保します（個人・非商用のローカル利用のみ許可）。Google の公式キャラクターではありません。同梱の Yusei Magic フォント（OFL 1.1）およびインポートされる PSD2Live ランタイム（MIT）は、それぞれのライセンスに従います。詳細は [LICENSE](LICENSE) を参照してください。
+プログラム本体（デスクトップアプリ、CLI、フック、スキル、モーションセット、テスト、ドキュメント）は MIT ライセンスです。エーちゃんのモデル、イラスト、アプリアイコン（`assets/`）、README プレビュー（`docs/preview.webp`）、デモ動画は対象外であり、ZipZipPipe によるオリジナルキャラクターコンセプトに基づき、shino369 が全著作権を留保します（個人・非商用のローカル利用のみ許可）。Google の公式キャラクターではありません。同梱の Yusei Magic フォント（OFL 1.1）およびインポートされる PSD2Live ランタイム（MIT）は、それぞれのライセンスに従います。詳細は [LICENSE](LICENSE) を参照してください。

@@ -238,7 +238,8 @@ Commit `assets.json` with the release so `fetch` accepts exactly that archive.
 ## License
 
 The program (desktop app, CLI, hooks, skill, motion set, tests, and docs) is MIT. The E-chan model,
-artwork, app icons (`assets/`), and README preview (`docs/preview.webp`) are excluded: all rights
-reserved by shino369 (personal, non-commercial local use only), based on ZipZipPipe's original
-character concept. Not an official character of Google. The bundled Yusei Magic font (OFL 1.1) and
-imported PSD2Live runtime (MIT) keep their own licenses. See [LICENSE](LICENSE).
+artwork, app icons (`assets/`), README preview (`docs/preview.webp`), and demo videos are
+excluded: all rights reserved by shino369 (personal, non-commercial local use only), based on
+ZipZipPipe's original character concept. Not an official character of Google. The bundled Yusei
+Magic font (OFL 1.1) and imported PSD2Live runtime (MIT) keep their own licenses. See
+[LICENSE](LICENSE).
