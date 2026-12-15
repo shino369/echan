@@ -3,8 +3,10 @@ import {
   BASE,
   clampScale,
   gazeFromCursor,
+  placeBubble,
   placeWindow,
   resizeAnchored,
+  visibleArea,
   windowSize,
 } from '../src/shared/geometry.js';
 
@@ -47,6 +49,93 @@ describe('resizeAnchored', () => {
   it('keeps the bottom-right corner in place', () => {
     const b = resizeAnchored({ x: 1000, y: 200, width: 480, height: 760 }, 0.5);
     expect(b).toEqual({ x: 1240, y: 580, width: 240, height: 380 });
+  });
+});
+
+describe('visibleArea', () => {
+  const workArea = { x: 0, y: 0, width: 2560, height: 1392 };
+
+  it('is the whole window when it is fully on screen', () => {
+    expect(visibleArea({ x: 100, y: 100, width: 480, height: 760 }, workArea)).toEqual({
+      x: 0,
+      y: 0,
+      width: 480,
+      height: 760,
+    });
+  });
+
+  it('trims the parts of the window beyond the screen edges', () => {
+    expect(visibleArea({ x: -120, y: -80, width: 480, height: 760 }, workArea)).toEqual({
+      x: 120,
+      y: 80,
+      width: 360,
+      height: 680,
+    });
+    expect(visibleArea({ x: 2200, y: 700, width: 480, height: 760 }, workArea)).toEqual({
+      x: 0,
+      y: 0,
+      width: 360,
+      height: 692,
+    });
+  });
+
+  it('is empty when the window is off screen', () => {
+    expect(visibleArea({ x: 3000, y: 100, width: 480, height: 760 }, workArea)).toEqual({
+      x: 0,
+      y: 0,
+      width: 0,
+      height: 760,
+    });
+  });
+});
+
+describe('placeBubble', () => {
+  const full = { x: 0, y: 0, width: 480, height: 760 };
+  const base = {
+    area: full,
+    viewportWidth: 480,
+    tailX: 284,
+    minTail: 8,
+    maxTail: 292,
+    margin: 9.6,
+  };
+
+  it('keeps the preferred spot when the box fits', () => {
+    expect(placeBubble({ ...base, width: 300, preferredTail: 250 })).toEqual({
+      left: 34,
+      tail: 250,
+    });
+  });
+
+  it('slides right when the left screen edge clips the box', () => {
+    const placed = placeBubble({
+      ...base,
+      width: 330,
+      area: { x: 120, y: 0, width: 360, height: 760 },
+      preferredTail: 250,
+    });
+    expect(placed.left).toBeCloseTo(129.6);
+    expect(placed.tail).toBeCloseTo(154.4);
+  });
+
+  it('slides left when the right screen edge clips the box', () => {
+    const placed = placeBubble({
+      ...base,
+      width: 330,
+      area: { x: 0, y: 0, width: 360, height: 760 },
+      preferredTail: 250,
+    });
+    expect(placed.left).toBeCloseTo(20.4);
+    expect(placed.tail).toBeCloseTo(263.6);
+  });
+
+  it('keeps the tail inside the box', () => {
+    expect(
+      placeBubble({ ...base, width: 60, preferredTail: -10, minTail: 8, maxTail: 52 })
+    ).toEqual({ left: 276, tail: 8 });
+    expect(
+      placeBubble({ ...base, width: 60, preferredTail: 200, minTail: 8, maxTail: 52 })
+    ).toEqual({ left: 232, tail: 52 });
   });
 });
 

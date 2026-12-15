@@ -25,6 +25,7 @@ import {
   gazeFromCursor,
   placeWindow,
   resizeAnchored,
+  visibleArea,
   windowSize,
 } from '../shared/geometry.js';
 import { MotionError } from '../shared/motions.js';
@@ -188,6 +189,18 @@ async function answer(kind, payload) {
 /** Only the avatar window may talk to main. @param {Electron.IpcMainEvent | Electron.IpcMainInvokeEvent} event */
 const fromAvatar = (event) => win !== null && event.sender === win.webContents;
 
+/** The last visible window area sent to the renderer, so moves only send it when it changes. */
+let sentBubbleArea = '';
+function sendBubbleArea() {
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+  const bounds = win.getBounds();
+  const area = visibleArea(bounds, screen.getDisplayMatching(bounds).workArea);
+  const key = `${area.x},${area.y},${area.width},${area.height}`;
+  if (key === sentBubbleArea) return;
+  sentBubbleArea = key;
+  win.webContents.send('bubble:area', area);
+}
+
 ipcMain.on('avatar:reply', (event, msg) => {
   if (!fromAvatar(event)) return;
   const entry = pending.get(msg?.id);
@@ -197,7 +210,13 @@ ipcMain.on('avatar:reply', (event, msg) => {
   entry.resolve(msg.result);
 });
 ipcMain.on('avatar:ready', (event, info) => {
-  if (fromAvatar(event)) markReady({ ok: info?.ok === true, error: String(info?.error ?? '') });
+  if (!fromAvatar(event)) return;
+  const result = { ok: info?.ok === true, error: String(info?.error ?? '') };
+  markReady(result);
+  if (result.ok) {
+    sentBubbleArea = '';
+    sendBubbleArea();
+  }
 });
 ipcMain.handle('avatar:config', (event) => {
   if (!fromAvatar(event)) return null;
@@ -660,6 +679,11 @@ async function start() {
     stopDrag();
     win = null;
   });
+  win.on('move', sendBubbleArea);
+  win.on('resize', sendBubbleArea);
+  screen.on('display-metrics-changed', sendBubbleArea);
+  screen.on('display-added', sendBubbleArea);
+  screen.on('display-removed', sendBubbleArea);
   updateMouse();
   win.loadURL('echan://app/renderer/index.html' + (E2E ? '?e2e=1' : ''));
 

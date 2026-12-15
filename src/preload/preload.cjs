@@ -28,6 +28,10 @@ contextBridge.exposeInMainWorld('echanHost', {
   onAudio: (callback) => {
     ipcRenderer.on('audio', (_event, msg) => callback(msg));
   },
+  /** @param {(area: { x: number, y: number, width: number, height: number }) => void} callback */
+  onBubbleArea: (callback) => {
+    ipcRenderer.on('bubble:area', (_event, area) => callback(area));
+  },
   changed: (/** @type {unknown} */ info) => ipcRenderer.send('avatar:changed', info),
   defined: (/** @type {unknown} */ cue) => ipcRenderer.send('avatar:define', cue),
   pointer: (/** @type {boolean} */ over) => ipcRenderer.send('pointer:over', over === true),

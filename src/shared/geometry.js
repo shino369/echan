@@ -57,6 +57,49 @@ export function resizeAnchored(bounds, scale) {
 }
 
 /**
+ * The part of the window at [bounds] that is still on its display's [workArea], in window CSS px.
+ * @param {Rect} bounds
+ * @param {Rect} workArea
+ * @returns {Rect}
+ */
+export function visibleArea(bounds, workArea) {
+  const x = Math.min(bounds.width, Math.max(0, workArea.x - bounds.x));
+  const y = Math.min(bounds.height, Math.max(0, workArea.y - bounds.y));
+  const right = Math.max(x, Math.min(bounds.width, workArea.x + workArea.width - bounds.x));
+  const bottom = Math.max(y, Math.min(bounds.height, workArea.y + workArea.height - bounds.y));
+  return { x, y, width: right - x, height: bottom - y };
+}
+
+/**
+ * Where to put the dialogue box so it stays inside the visible part [area] of the window:
+ * normally it grows left from the tail at [tailX], but slides right (or left) when that would
+ * cross a screen edge. The tail is kept [minTail]..[maxTail] px from the box's left edge.
+ * @param {{
+ *   width: number, area: Rect, viewportWidth: number, tailX: number, preferredTail: number,
+ *   minTail: number, maxTail: number, margin: number
+ * }} options
+ * @returns {{ left: number, tail: number }} box left and tail centre, from the window's left
+ */
+export function placeBubble({
+  width,
+  area,
+  viewportWidth,
+  tailX,
+  preferredTail,
+  minTail,
+  maxTail,
+  margin,
+}) {
+  const leftBound = area.x > 0 ? area.x + margin : 0;
+  const rightBound =
+    area.x + area.width < viewportWidth ? area.x + area.width - margin : viewportWidth;
+  const tail = Math.min(maxTail, Math.max(minTail, preferredTail));
+  const maxLeft = Math.max(leftBound, rightBound - width);
+  const left = Math.min(maxLeft, Math.max(leftBound, tailX - tail));
+  return { left, tail: Math.min(maxTail, Math.max(minTail, tailX - left)) };
+}
+
+/**
  * Where she should look, -1..1 per axis (x right, y up), for the cursor at [cursor] on a display
  * of [display] size: the offset from her face over half the display.
  * @param {Point} cursor

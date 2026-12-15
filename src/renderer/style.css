@@ -25,8 +25,9 @@ body {
   font-display: swap;
 }
 
-/* Just above her ahoge, never over her (a gap for nods): the box grows up and to the left, and its tail points down
-   at the middle of her head (about x = 60 % of the window). */
+/* Just above her ahoge, never over her (a gap for nods). It grows up and to the left by default;
+   the renderer moves it horizontally and shrinks its text to stay on screen, keeping its tail
+   pointed down at the middle of her head (about x = 60 % of the window). */
 #bubble {
   position: absolute;
   right: 26vw;
@@ -66,11 +67,12 @@ body {
   text-shadow: 0 0 0.4vh rgb(255 255 255 / 0.9);
 }
 
-/* The tail points down at her head. */
+/* The tail points down at her head; --tail-x is its centre from the padding box's left edge. */
 #bubble::after {
   content: '';
   position: absolute;
-  right: 13vw;
+  right: auto;
+  left: calc(var(--tail-x, calc(100% - 13vw - 0.9vh)) - 0.9vh);
   bottom: -1.5vh;
   border: 0.9vh solid transparent;
   border-top: 1.3vh solid #f2a7cf;

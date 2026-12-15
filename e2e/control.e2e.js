@@ -179,6 +179,105 @@ test('shows a text line in the dialogue box and hides it when switched off', asy
   await command({ op: 'ui', bubble: true });
 });
 
+test('keeps the speech bubble inside the screen when E-chan is near an edge', async () => {
+  const long = 'おじさん、テスト全部通ったよ。まずコミットが残ってるかと、レビューの指摘を見るね。';
+  const show = async (/** @type {string} */ text) => {
+    await ctx.page.evaluate((/** @type {string} */ t) => {
+      /** @type {any} */ (window).__echan.bubble.say(t, 5);
+    }, text);
+    await ctx.page.waitForFunction(
+      (/** @type {string} */ t) => document.getElementById('bubble')?.textContent === t,
+      text
+    );
+  };
+  const initial = await ctx.app.evaluate(({ BrowserWindow, screen }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    const bounds = win.getBounds();
+    return { bounds, workArea: screen.getDisplayMatching(bounds).workArea };
+  });
+  const move = (/** @type {number} */ x, /** @type {number} */ y) =>
+    ctx.app.evaluate(
+      ({ BrowserWindow }, pos) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        win.setBounds({ ...win.getBounds(), x: pos.x, y: pos.y });
+      },
+      { x, y }
+    );
+  const measure = async () => {
+    const view = await ctx.app.evaluate(({ BrowserWindow, screen }) => {
+      const bounds = BrowserWindow.getAllWindows()[0].getBounds();
+      return { bounds, workArea: screen.getDisplayMatching(bounds).workArea };
+    });
+    const box = await ctx.page.evaluate(() => {
+      const el = /** @type {HTMLElement} */ (document.getElementById('bubble'));
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      const tail = getComputedStyle(el, '::after');
+      return {
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        tail:
+          rect.left +
+          parseFloat(style.borderLeftWidth) +
+          parseFloat(tail.left) +
+          parseFloat(tail.borderLeftWidth),
+      };
+    });
+    return {
+      bounds: view.bounds,
+      workArea: view.workArea,
+      screen: {
+        left: view.bounds.x + box.left,
+        right: view.bounds.x + box.right,
+        top: view.bounds.y + box.top,
+        bottom: view.bounds.y + box.bottom,
+        tail: view.bounds.x + box.tail,
+        head: view.bounds.x + view.bounds.width * 0.625,
+      },
+    };
+  };
+  const reported = async () => {
+    const m = await measure();
+    const windowRight = m.bounds.x + m.bounds.width;
+    const workRight = m.workArea.x + m.workArea.width;
+    return {
+      inside:
+        m.screen.left >= m.workArea.x &&
+        m.screen.right <= Math.min(windowRight, workRight) &&
+        m.screen.top >= m.workArea.y &&
+        m.screen.bottom <= m.workArea.y + m.workArea.height,
+      tailInside: m.screen.tail >= m.screen.left && m.screen.tail <= m.screen.right,
+      tailNearHead: Math.abs(m.screen.tail - m.screen.head) <= m.bounds.width * 0.04,
+    };
+  };
+  const inside = { inside: true, tailInside: true, tailNearHead: true };
+  try {
+    // Left edge: the window itself hangs 120 px off screen, so the box must slide right.
+    await move(initial.workArea.x - 120, initial.workArea.y);
+    await show(long);
+    await expect.poll(reported).toEqual(inside);
+
+    // Right edge: moving the window while the line stays up moves the box with it.
+    await move(
+      initial.workArea.x + initial.workArea.width - initial.bounds.width + 120,
+      initial.workArea.y
+    );
+    await expect.poll(reported).toEqual(inside);
+
+    // Top edge: the box shrinks/drops to stay below the top of the screen.
+    await move(initial.workArea.x - 120, initial.workArea.y - 80);
+    await show('あ'.repeat(80));
+    await expect.poll(reported).toMatchObject({ inside: true, tailInside: true });
+    const top = (await measure()).screen.top;
+    expect(top).toBeGreaterThanOrEqual(initial.workArea.y);
+  } finally {
+    await move(initial.bounds.x, initial.bounds.y);
+    await ctx.page.evaluate(() => /** @type {any} */ (window).__echan.bubble.hide());
+  }
+});
+
 test('returns a transparent PNG snapshot', async () => {
   const res = await get('/v1/snapshot?scale=0.5');
   expect(res.status).toBe(200);

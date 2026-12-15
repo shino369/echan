@@ -20,6 +20,9 @@ async function load() {
   const rig = await (await fetch('../model/rig.json')).json();
   const player = await P2LPlayer.create(canvas, '../model/p2l_runtime.wasm', '../model/rig.p2lrt');
   const bubble = createBubble(/** @type {HTMLElement} */ (document.getElementById('bubble')));
+  host.onBubbleArea((/** @type {{ x: number, y: number, width: number, height: number }} */ area) =>
+    bubble.setArea(area)
+  );
   /** @type {ReturnType<typeof createAvatar> | null} */
   let ref = null;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
