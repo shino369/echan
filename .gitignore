@@ -9,3 +9,4 @@ playwright-report/
 .DS_Store
 /src/voice/state/
 /src/voice/config.json
+/src/voice/config.json.migrated

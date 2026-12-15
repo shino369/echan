@@ -1,8 +1,0 @@
-{
-  "model": "irodori-tts-v5",
-  "irodori": {
-    "steps": 40
-  },
-  "voice": "echan",
-  "progress": true
-}
