@@ -296,6 +296,10 @@ export function statusLines(config, facts) {
 
 export const CANDIDATES = 6;
 
+/** `echan voice help`; docs/cli.md is generated from it (pnpm docs:cli). */
+export const VOICE_USAGE =
+  'usage: echan voice on [--model M] [--device D] [--steps N] | off | status | stop | model [M] [--device D] [--steps N] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]';
+
 /**
  * 16-bit mono PCM as a WAVE file.
  *
@@ -1294,13 +1298,11 @@ async function main() {
     console.log(`listen to the takes, then: voice.js make --pick <1-${CANDIDATES}>`);
     return 0;
   }
-  const USAGE =
-    'usage: echan voice on [--model M] [--device D] [--steps N] | off | status | stop | model [M] [--device D] [--steps N] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]';
   if (command === 'help' || command === '--help' || command === '-h') {
-    console.log(USAGE);
+    console.log(VOICE_USAGE);
     return 0;
   }
-  console.error(USAGE);
+  console.error(VOICE_USAGE);
   return 1;
 }
 
