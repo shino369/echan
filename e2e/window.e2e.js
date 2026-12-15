@@ -69,12 +69,20 @@ test('dragging moves E-chan without resizing her window', async () => {
   try {
     const before = await app.evaluate(({ BrowserWindow, screen }) => {
       const win = BrowserWindow.getAllWindows()[0];
-      /** @type {any} */ (globalThis).__fakeCursor = { x: 400, y: 400 };
-      screen.getCursorScreenPoint = () =>
-        /** @type {{ x: number, y: number }} */ (/** @type {any} */ (globalThis).__fakeCursor);
+      const state = /** @type {any} */ (globalThis);
+      state.__fakeCursor = { x: 400, y: 400 };
+      state.__cursorCalls = 0;
+      screen.getCursorScreenPoint = () => {
+        state.__cursorCalls += 1;
+        return { ...state.__fakeCursor };
+      };
       return win.getBounds();
     });
     await page.evaluate(() => /** @type {any} */ (window).echanHost.dragStart());
+    // The drag handler reads the start cursor once when it handles drag:start.
+    await expect
+      .poll(() => app.evaluate(() => /** @type {any} */ (globalThis).__cursorCalls))
+      .toBeGreaterThan(0);
     for (let i = 1; i <= 10; i++) {
       await app.evaluate(
         (_electron, pos) => {
@@ -82,7 +90,15 @@ test('dragging moves E-chan without resizing her window', async () => {
         },
         { x: 400 + i, y: 400 + i }
       );
-      await page.waitForTimeout(30);
+      // Wait until a drag tick applied this cursor position before moving on.
+      await expect
+        .poll(async () => {
+          const b = await app.evaluate(({ BrowserWindow }) =>
+            BrowserWindow.getAllWindows()[0].getBounds()
+          );
+          return [b.x - before.x, b.y - before.y];
+        })
+        .toEqual([i, i]);
     }
     await page.evaluate(() => /** @type {any} */ (window).echanHost.dragEnd());
     const after = await app.evaluate(({ BrowserWindow }) =>
