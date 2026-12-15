@@ -4,7 +4,7 @@ import http from 'node:http';
 import { listenPrivate } from '../shared/listen.js';
 import { validAuthToken } from '../shared/paths.js';
 import { redactSecrets } from '../agents/redact.js';
-import { handleEvent, progressOf, replyOf } from '../voice/hook.js';
+import { handleStop, progressOf, replyOf, selectProgress } from '../voice/hook.js';
 import { bubbleLines, showLines, toolHook } from './avatar.js';
 import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
@@ -72,7 +72,7 @@ export function createDaemon(deps) {
 
   /**
    * @typedef {{ kind: 'speak', job: Job, config: VoiceConfig, toApp: boolean }
-   *   | { kind: 'bubble', reply: string, harness: string, config: VoiceConfig }} Task
+   *   | { kind: 'bubble', reply: string, harness: string, config: VoiceConfig, progress?: boolean }} Task
    */
   const runner = createRunner({
     /** @param {Task} task */
@@ -81,6 +81,7 @@ export function createDaemon(deps) {
         const lines = await (deps.bubble ?? bubbleLines)(task.reply, task.config, {
           harness: task.harness,
           log,
+          progress: task.progress,
         });
         await showLines(lines, { send: deps.app.send, isAlive: ctx.isAlive });
         return;
@@ -115,38 +116,92 @@ export function createDaemon(deps) {
     if (hook) void deps.app.send({ hook });
     if (input.event === 'pre_tool' || (!switches.voice && !toApp)) return;
     const config = deps.loadVoiceConfig();
+    const bubbleOn = switches.bubble !== false;
+    const progressOn =
+      typeof switches.progress === 'boolean'
+        ? switches.progress
+        : Boolean(config.progress?.enabled);
+    const effectiveConfig = {
+      ...config,
+      progress: { ...config.progress, enabled: progressOn },
+    };
+
+    if (input.event === 'post_tool') {
+      const session = `${input.harness}:${input.session ?? ''}`;
+      const readState = () => ({ lastId: lastNoteBySession.get(session), lastAt: lastProgressAt });
+      /** @param {{ lastId: string, lastAt: number }} next */
+      const writeState = ({ lastId, lastAt }) => {
+        lastProgressAt = lastAt;
+        lastNoteBySession.delete(session);
+        lastNoteBySession.set(session, lastId);
+        if (lastNoteBySession.size > MAX_PROGRESS_SESSIONS) {
+          const oldest = lastNoteBySession.keys().next().value;
+          if (oldest !== undefined) lastNoteBySession.delete(oldest);
+        }
+      };
+      if (!switches.voice && (!toApp || !bubbleOn)) {
+        if (progressOn) log(`${input.harness} post_tool: output off`);
+        return;
+      }
+      const picked = selectProgress(input, effectiveConfig, {
+        isPlaying: () => runner.busy,
+        readState,
+      });
+      if (!picked.ok) {
+        log(`${input.harness} post_tool: ${picked.reason}`);
+        return;
+      }
+      if (switches.voice) {
+        if (await upOrStart(effectiveConfig.port)) {
+          writeState({ lastId: picked.key, lastAt: picked.now });
+          void runner.start({
+            kind: 'speak',
+            job: {
+              requests: picked.requests,
+              ...(effectiveConfig.jev === false ? { reply: redactSecrets(picked.note.text) } : {}),
+              harness: input.harness ?? 'claude',
+              progress: true,
+            },
+            config: effectiveConfig,
+            toApp,
+          });
+          log(`${input.harness} post_tool: speaking`);
+          return;
+        }
+        log(`${input.harness} post_tool: engine down`);
+      }
+      if (!toApp || !bubbleOn) return;
+      writeState({ lastId: picked.key, lastAt: picked.now });
+      void runner.start({
+        kind: 'bubble',
+        reply: redactSecrets(picked.note.text),
+        harness: input.harness ?? 'claude',
+        config: effectiveConfig,
+        progress: true,
+      });
+      log(`${input.harness} post_tool: dialogue box`);
+      return;
+    }
+
     let reason = 'voice off';
     if (switches.voice) {
-      const session = `${input.harness}:${input.session ?? ''}`;
-      const result = await handleEvent(input, config, {
+      const result = await handleStop(input, effectiveConfig, {
         up: upOrStart,
-        start: (job) => void runner.start({ kind: 'speak', job, config, toApp }),
-        isPlaying: () => runner.busy,
-        readState: () => ({ lastId: lastNoteBySession.get(session), lastAt: lastProgressAt }),
-        writeState: ({ lastId, lastAt }) => {
-          lastProgressAt = lastAt;
-          lastNoteBySession.delete(session);
-          lastNoteBySession.set(session, lastId);
-          if (lastNoteBySession.size > MAX_PROGRESS_SESSIONS) {
-            const oldest = lastNoteBySession.keys().next().value;
-            if (oldest !== undefined) lastNoteBySession.delete(oldest);
-          }
-        },
+        start: (job) => void runner.start({ kind: 'speak', job, config: effectiveConfig, toApp }),
       });
       log(`${input.harness} ${input.event}: ${result.spoken ? 'speaking' : result.reason}`);
       if (result.spoken) return;
       reason = result.reason ?? '';
     }
-    // No voice (switched off, or the engine is down): the reply goes to the dialogue box.
-    if (!toApp || input.event !== 'stop' || (reason !== 'voice off' && reason !== 'engine down'))
-      return;
+    // No voice (switched off, or the engine is down): the reply goes to the dialogue box when on.
+    if (!toApp || !bubbleOn || (reason !== 'voice off' && reason !== 'engine down')) return;
     const reply = replyOf(input);
     if (!reply) return;
     void runner.start({
       kind: 'bubble',
       reply: redactSecrets(reply),
       harness: input.harness ?? 'claude',
-      config,
+      config: effectiveConfig,
     });
     log(`${input.harness} stop: dialogue box`);
   }

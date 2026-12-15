@@ -34,14 +34,14 @@ export function toolHook(input) {
 /**
  * @param {string} reply
  * @param {import('../voice/config.js').VoiceConfig} config
- * @param {{ harness: string, log: (line: string) => void, parts?: typeof spokenParts }} deps
+ * @param {{ harness: string, log: (line: string) => void, parts?: typeof spokenParts, progress?: boolean }} deps
  * @returns {Promise<Line[]>}
  */
 export async function bubbleLines(reply, config, deps) {
   const requests = toSpeech(reply, { maxChars: config.maxChars, chunkChars: config.chunkChars });
   if (requests.length === 0) return [];
   const style = config.style;
-  if (style && requests.join('').length > BUBBLE_CHARS) {
+  if (!deps.progress && style && requests.join('').length > BUBBLE_CHARS) {
     const [first] = (deps.parts ?? spokenParts)(
       reply,
       {

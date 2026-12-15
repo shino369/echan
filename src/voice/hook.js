@@ -248,6 +248,46 @@ export async function handleStop(input, config, deps) {
 }
 
 /**
+ * Evaluates whether a progress note is eligible to emit (enabled, not playing, cooldown, note
+ * present, not already spoken for this session, non-empty shaped requests). Pure with respect to
+ * dedupe state and engine availability so callers can route to voice or dialogue box.
+ *
+ * @param {HookInput} input
+ * @param {{
+ *   chunkChars: number,
+ *   progress?: { enabled: boolean, cooldownMs: number, skipWhilePlaying: boolean, maxChars: number },
+ * }} config
+ * @param {{
+ *   isPlaying: () => boolean,
+ *   readState: () => ProgressState,
+ * }} deps
+ * @returns {{ ok: true, key: string, now: number, note: ProgressNote, requests: string[] } | { ok: false, reason: string }}
+ */
+export function selectProgress(input, config, deps) {
+  const prog = config.progress;
+  if (!prog?.enabled) return { ok: false, reason: 'progress disabled' };
+  if (prog.skipWhilePlaying && deps.isPlaying()) {
+    return { ok: false, reason: 'already playing' };
+  }
+  const now = Date.now();
+  const prev = deps.readState();
+  if (typeof prev.lastAt === 'number' && now - prev.lastAt < prog.cooldownMs) {
+    return { ok: false, reason: 'cooldown' };
+  }
+  const note = input.progressNote === undefined ? progressOf(input) : input.progressNote;
+  if (!note) return { ok: false, reason: 'no progress note' };
+  const session = input.session ?? String(input.raw?.conversationId ?? input.raw?.session_id ?? '');
+  const key = session ? `${session}:${note.id}` : note.id;
+  if (prev.lastId === key) return { ok: false, reason: 'already spoken' };
+  const requests = toSpeech(note.text, {
+    maxChars: prog.maxChars,
+    chunkChars: config.chunkChars,
+  });
+  if (requests.length === 0) return { ok: false, reason: 'nothing to speak' };
+  return { ok: true, key, now, note, requests };
+}
+
+/**
  * Speak an intermediate progress note emitted before tool calls, with
  * deduplication (per step/message id), cooldown, and skip-while-playing so
  * rapid tool loops never overlap or cut each other off. Uses the fast direct
@@ -270,34 +310,16 @@ export async function handleStop(input, config, deps) {
  * @returns {Promise<{ spoken: boolean, reason?: string }>}
  */
 export async function handleProgress(input, config, deps) {
-  const prog = config.progress;
-  if (!prog?.enabled) return { spoken: false, reason: 'progress disabled' };
-  if (prog.skipWhilePlaying && deps.isPlaying()) {
-    return { spoken: false, reason: 'already playing' };
-  }
-  const now = Date.now();
-  const prev = deps.readState();
-  if (typeof prev.lastAt === 'number' && now - prev.lastAt < prog.cooldownMs) {
-    return { spoken: false, reason: 'cooldown' };
-  }
-  const note = input.progressNote === undefined ? progressOf(input) : input.progressNote;
-  if (!note) return { spoken: false, reason: 'no progress note' };
-  const session = input.session ?? String(input.raw?.conversationId ?? input.raw?.session_id ?? '');
-  const key = session ? `${session}:${note.id}` : note.id;
-  if (prev.lastId === key) return { spoken: false, reason: 'already spoken' };
-  const requests = toSpeech(note.text, {
-    maxChars: prog.maxChars,
-    chunkChars: config.chunkChars,
-  });
-  if (requests.length === 0) return { spoken: false, reason: 'nothing to speak' };
+  const picked = selectProgress(input, config, deps);
+  if (!picked.ok) return { spoken: false, reason: picked.reason };
   // Claim before the network await to narrow parallel PostToolUse races.
-  deps.writeState({ lastId: key, lastAt: now });
+  deps.writeState({ lastId: picked.key, lastAt: picked.now });
   if (!(await deps.up(config.port))) {
     return { spoken: false, reason: 'engine down' };
   }
   deps.start({
-    requests,
-    ...(config.jev === false ? { reply: redactSecrets(note.text) } : {}),
+    requests: picked.requests,
+    ...(config.jev === false ? { reply: redactSecrets(picked.note.text) } : {}),
     harness: input.harness ?? 'claude',
     progress: true,
   });

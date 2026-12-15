@@ -77,6 +77,20 @@ describe('bubbleLines', () => {
   it('gives nothing for a reply with nothing to say', async () => {
     expect(await bubbleLines('```js\nx()\n```', config, deps)).toEqual([]);
   });
+  it('keeps progress bubbles on the fast direct path without calling the LLM writer', async () => {
+    const parts = vi.fn();
+    const longProgress = 'テストを確認してるよ。'.repeat(12);
+    const lines = await bubbleLines(longProgress, config, {
+      harness: 'codex',
+      log: () => {},
+      parts,
+      progress: true,
+    });
+    expect(parts).not.toHaveBeenCalled();
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.length).toBeLessThanOrEqual(2);
+    expect(lines.map((l) => l.text).join('').length).toBeLessThanOrEqual(BUBBLE_CHARS);
+  });
 });
 
 describe('showLines', () => {

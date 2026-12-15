@@ -242,13 +242,122 @@ describe('createDaemon', () => {
     expect(startEngine).toHaveBeenCalledTimes(3);
   });
 
-  it('keeps the dialogue box out of progress notes', async () => {
-    const { daemon, deps } = setup({ loadSwitches: () => ({ voice: false, avatar: true }) });
+  it('keeps the dialogue box out of progress notes when progress is off', async () => {
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: false, avatar: true, bubble: true, progress: false }),
+    });
     open.push(daemon);
-    daemon.event({ harness: 'claude', payload: { hook_event_name: 'PostToolUse' } });
+    daemon.event(codexProgress('s1', '確認してるよ。'));
     await flush(daemon);
     expect(deps.bubble).not.toHaveBeenCalled();
     expect(deps.app.send).toHaveBeenCalledWith({ hook: 'post_tool' });
+  });
+
+  it('shows post_tool progress notes in the dialogue box when voice is off and bubble+progress are on', async () => {
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: false, avatar: true, bubble: true, progress: true }),
+      loadVoiceConfig: () => ({
+        ...config,
+        progress: { ...config.progress, enabled: true, cooldownMs: 0, skipWhilePlaying: false },
+      }),
+    });
+    open.push(daemon);
+    const event = codexProgress('s1', '最初のテストを実行するね。');
+    daemon.event(event);
+    await flush(daemon);
+    expect(deps.speak).not.toHaveBeenCalled();
+    expect(deps.bubble).toHaveBeenCalledTimes(1);
+    expect(deps.bubble.mock.calls[0][0]).toBe('最初のテストを実行するね。');
+    expect(deps.bubble.mock.calls[0][2]).toMatchObject({ harness: 'codex', progress: true });
+    expect(deps.log).toHaveBeenCalledWith('codex post_tool: dialogue box');
+
+    // Same progress note is deduplicated.
+    daemon.event(event);
+    await flush(daemon);
+    expect(deps.bubble).toHaveBeenCalledTimes(1);
+    expect(deps.log).toHaveBeenCalledWith('codex post_tool: already spoken');
+  });
+
+  it('falls back post_tool progress notes to the dialogue box when engine is down and bubble is on', async () => {
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true, bubble: true, progress: true }),
+      loadVoiceConfig: () => ({
+        ...config,
+        progress: { ...config.progress, enabled: true, cooldownMs: 0 },
+      }),
+      engineUp: async () => false,
+    });
+    open.push(daemon);
+    daemon.event(codexProgress('s1', 'ビルドを確認してるよ。'));
+    await flush(daemon);
+    expect(deps.speak).not.toHaveBeenCalled();
+    expect(deps.bubble).toHaveBeenCalledTimes(1);
+    expect(deps.log).toHaveBeenCalledWith('codex post_tool: engine down');
+    expect(deps.log).toHaveBeenCalledWith('codex post_tool: dialogue box');
+  });
+
+  it('skips bubble generation for stop and post_tool when bubble flag is false', async () => {
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: false, avatar: true, bubble: false, progress: true }),
+      loadVoiceConfig: () => ({
+        ...config,
+        progress: { ...config.progress, enabled: true, cooldownMs: 0 },
+      }),
+    });
+    open.push(daemon);
+    daemon.event(codexProgress('s1', '途中経過だよ。'));
+    daemon.event(stop('終わったよ。'));
+    await flush(daemon);
+    expect(deps.speak).not.toHaveBeenCalled();
+    expect(deps.bubble).not.toHaveBeenCalled();
+    expect(deps.log).toHaveBeenCalledWith('codex post_tool: output off');
+  });
+
+  it('passes redacted reply on post_tool when jev is false and stays silent when bubble and progress are both off', async () => {
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: true, avatar: false, bubble: false, progress: true }),
+      loadVoiceConfig: () => ({
+        ...config,
+        jev: false,
+        progress: { ...config.progress, enabled: true, cooldownMs: 0 },
+      }),
+    });
+    open.push(daemon);
+    daemon.event(codexProgress('s1', 'token=abcdefghijklmnopqrstuvwxyz0123456789 だよ。'));
+    await flush(daemon);
+    expect(deps.speak).toHaveBeenCalledOnce();
+    expect(deps.speak.mock.calls[0][0].reply).not.toContain('abcdefghijklmnopqrstuvwxyz0123456789');
+
+    const silent = setup({
+      loadSwitches: () => ({ voice: false, avatar: true, bubble: false, progress: false }),
+    });
+    open.push(silent.daemon);
+    silent.daemon.event(codexProgress('s2', '出ないよ。'));
+    await flush(silent.daemon);
+    expect(silent.deps.log).not.toHaveBeenCalled();
+  });
+
+  it('speaks post_tool when voice+progress are on even with bubble false, and skips bubble when engine is down', async () => {
+    let up = true;
+    const { daemon, deps, spoken } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true, bubble: false, progress: true }),
+      loadVoiceConfig: () => ({
+        ...config,
+        progress: { ...config.progress, enabled: true, cooldownMs: 0 },
+      }),
+      engineUp: async () => up,
+    });
+    open.push(daemon);
+    daemon.event(codexProgress('s1', '声だけ喋るよ。'));
+    await flush(daemon);
+    expect(spoken).toEqual(['声だけ喋るよ。']);
+    expect(deps.bubble).not.toHaveBeenCalled();
+
+    up = false;
+    daemon.event(codexProgress('s2', 'エンジン停止中だよ。'));
+    await flush(daemon);
+    expect(deps.bubble).not.toHaveBeenCalled();
+    expect(deps.log).toHaveBeenCalledWith('codex post_tool: engine down');
   });
 
   it('logs why a reply was not spoken', async () => {
