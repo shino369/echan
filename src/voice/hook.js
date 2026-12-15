@@ -205,6 +205,20 @@ export function replyOf(input) {
 }
 
 /**
+ * The assistant text the DSH Claude-hooks bridge attaches to a PostToolUse
+ * payload: the message that requested the tool call. Read from the payload
+ * because DSH gives hooks no transcript.
+ *
+ * @param {Record<string, any>} raw
+ * @returns {ProgressNote | null}
+ */
+function lastProgressFromDshPayload(raw) {
+  if (typeof raw.last_assistant_message !== 'string') return null;
+  const text = raw.last_assistant_message.trim();
+  return text ? { id: `hash:${textHash(text)}`, text } : null;
+}
+
+/**
  * The newest progress note for a PostToolUse / PostInvocation event.
  *
  * @param {HookInput} input
@@ -219,6 +233,7 @@ export function progressOf(input) {
   if (input.harness === 'codex') {
     return lastProgressFromCodexTranscript(raw.transcript_path, raw.turn_id);
   }
+  if (input.harness === 'dsh') return lastProgressFromDshPayload(raw);
   return null;
 }
 

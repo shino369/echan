@@ -9,6 +9,7 @@ import {
   lastProgressFromAgyTranscript,
   lastProgressFromClaudeTranscript,
   lastReplyFromAgyTranscript,
+  progressOf,
   replyOf,
 } from '../../src/voice/hook.js';
 import { fresh } from '../support.js';
@@ -590,6 +591,22 @@ describe('Claude Code progress transcripts', () => {
       },
     ]);
     expect(lastProgressFromClaudeTranscript(file)).toBeNull();
+  });
+});
+
+describe('DSH progress notes', () => {
+  test('should read the assistant text the DSH bridge attaches to PostToolUse', () => {
+    expect(
+      progressOf({
+        harness: 'dsh',
+        raw: { last_assistant_message: 'ちょっと確認するね。' },
+      })
+    ).toEqual({ id: expect.stringMatching(/^hash:[0-9a-f]{12}$/), text: 'ちょっと確認するね。' });
+  });
+
+  test('should stay silent when the DSH payload carries no progress text', () => {
+    expect(progressOf({ harness: 'dsh', raw: {} })).toBeNull();
+    expect(progressOf({ harness: 'dsh', raw: { last_assistant_message: '  ' } })).toBeNull();
   });
 });
 
