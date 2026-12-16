@@ -283,7 +283,12 @@ export async function stopEngineAndWait(config, stateDir, deps = {}) {
   const pollMs = deps.pollMs ?? 200;
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
-  const deadline = now() + (deps.deadlineMs ?? config.stopTimeoutMs);
+  // A hand-edited config can hold anything (a string makes `now() >= deadline` false forever).
+  const timeoutMs =
+    Number.isFinite(config.stopTimeoutMs) && config.stopTimeoutMs >= 0
+      ? config.stopTimeoutMs
+      : DEFAULTS.stopTimeoutMs;
+  const deadline = now() + (deps.deadlineMs ?? timeoutMs);
   for (;;) {
     if (!(await up())) return true;
     if (now() >= deadline) return false;

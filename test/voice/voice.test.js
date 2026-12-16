@@ -295,6 +295,20 @@ describe('stopEngineAndWait', () => {
     expect(up).toHaveBeenCalledTimes(6);
   });
 
+  test('should fall back to the default deadline when stopTimeoutMs is not a number', async () => {
+    let calls = 0;
+    const up = vi.fn(async () => {
+      if (++calls > 80) throw new Error('kept polling after the deadline');
+      return true;
+    });
+    const config = { ...irodoriConfig, stopTimeoutMs: /** @type {any} */ ('soon') };
+    expect(await stopEngineAndWait(config, '/state', { stop: vi.fn(), up, ...clock() })).toBe(
+      false
+    );
+    // The 15 s default: polls at t = 0, 200, ..., 15000.
+    expect(up).toHaveBeenCalledTimes(76);
+  });
+
   test('should default to stopEngine and engineUp on config.port', async () => {
     const state = fresh();
     const server = http.createServer((req, res) => {
