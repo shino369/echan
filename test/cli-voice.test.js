@@ -261,7 +261,7 @@ describe('echan off', () => {
     ]);
   });
 
-  it('stops before the daemon when the engine cannot stop, and reports failures', async () => {
+  it('keeps stopping the rest when the engine cannot stop, and returns its exit code', async () => {
     const failing = io({
       spawn: () => {
         const child = new EventEmitter();
@@ -273,8 +273,40 @@ describe('echan off', () => {
     expect(failing.request.mock.calls.map((c) => /** @type {any} */ (c)[0].path)).toEqual([
       '/v1/quit',
       '/v1/stop',
+      '/v1/exit',
     ]);
+    expect(failing.out).toEqual(['avatar off', 'voice off', 'daemon stopped']);
+  });
 
+  it('still stops the engine and daemon when an app or daemon request fails', async () => {
+    const failingOn = (/** @type {string} */ failOn) =>
+      io({
+        request: vi.fn(async (/** @type {any} */ opts) => {
+          if (opts.path === failOn) throw new Error('ECONNRESET');
+          return { status: 200, json: {} };
+        }),
+      });
+    const pathsOf = (/** @type {any} */ t) =>
+      t.deps.request.mock.calls.map((/** @type {any[]} */ c) => c[0].path);
+
+    const quit = failingOn('/v1/quit');
+    expect(await main(['off'], quit.deps)).toBe(1);
+    expect(quit.err).toEqual(['Error: ECONNRESET']);
+    expect(pathsOf(quit)).toEqual(['/v1/quit', '/v1/stop', '/v1/exit']);
+    expect(quit.spawned).toHaveLength(1);
+    expect(quit.out).toEqual(['voice off', 'daemon stopped']);
+    expect(json(quit.deps.settingsFile)).toEqual({ avatar: false, voice: false });
+
+    const stop = failingOn('/v1/stop');
+    expect(await main(['off'], stop.deps)).toBe(1);
+    expect(stop.err).toEqual(['Error: ECONNRESET']);
+    expect(pathsOf(stop)).toEqual(['/v1/quit', '/v1/stop', '/v1/exit']);
+    expect(stop.spawned).toHaveLength(1);
+    expect(stop.out).toEqual(['avatar off', 'daemon stopped']);
+    expect(json(stop.deps.settingsFile)).toEqual({ avatar: false, voice: false });
+  });
+
+  it('reports a daemon refusal after stopping everything else, and other errors', async () => {
     const refused = io({
       request: vi.fn(async (/** @type {any} */ opts) =>
         opts.path === '/v1/exit'
@@ -284,6 +316,8 @@ describe('echan off', () => {
     });
     expect(await main(['off'], refused.deps)).toBe(1);
     expect(refused.err[0]).toBe('Error: busy');
+    expect(refused.spawned).toHaveLength(1);
+    expect(refused.out).toEqual(['avatar off', 'voice off']);
 
     const broken = io({ request: async () => Promise.reject(new Error('EACCES')) });
     expect(await main(['off'], broken.deps)).toBe(1);

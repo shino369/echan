@@ -304,6 +304,13 @@ function voiceCli(args, deps) {
   });
 }
 
+/** Turns voice off: clears the switch, stops playback, and reports it. @param {Deps} deps */
+async function stopVoice(deps) {
+  setFlag(deps.settingsFile ?? settingsPath(), 'voice', false);
+  await unlessDown(call(deps, '/v1/stop', { json: {}, daemon: true }));
+  deps.out('voice off');
+}
+
 /** @param {string[]} args @param {Deps} deps */
 async function runVoice(args, deps) {
   const [sub] = args;
@@ -313,12 +320,14 @@ async function runVoice(args, deps) {
     return voiceCli(args, deps);
   }
   if (sub !== 'on' && sub !== 'off') return voiceCli(args, deps);
-  const on = sub === 'on';
-  setFlag(deps.settingsFile ?? settingsPath(), 'voice', on);
-  if (on) record(deps);
-  else await unlessDown(call(deps, '/v1/stop', { json: {}, daemon: true }));
-  deps.out(`voice ${sub}`);
-  return voiceCli(on ? args : [sub], deps);
+  if (sub === 'off') {
+    await stopVoice(deps);
+    return voiceCli(['off'], deps);
+  }
+  setFlag(deps.settingsFile ?? settingsPath(), 'voice', true);
+  record(deps);
+  deps.out('voice on');
+  return voiceCli(args, deps);
 }
 
 /**
@@ -539,16 +548,22 @@ async function runProgress(args, deps) {
   return 0;
 }
 
+/** Turns the avatar off: clears the switch and asks a running app to quit. @param {Deps} deps */
+async function stopAvatar(deps) {
+  setFlag(deps.settingsFile ?? settingsPath(), 'avatar', false);
+  await unlessDown(call(deps, '/v1/quit', { json: {} }));
+  deps.out('avatar off');
+}
+
 /** @param {string[]} args @param {Deps} deps */
 async function runAvatar(args, deps) {
   const [sub] = args;
   if (sub !== 'on' && sub !== 'off') throw new UsageError('avatar takes on or off');
-  setFlag(deps.settingsFile ?? settingsPath(), 'avatar', sub === 'on');
   if (sub === 'off') {
-    await unlessDown(call(deps, '/v1/quit', { json: {} }));
-    deps.out('avatar off');
+    await stopAvatar(deps);
     return 0;
   }
+  setFlag(deps.settingsFile ?? settingsPath(), 'avatar', true);
   record(deps);
   const running = await call(deps, '/v1/health').then(
     (res) => res.status === 200,
@@ -581,10 +596,29 @@ async function runDaemon(args, deps) {
 /** @param {string[]} args @param {Deps} deps */
 async function runOff(args, deps) {
   if (args.length > 0) throw new UsageError('off takes no arguments');
-  await runAvatar(['off'], deps);
-  const voice = await runVoice(['off'], deps);
-  if (voice !== 0) return voice;
-  return runDaemon(['stop'], deps);
+  /** @type {unknown[]} */
+  const failures = [];
+  let exitCode = 0;
+  /** @param {() => Promise<unknown>} step */
+  const attempt = async (step) => {
+    try {
+      await step();
+    } catch (error) {
+      failures.push(error);
+    }
+  };
+  // Best effort: keep stopping the rest when a step fails, then report the first failure.
+  await attempt(() => stopAvatar(deps));
+  await attempt(() => stopVoice(deps));
+  await attempt(async () => {
+    exitCode = await voiceCli(['off'], deps);
+  });
+  await attempt(async () => {
+    const code = await runDaemon(['stop'], deps);
+    if (code !== 0) exitCode = code;
+  });
+  if (failures.length > 0) throw failures[0];
+  return exitCode;
 }
 
 /** @param {string[]} args @param {Deps} deps */
