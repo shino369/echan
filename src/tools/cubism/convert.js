@@ -9,12 +9,6 @@ import { StrTable, Out, writeGrid, writeChannels, writeBindings, buildContainer 
 const KEY_SNAP = 0.001;
 const DEFAULT_DRAW_ORDER = 500;
 
-/**
- * Returns the float32 nearest [x + delta] in the delta direction, moved further one ULP at a time
- * until the float32 gap from [x] is at least float32(|delta|). Keeps guard keys strictly monotonic
- * and strictly outside the runtime's `< KEY_SNAP` snap comparison.
- * @param {number} x @param {number} delta
- */
 /** The next float32 above [v] (or below, with [up] false). @param {number} v @param {boolean} up */
 function adjacentF32(v, up) {
   if (!Number.isFinite(v)) return v;
@@ -27,6 +21,12 @@ function adjacentF32(v, up) {
   return dv.getFloat32(0, true);
 }
 
+/**
+ * Returns the float32 nearest [x + delta] in the delta direction, moved further one ULP at a time
+ * until the float32 gap from [x] is at least float32(|delta|). Keeps guard keys strictly monotonic
+ * and strictly outside the runtime's `< KEY_SNAP` snap comparison.
+ * @param {number} x @param {number} delta @returns {number}
+ */
 function stepF32(x, delta) {
   const up = delta > 0;
   const target = Math.fround(Math.abs(delta));
@@ -872,17 +872,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
   };
   /** @param {number} p @returns {boolean} */
   const partChainEnabled = (p) => p < 0 || partEnabled[p] !== 0;
-  /**
-   * Gated opacity/intensity grid for axes + the part chain's partial band axes, or null when no
-   * binding axis can leave its key range. Guard keys carry 0 (or the edge form) so the runtime
-   * hides the object outside the Cubism range (the runtime clamps instead of deactivating).
-   * Identical (param, keys) axes are combined because both evaluate at the same value.
-   * @param {{ param: number, keys: number[] }[]} axes
-   * @param {number} partIdx
-   * @param {number[]} forms
-   * @returns {{ axes: { param: number, keys: number[] }[], cells: { coord: number[], form: number }[] } | null}
-   */
-  /** @type {Map<number, any[]>} */
+  /** @type {Map<number, { param: number, keys: number[], origLen: number, lower: number, upper: number }[]>} */
   const bandGuardAxes = new Map();
   /** @param {number} bandIdx */
   const guardsForBand = (bandIdx) => {
@@ -897,6 +887,16 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
     }
     return axes;
   };
+  /**
+   * Gated opacity/intensity grid for axes + the part chain's partial band axes, or null when no
+   * binding axis can leave its key range. Guard keys carry 0 (or the edge form) so the runtime
+   * hides the object outside the Cubism range (the runtime clamps instead of deactivating).
+   * Identical (param, keys) axes are combined because both evaluate at the same value.
+   * @param {{ param: number, keys: number[] }[]} axes
+   * @param {number} partIdx
+   * @param {number[]} forms
+   * @returns {{ axes: { param: number, keys: number[] }[], cells: { coord: number[], form: number }[] } | null}
+   */
   const gatedGridFor = (axes, partIdx, forms) => {
     /** @type {({ param: number, keys: number[], origLen: number, lower: number, upper: number, ownIndex?: number })[]} */
     const candidates = axes.map((a, i) => ({ ...extendToleranceAxis(a), ownIndex: i }));
