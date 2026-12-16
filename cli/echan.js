@@ -227,6 +227,9 @@ const unlessDown = (pending) =>
 /** Records this clone in install.json, for hooks copied out of it. @param {Deps} deps */
 const record = (deps) => recordClone(deps.installFile ?? installPath(), deps.root ?? ROOT);
 
+/** The config file: a test override, else the real one in the data folder. @param {Deps} deps */
+const settingsFileOf = (deps) => deps.settingsFile ?? settingsPath();
+
 /** @param {Deps} deps @param {{ status: number, json?: any }} res */
 function failed(deps, res) {
   const json = res.json ?? {};
@@ -306,9 +309,11 @@ function voiceCli(args, deps) {
 
 /** Turns voice off: clears the switch, stops playback, and reports it. @param {Deps} deps */
 async function stopVoice(deps) {
-  setFlag(deps.settingsFile ?? settingsPath(), 'voice', false);
-  await unlessDown(call(deps, '/v1/stop', { json: {}, daemon: true }));
+  setFlag(settingsFileOf(deps), 'voice', false);
+  const res = await unlessDown(call(deps, '/v1/stop', { json: {}, daemon: true }));
+  if (res && res.status !== 200) return failed(deps, res);
   deps.out('voice off');
+  return 0;
 }
 
 /** @param {string[]} args @param {Deps} deps */
@@ -321,10 +326,11 @@ async function runVoice(args, deps) {
   }
   if (sub !== 'on' && sub !== 'off') return voiceCli(args, deps);
   if (sub === 'off') {
-    await stopVoice(deps);
-    return voiceCli(['off'], deps);
+    const stopped = await stopVoice(deps);
+    const engine = await voiceCli(['off'], deps);
+    return stopped === 0 ? engine : stopped;
   }
-  setFlag(deps.settingsFile ?? settingsPath(), 'voice', true);
+  setFlag(settingsFileOf(deps), 'voice', true);
   record(deps);
   deps.out('voice on');
   return voiceCli(args, deps);
@@ -457,7 +463,7 @@ async function runInstall(args, deps, mode) {
 async function runSetup(args, deps) {
   const { values } = parseArgs({ args, options: { 'voice-config': { type: 'string' } } });
   const root = deps.root ?? ROOT;
-  const configFile = deps.settingsFile ?? settingsPath();
+  const configFile = settingsFileOf(deps);
   const { checks, notes } = await setup({
     root,
     installFile: deps.installFile ?? installPath(),
@@ -533,7 +539,7 @@ async function runBubble(args, deps) {
   const [sub] = args;
   if (sub !== 'on' && sub !== 'off') throw new UsageError('bubble takes on or off');
   const on = sub === 'on';
-  setFlag(deps.settingsFile ?? settingsPath(), 'bubble', on);
+  setFlag(settingsFileOf(deps), 'bubble', on);
   await unlessDown(call(deps, '/v1/command', { json: { op: 'ui', bubble: on } }));
   deps.out(`bubble ${sub}`);
   return 0;
@@ -543,27 +549,26 @@ async function runBubble(args, deps) {
 async function runProgress(args, deps) {
   const [sub] = args;
   if (sub !== 'on' && sub !== 'off') throw new UsageError('progress takes on or off');
-  setFlag(deps.settingsFile ?? settingsPath(), 'progress', sub === 'on');
+  setFlag(settingsFileOf(deps), 'progress', sub === 'on');
   deps.out(`progress ${sub}`);
   return 0;
 }
 
 /** Turns the avatar off: clears the switch and asks a running app to quit. @param {Deps} deps */
 async function stopAvatar(deps) {
-  setFlag(deps.settingsFile ?? settingsPath(), 'avatar', false);
-  await unlessDown(call(deps, '/v1/quit', { json: {} }));
+  setFlag(settingsFileOf(deps), 'avatar', false);
+  const res = await unlessDown(call(deps, '/v1/quit', { json: {} }));
+  if (res && res.status !== 200) return failed(deps, res);
   deps.out('avatar off');
+  return 0;
 }
 
 /** @param {string[]} args @param {Deps} deps */
 async function runAvatar(args, deps) {
   const [sub] = args;
   if (sub !== 'on' && sub !== 'off') throw new UsageError('avatar takes on or off');
-  if (sub === 'off') {
-    await stopAvatar(deps);
-    return 0;
-  }
-  setFlag(deps.settingsFile ?? settingsPath(), 'avatar', true);
+  if (sub === 'off') return stopAvatar(deps);
+  setFlag(settingsFileOf(deps), 'avatar', true);
   record(deps);
   const running = await call(deps, '/v1/health').then(
     (res) => res.status === 200,
@@ -599,10 +604,11 @@ async function runOff(args, deps) {
   /** @type {unknown[]} */
   const failures = [];
   let exitCode = 0;
-  /** @param {() => Promise<unknown>} step */
+  /** @param {() => Promise<number>} step */
   const attempt = async (step) => {
     try {
-      await step();
+      const code = await step();
+      if (code !== 0) exitCode = code;
     } catch (error) {
       failures.push(error);
     }
@@ -610,13 +616,8 @@ async function runOff(args, deps) {
   // Best effort: keep stopping the rest when a step fails, then report the first failure.
   await attempt(() => stopAvatar(deps));
   await attempt(() => stopVoice(deps));
-  await attempt(async () => {
-    exitCode = await voiceCli(['off'], deps);
-  });
-  await attempt(async () => {
-    const code = await runDaemon(['stop'], deps);
-    if (code !== 0) exitCode = code;
-  });
+  await attempt(() => voiceCli(['off'], deps));
+  await attempt(() => runDaemon(['stop'], deps));
   if (failures.length > 0) throw failures[0];
   return exitCode;
 }
