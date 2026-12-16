@@ -218,6 +218,8 @@ describe('startApp', () => {
       expect(args).toEqual([path.resolve('.') + path.sep]);
       expect(options).toMatchObject({ detached: true, stdio: 'ignore', windowsHide: true });
       expect(options.env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+      // Marks CLI/daemon launches, so the app honors the avatar switch once its socket is up.
+      expect(options.env.ECHAN_LAUNCHED).toBe('1');
       expect(child.unref).toHaveBeenCalled();
       child.emit('error', new Error('ignored'));
     } finally {

@@ -50,6 +50,8 @@ const SRC_DIR = path.join(HERE, '..');
 const REPO_DIR = path.join(SRC_DIR, '..');
 const PRELOAD = path.join(SRC_DIR, 'preload', 'preload.cjs');
 const E2E = process.env.ECHAN_E2E === '1';
+// Set by startApp() for `avatar on` and daemon launches; a direct `pnpm start` has no marker.
+const CLI_LAUNCHED = process.env.ECHAN_LAUNCHED === '1';
 // Test instances render but show no window, Dock, or tray icon, so an e2e run never puts extra
 // E-chans next to the real one; ECHAN_E2E_SHOW=1 shows them for debugging.
 const HIDDEN = E2E && process.env.ECHAN_E2E_SHOW !== '1';
@@ -782,6 +784,15 @@ async function start() {
       },
     },
   });
+  // An `echan off` that ran while this process was still starting could not reach the socket
+  // yet; for a CLI/daemon launch the avatar switch decides once the socket is up, so she quits
+  // instead of appearing after `off` already returned. A direct `pnpm start` stays open.
+  if (CLI_LAUNCHED && !loadFlags(settingsPath()).avatar) {
+    server.close();
+    app.quit();
+    return;
+  }
+
   /** @type {import('node:fs').FSWatcher | null} */
   let configWatcher = null;
   const syncConfig = debounce(() => {

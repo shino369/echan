@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync } from 'node:fs';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron as electron, expect, test } from '@playwright/test';
@@ -159,6 +159,41 @@ test('exits with an error when the control server cannot start', async () => {
     });
   });
   expect(exited).toBe(1);
+});
+
+test('a CLI launch quits after binding when the avatar switch is off', async () => {
+  // `echan off` can run while a just-launched Electron is still starting (no socket yet); the
+  // launch marker makes it re-read the avatar switch once the socket is up.
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-e2e-')));
+  const app = await electron.launch({
+    args: ['.'],
+    env: {
+      ...process.env,
+      ECHAN_E2E: '1',
+      ECHAN_HOME: home,
+      ECHAN_MODEL: MODEL,
+      ECHAN_LAUNCHED: '1',
+    },
+  });
+  const exited = await new Promise((resolve) => {
+    const timer = setTimeout(() => resolve('timeout'), 15000);
+    app.process().once('exit', (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+  expect(exited).toBe(0);
+});
+
+test('a CLI launch stays open while the avatar switch is on', async () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-e2e-')));
+  writeFileSync(path.join(home, 'config.json'), JSON.stringify({ avatar: true }));
+  const { app, page } = await launch({ ECHAN_LAUNCHED: '1', ECHAN_HOME: home });
+  try {
+    expect(await page.evaluate(() => Boolean(/** @type {any} */ (window).__echan))).toBe(true);
+  } finally {
+    await app.close();
+  }
 });
 
 test('the bridge hands nothing of ipcRenderer to the page', async () => {

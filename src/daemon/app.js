@@ -21,6 +21,9 @@ export function startApp(
   const electron = resolveElectron();
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
+  // Tells the app it was started by the CLI/daemon, so it honors the avatar switch once its
+  // control socket is bound (an `echan off` may have run while Electron was still starting).
+  env.ECHAN_LAUNCHED = '1';
   const child = run(electron, [ROOT], {
     cwd: ROOT,
     env,
