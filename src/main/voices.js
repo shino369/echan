@@ -6,6 +6,7 @@ import { closeSync, openSync, readdirSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { normPath } from '../shared/paths.js';
 import { MODEL_PRESETS, OWN_VOICE_NAME, VOICE_PRESETS } from '../voice/config.js';
 
 /**
@@ -18,12 +19,6 @@ import { MODEL_PRESETS, OWN_VOICE_NAME, VOICE_PRESETS } from '../voice/config.js
 /** @param {string} p */
 const expandHome = (p) =>
   p.startsWith('~/') || p.startsWith('~\\') ? path.join(homedir(), p.slice(2)) : p;
-
-/** @param {string} p */
-const normPath = (p) => {
-  const resolved = path.resolve(p);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-};
 
 /** A model given as a file rather than a `speech models` name. @param {string} model */
 const isFile = (model) => model.includes('/') || model.includes('\\') || /\.gguf$/i.test(model);

@@ -14,8 +14,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrateLegacyConfigSafely, updateTtsConfig } from '../shared/config.js';
 import { voiceCodec } from '../main/voices.js';
+import { RESERVED_NAME } from '../shared/models.js';
 import { isObject } from '../shared/motions.js';
-import { settingsPath, statePath, userVoicesDir } from '../shared/paths.js';
+import { normPath, settingsPath, statePath, userVoicesDir } from '../shared/paths.js';
 import {
   DEFAULTS,
   MODEL_PRESETS,
@@ -36,12 +37,6 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = process.env.ECHAN_VOICE_DIR ? path.resolve(process.env.ECHAN_VOICE_DIR) : HERE;
 const STATE_DIR = path.join(DIR, 'state');
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
-
-/** Resolved path with Windows case folded, for path comparisons. @param {string} p */
-const normPath = (p) => {
-  const resolved = path.resolve(p);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-};
 
 /** @typedef {import('./config.js').VoiceConfig} VoiceConfig */
 
@@ -514,6 +509,11 @@ export function parseImportArgs(argv) {
       `invalid voice name "${resolvedName}": use letters, digits, hyphens, or underscores (max 80)`
     );
   }
+  if (RESERVED_NAME.test(resolvedName)) {
+    throw new Error(
+      `invalid voice name "${resolvedName}": it is a Windows reserved device name\nFix: pass another --name`
+    );
+  }
   const preset = resolvedName.toLowerCase();
   if (Object.hasOwn(VOICE_PRESETS, preset)) {
     throw new Error(
@@ -617,9 +617,10 @@ export function parseModelOptions(argv, options = {}) {
    * @param {string} message
    */
   const checkValue = (val, flag, message) => {
-    if (val === undefined || !val.trim() || val.startsWith('-')) throw new Error(message);
+    const trimmed = val?.trim();
+    if (val === undefined || !trimmed || trimmed.startsWith('-')) throw new Error(message);
     if (/[\p{Cc}]/u.test(val)) throw new Error(`${flag} must not contain control characters`);
-    return val;
+    return trimmed;
   };
   /**
    * @param {number} idx
@@ -666,7 +667,11 @@ export function parseModelOptions(argv, options = {}) {
         `unknown option: ${arg} (expected --model <name>, --device <name>, or --steps <N|default>)`
       );
     } else if (options.allowPositionalModel && model === undefined) {
-      model = arg;
+      model = checkValue(
+        arg,
+        '--model',
+        '--model requires a preset name, catalog name, or .gguf path'
+      );
     } else {
       throw new Error(`unexpected argument: ${arg}`);
     }
@@ -896,11 +901,23 @@ export function asrLines(config) {
  * @returns {string[]}
  */
 export function voicePresetLines(config, deps = {}) {
+  const voiceDir = deps.voiceDir ?? DIR;
+  const active = config.voiceFile ? normPath(path.resolve(voiceDir, config.voiceFile)) : '';
   const lines = [
     `active: ${config.voice} (${config.engine}, ${config.voiceFile})`,
     'presets (pass to `voice.js voice <name>`):',
     ...Object.entries(VOICE_PRESETS).map(
-      ([key, info]) => `${key === config.voice ? '*' : ' '} ${key.padEnd(18)} ${info.summary}`
+      ([key, info]) =>
+        `${
+          key === config.voice &&
+          (!active ||
+            active ===
+              normPath(
+                path.resolve(voiceDir, info[/** @type {'drama' | 'irodori'} */ (config.engine)])
+              ))
+            ? '*'
+            : ' '
+        } ${key.padEnd(18)} ${info.summary}`
     ),
   ];
   if (!deps.voiceDir && !deps.userVoicesDir) return lines;
@@ -919,9 +936,6 @@ export function voicePresetLines(config, deps = {}) {
       [p.drama, p.irodori].map((f) => path.basename(f).toLowerCase())
     )
   );
-  const active = config.voiceFile
-    ? normPath(path.resolve(deps.voiceDir ?? DIR, config.voiceFile))
-    : '';
   const codecOf = deps.codecOf ?? voiceCodec;
   const seen = new Set(Object.keys(VOICE_PRESETS).map((name) => name.toLowerCase()));
   /** @type {string[]} */

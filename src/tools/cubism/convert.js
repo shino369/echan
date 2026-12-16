@@ -49,8 +49,8 @@ export const LIMITS = {
   texture: 64 * 1024 * 1024,
   moc: 256 * 1024 * 1024,
 };
-/** Dense grid cell cap, matching the P2L runtime's `Keyform grid too large` limit. */
-export const MAX_GRID_CELLS = 1 << 24;
+/** Dense grid cell cap (stricter than the runtime's 2^24 `Keyform grid too large` limit). */
+export const MAX_GRID_CELLS = 1 << 23;
 /** Total gated-grid cells over the whole model (ancestor part bands can multiply a grid). */
 export const MAX_MODEL_GRID_CELLS = 1 << 23;
 /** Keyform geometry caps (warp points, mesh vertices): per object and for the whole model. */
@@ -430,11 +430,9 @@ const pickColor = (table, idx, fallback) => (idx >= 0 && table[idx] ? table[idx]
  * @param {{ mul: number[][], scr: number[][] }} colors
  * @param {'warp' | 'rotation' | 'mesh'} kind
  * @param {number} kf keyform index
- * @param {number} firstKf first keyform of this object
- * @param {number} firstColor color table offset of this object
  * @param {number} V moc3 version
  */
-function colorDelta(F, colors, kind, kf, firstKf, firstColor, V) {
+function colorDelta(F, colors, kind, kf, V) {
   // Per-keyform color tables (warpKeyform/meshKeyform.multiplyColor/screenColor) are v5+; on v4 a
   // blend-shape keyform has no color delta, so falling back to base color rows would double them.
   if (!colors || V < 5) return { mul: BLACK, scr: BLACK };
@@ -670,8 +668,12 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
     checkRange(first, n, nParamBindings, `parameter ${p} bindings`);
     for (let b = first; b < first + n; b++) bindingOwner[b] = p;
   }
+  /** @type {Map<number, { param: number, keys: number[] }[]>} */
+  const bandAxesCache = new Map();
   /** @param {number} bandIdx */
   const bandAxes = (bandIdx) => {
+    const cached = bandAxesCache.get(bandIdx);
+    if (cached) return cached;
     checkRange(bandIdx, 1, F['band.firstEntry'].length, `band ${bandIdx}`);
     const first = F['band.firstEntry'][bandIdx];
     const n = F['band.entryCount'][bandIdx];
@@ -692,6 +694,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
       }
       axes.push({ param: pid, keys: Array.from(F['keys'].slice(fk, fk + kc)) });
     }
+    useRecords(axes.length, `band ${bandIdx} axes`);
+    bandAxesCache.set(bandIdx, axes);
     return axes;
   };
   /** @param {any[]} axes @param {string} what */
@@ -712,7 +716,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
   const keyTolerance = (pIdx) => {
     const d = F['parameter.decimals'][pIdx];
     const eps = d >= 0 ? Number('1e-' + d) : 10 ** -d;
-    return Number.isFinite(eps) ? Math.fround(eps) : 0;
+    return isF32(eps) ? Math.fround(eps) : 0;
   };
   /**
    * Extends an axis with guard keys so the object is inactive outside the Cubism range: active
@@ -898,6 +902,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
    * @returns {{ axes: { param: number, keys: number[] }[], cells: { coord: number[], form: number }[] } | null}
    */
   const gatedGridFor = (axes, partIdx, forms) => {
+    useRecords(axes.length, `part ${partIdx} gated grid axes`);
     /** @type {({ param: number, keys: number[], origLen: number, lower: number, upper: number, ownIndex?: number })[]} */
     const candidates = axes.map((a, i) => ({ ...extendToleranceAxis(a), ownIndex: i }));
     for (const cur of partChain(partIdx)) {
@@ -913,7 +918,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
     const seenAxes = new Set();
     const all = [];
     for (const a of candidates) {
-      const key = `${a.param}:${a.keys.join(',')}`;
+      const key = `${a.param}:${a.lower}:${a.upper}:${a.keys.join(',')}`;
       // Own axes index the object's keyform table, so identical own axes stay; ancestor (gate
       // only) axes that repeat an own axis or another ancestor axis can be folded into one.
       if (a.ownIndex === undefined && seenAxes.has(key)) continue;
@@ -1055,6 +1060,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
           `blend shape ${kbIdx} references a missing constraint\nFix: re-export the model in Cubism Editor`
         );
       }
+      useRecords(c.points.length, `blend shape ${kbIdx} constraint points`);
       limits.push({ param: c.param, points: c.points });
     }
     return {
@@ -1256,15 +1262,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
             points[j * 2] = basePoints[j * 2] + dx;
             points[j * 2 + 1] = basePoints[j * 2 + 1] + dy;
           }
-          const delta = colorDelta(
-            F,
-            /** @type {any} */ (colors),
-            'warp',
-            kf,
-            firstKf,
-            firstColor,
-            V
-          );
+          const delta = colorDelta(F, /** @type {any} */ (colors), 'warp', kf, V);
           shapeArr.push({
             points,
             opacity: baseState.opacity + F['warpKeyform.opacity'][kf],
@@ -1370,15 +1368,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
             F['rotationKeyform.originX'][kf],
             F['rotationKeyform.originY'][kf]
           );
-          const delta = colorDelta(
-            F,
-            /** @type {any} */ (colors),
-            'rotation',
-            kf,
-            firstKf,
-            firstColor,
-            V
-          );
+          const delta = colorDelta(F, /** @type {any} */ (colors), 'rotation', kf, V);
           shapeArr.push({
             x: basePivot[0] + dx,
             y: basePivot[1] + dy,
@@ -1521,15 +1511,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
           deltas[j * 2] = baseOffsets[j * 2] + dx;
           deltas[j * 2 + 1] = baseOffsets[j * 2 + 1] + dy;
         }
-        const delta = colorDelta(
-          F,
-          /** @type {any} */ (colors),
-          'mesh',
-          kf,
-          firstKf,
-          firstColor,
-          V
-        );
+        const delta = colorDelta(F, /** @type {any} */ (colors), 'mesh', kf, V);
         shapeArr.push({
           deltas,
           drawOrder: baseState.drawOrder + F['meshKeyform.drawOrder'][kf],
@@ -1955,14 +1937,16 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
   }
 
   // ---- expressions ----
-  const mocBase = path.posix.basename(refs.Moc.replace(/\\/g, '/')).replace(/\.moc3$/i, '');
+  /** @param {unknown} file @returns {string} */
+  const baseName = (file) => path.posix.basename(text(file).replace(/\\/g, '/'));
+  const mocBase = baseName(refs.Moc).replace(/\.moc3$/i, '');
   /** @type {any[]} */
   const expressions = [];
   for (const e of arr(refs.Expressions)) {
     const entry = asObject(e);
     if (!entry.File) continue;
     const ej = asObject(readOptionalJson(entry.File, 'Expression'));
-    let id = path.basename(text(entry.File)).replace(/\.exp3\.json$/i, '');
+    let id = baseName(entry.File).replace(/\.exp3\.json$/i, '');
     if (id.startsWith(mocBase + '.')) id = id.slice(mocBase.length + 1);
     const params = [];
     for (const rawParam of arr(ej.Parameters)) {

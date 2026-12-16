@@ -87,10 +87,11 @@ export const VOICE_PRESETS = Object.freeze({
 /**
  * An own voice's name: its file in voices/ is `<name>.voice.gguf`. A plain folder-safe name of 1-80
  * characters: no leading `-`, dot or whitespace, no trailing dot or whitespace, never `=` (which
- * separates `--add-voice <name>=<path>`), no control or Windows-forbidden characters, so Japanese
- * and internal-spaced names work.
+ * separates `--add-voice <name>=<path>`), no control or Windows-forbidden characters, and not a
+ * Windows reserved device name (CON, NUL, COM1, …), so Japanese and internal-spaced names work.
  */
-export const OWN_VOICE_NAME = /^(?![-.])(?!.*[\\/<>:"|?*=\p{Cc}])(?!.*[.\s]$)(?!\s)[\s\S]{1,80}$/u;
+export const OWN_VOICE_NAME =
+  /^(?![-.])(?!.*[\\/<>:"|?*=\p{Cc}])(?!.*[.\s]$)(?!\s)(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$))[\s\S]{1,80}$/iu;
 
 /** Named `--model` presets accepted on the CLI and in `config.json`. */
 export const MODEL_PRESETS = Object.freeze({

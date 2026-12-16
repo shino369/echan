@@ -737,7 +737,7 @@ describe('pickArgs', () => {
 
 describe('OWN_VOICE_NAME', () => {
   test('accepts folder-safe names and rejects flag-like or special-character ones', () => {
-    for (const name of ['mine', 'my voice', 'わたし', 'a.b', 'echan-custom']) {
+    for (const name of ['mine', 'my voice', 'わたし', 'a.b', 'echan-custom', 'console', 'com0']) {
       expect(OWN_VOICE_NAME.test(name), name).toBe(true);
     }
     for (const name of [
@@ -752,6 +752,12 @@ describe('OWN_VOICE_NAME', () => {
       'a\\b',
       'a:b',
       'a\u0001b',
+      'con',
+      'CON',
+      'nul',
+      'nul.txt',
+      'com1',
+      'LPT9',
       'x'.repeat(81),
     ]) {
       expect(OWN_VOICE_NAME.test(name), name).toBe(false);
@@ -825,6 +831,11 @@ describe('parseImportArgs', () => {
     expect(() => parseImportArgs(['a.wav', '--name', 'x'.repeat(81)])).toThrow(
       /invalid voice name/
     );
+    expect(() => parseImportArgs(['a.wav', '--name', 'con'])).toThrow(
+      /reserved device name[\s\S]*Fix:/
+    );
+    expect(() => parseImportArgs(['nul.wav'])).toThrow(/reserved device name/);
+    expect(parseImportArgs(['console.wav']).name).toBe('console');
     expect(parseImportArgs([`${'y'.repeat(90)}.wav`]).name).toBe('y'.repeat(80));
   });
 });
@@ -944,6 +955,16 @@ describe('parseModelOptions', () => {
       device: undefined,
       steps: undefined,
     });
+    expect(parseModelOptions(['--model= irodori-tts-40 ', '--device= Vulkan0 '])).toEqual({
+      model: 'irodori-tts-40',
+      device: 'Vulkan0',
+      steps: undefined,
+    });
+    expect(parseModelOptions([' irodori-tts-mf '], { allowPositionalModel: true })).toEqual({
+      model: 'irodori-tts-mf',
+      device: undefined,
+      steps: undefined,
+    });
   });
 
   test('should reject unknown flags, unexpected args, missing flag values, or bad --steps', () => {
@@ -956,6 +977,14 @@ describe('parseModelOptions', () => {
     expect(() => parseModelOptions(['--device', '--steps', '16'])).toThrow(/--device requires/);
     expect(() => parseModelOptions(['--model=-x'])).toThrow(/--model requires/);
     expect(() => parseModelOptions(['--device=-x'])).toThrow(/--device requires/);
+    expect(() => parseModelOptions(['--model= -x'])).toThrow(/--model requires/);
+    expect(() => parseModelOptions(['--device= --bad'])).toThrow(/--device requires/);
+    expect(() => parseModelOptions([' -x'], { allowPositionalModel: true })).toThrow(
+      /--model requires/
+    );
+    expect(() => parseModelOptions(['bad\u0001'], { allowPositionalModel: true })).toThrow(
+      /control characters/
+    );
     expect(() => parseModelOptions(['--model=a\u0001b'])).toThrow(/control characters/);
     expect(() => parseModelOptions(['--device=a\nb'])).toThrow(/control characters/);
     expect(() => parseModelOptions(['--steps'])).toThrow(/--steps requires/);
@@ -1265,16 +1294,31 @@ describe('asrLines', () => {
 
 describe('voicePresetLines', () => {
   test('should list the presets, mark the active one, and show the file in use', () => {
-    const lines = voicePresetLines({
-      ...config,
-      voice: 'echan-calm',
-      voiceFile: '/plug/voices/echan-calm.voice.gguf',
-    });
+    const lines = voicePresetLines(
+      {
+        ...config,
+        voice: 'echan-calm',
+        voiceFile: '/plug/voices/echan-calm.voice.gguf',
+      },
+      { voiceDir: '/plug' }
+    );
     expect(lines[0]).toBe('active: echan-calm (drama, /plug/voices/echan-calm.voice.gguf)');
     expect(lines.slice(2)).toEqual([
       expect.stringMatching(/^ {2}echan +E-chan/),
       expect.stringMatching(/^\* echan-calm +E-chan/),
     ]);
+  });
+
+  test('should not mark a preset when voiceFile overrides it with another file', () => {
+    const lines = voicePresetLines(
+      {
+        ...config,
+        voice: 'echan-calm',
+        voiceFile: '/other/my-calm.voice.gguf',
+      },
+      { voiceDir: '/plug' }
+    );
+    expect(lines.some((l) => l.startsWith('* '))).toBe(false);
   });
 
   test('should mark nothing for a voice of your own', () => {

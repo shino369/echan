@@ -303,10 +303,11 @@ with `--use` (the engine auto-transcribes when it is running; otherwise use the 
 `--transcript`). The tray's **Speaking voice** menu and `echan voice voice` (no name) list the
 files there, and `echan voice voice <name>` picks one. Voice names are 1–80 ASCII letters, digits,
 `-`, or `_`; `echan` and `echan-calm` (in any case) are preset names and are rejected for
-`--name` (a name derived from the audio file gets `-custom` appended). Own voice files dropped
-into `voices/` or `models/voices/` are listed when their name is folder-safe (no leading `-` or
-dot, no `=`, no trailing dot or space, no control or Windows-forbidden characters) and matches
-the current engine's codec.
+`--name` (a name derived from the audio file gets `-custom` appended), and Windows reserved
+device names (`con`, `nul`, `com1`, …) are rejected. Own voice files dropped into `voices/` or
+`models/voices/` are listed when their name is folder-safe (no leading `-` or dot, no `=`, no
+trailing dot or space, no control or Windows-forbidden characters, not a reserved device name)
+and matches the current engine's codec.
 
 What `--use` does: merges `"voice": "<name>"` and `"voiceFile"` into `<data>/config.json` (the
 `tts` object) without overwriting your other settings, then reloads a running engine; a file

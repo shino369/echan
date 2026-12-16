@@ -7,8 +7,10 @@ import path from 'node:path';
 /**
  * @param {string} outDir
  * @param {[string, string | Buffer][]} files
+ * @param {{ renameSync?: typeof renameSync }} [ops]
  */
-export function publishModelDir(outDir, files) {
+export function publishModelDir(outDir, files, ops = {}) {
+  const rename = ops.renameSync ?? renameSync;
   const resolved = path.resolve(outDir);
   const parent = path.dirname(resolved);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
@@ -18,38 +20,51 @@ export function publishModelDir(outDir, files) {
       writeFileSync(path.join(stage, name), data, { mode: 0o600 });
     }
     if (!existsSync(resolved)) {
-      renameSync(stage, resolved);
+      rename(stage, resolved);
       return;
     }
     // Existing folder: replace only the generated files, keeping everything else in place.
     const backup = mkdtempSync(path.join(parent, '.echan-import-'));
-    /** @type {{ target: string, backup: string | null }[]} */
+    /** @type {{ target: string, saved: string | null }[]} */
     const done = [];
+    let keepBackup = false;
     try {
       for (const [name] of files) {
         const target = path.join(resolved, name);
         /** @type {string | null} */
         let saved = null;
-        if (existsSync(target)) {
-          saved = path.join(backup, name);
-          renameSync(target, saved);
-        }
         try {
-          renameSync(path.join(stage, name), target);
+          if (existsSync(target)) {
+            const dest = path.join(backup, name);
+            rename(target, dest);
+            saved = dest;
+          }
+          rename(path.join(stage, name), target);
         } catch (error) {
-          if (saved) renameSync(saved, target);
+          // The current file may already have been moved aside; try to put it back too.
+          if (saved) {
+            try {
+              rename(saved, target);
+            } catch {
+              keepBackup = true;
+            }
+          }
           throw error;
         }
-        done.push({ target, backup: saved });
+        done.push({ target, saved });
       }
     } catch (error) {
-      for (const { target, backup: saved } of done.reverse()) {
-        rmSync(target, { force: true });
-        if (saved) renameSync(saved, target);
+      for (const { target, saved } of done.reverse()) {
+        try {
+          rmSync(target, { force: true });
+          if (saved) rename(saved, target);
+        } catch {
+          keepBackup = true;
+        }
       }
       throw error;
     } finally {
-      rmSync(backup, { recursive: true, force: true });
+      if (!keepBackup) rmSync(backup, { recursive: true, force: true });
     }
   } finally {
     rmSync(stage, { recursive: true, force: true });

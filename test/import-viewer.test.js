@@ -69,6 +69,18 @@ describe('extractViewer', () => {
   it('checks the rig magic bytes', () => {
     expect(() => extractViewer(viewerHtml({ rig: Buffer.from('nope') }))).toThrow(/P2LRT/);
   });
+
+  it('rejects a pathological rig marker in linear time', () => {
+    const html = `<script type="module">\nconst WEB_UI = {};\n${'P2LPlayer.fromBytes('.repeat(20000)}`;
+    const started = performance.now();
+    expect(() => extractViewer(html)).toThrow(/rig/);
+    expect(performance.now() - started).toBeLessThan(1000);
+    // Argument spans are bounded so a huge call-looking sequence cannot backtrack.
+    const longArg = 'P2LPlayer.fromBytes(' + 'x'.repeat(201) + ',y,decode("';
+    expect(() => extractViewer(`<script type="module">\nconst WEB_UI = {};\n${longArg}`)).toThrow(
+      /rig/
+    );
+  });
 });
 
 describe('inventoryRig', () => {

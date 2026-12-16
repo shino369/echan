@@ -1,7 +1,10 @@
 import {
+  existsSync,
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
+  rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -137,6 +140,94 @@ describe('publishModelDir', () => {
     expect(readdirSync(out)).toEqual(['old.txt']);
     expect(readFileSync(path.join(out, 'old.txt'), 'utf8')).toBe('keep');
     expect(readdirSync(root).filter((name) => name.startsWith('.echan-import-'))).toEqual([]);
+  });
+
+  it('rolls back already-swapped new files when a later swap fails', () => {
+    const root = fresh();
+    const out = path.join(root, 'model');
+    mkdirSync(out);
+    writeFileSync(path.join(out, 'keep.txt'), 'unrelated');
+    let calls = 0;
+    const failingRename = (
+      /** @type {import('node:fs').PathLike} */ src,
+      /** @type {import('node:fs').PathLike} */ dest
+    ) => {
+      calls += 1;
+      if (calls === 3) throw new Error('disk full');
+      renameSync(src, dest);
+    };
+    expect(() =>
+      publishModelDir(
+        out,
+        [
+          ['a.txt', 'new a'],
+          ['b.txt', 'new b'],
+          ['c.txt', 'new c'],
+        ],
+        { renameSync: failingRename }
+      )
+    ).toThrow(/disk full/);
+    expect(readdirSync(out)).toEqual(['keep.txt']);
+    expect(readFileSync(path.join(out, 'keep.txt'), 'utf8')).toBe('unrelated');
+    expect(readdirSync(root).filter((name) => name.startsWith('.echan-import-'))).toEqual([]);
+  });
+
+  it('restores all files when a swap fails and keeps the backup if a restore fails', () => {
+    const root = fresh();
+    const out = path.join(root, 'model');
+    publishModelDir(out, [
+      ['a.txt', 'old a'],
+      ['b.txt', 'old b'],
+    ]);
+    let calls = 0;
+    const failingRename = (
+      /** @type {import('node:fs').PathLike} */ src,
+      /** @type {import('node:fs').PathLike} */ dest
+    ) => {
+      calls += 1;
+      if (calls === 4) throw new Error('swap b failed');
+      if (calls === 6) throw new Error('restore a failed');
+      renameSync(src, dest);
+    };
+    expect(() =>
+      publishModelDir(
+        out,
+        [
+          ['a.txt', 'new a'],
+          ['b.txt', 'new b'],
+        ],
+        { renameSync: failingRename }
+      )
+    ).toThrow(/swap b failed/);
+    expect(existsSync(path.join(out, 'a.txt'))).toBe(false);
+    expect(readFileSync(path.join(out, 'b.txt'), 'utf8')).toBe('old b');
+    const kept = readdirSync(root).filter((name) => name.startsWith('.echan-import-'));
+    expect(kept).toHaveLength(1);
+    expect(readdirSync(path.join(root, kept[0]))).toEqual(['a.txt']);
+    expect(readFileSync(path.join(root, kept[0], 'a.txt'), 'utf8')).toBe('old a');
+    rmSync(path.join(root, kept[0]), { recursive: true, force: true });
+  });
+
+  it('keeps the backup when restoring the current file fails', () => {
+    const root = fresh();
+    const out = path.join(root, 'model');
+    publishModelDir(out, [['a.txt', 'old a']]);
+    let calls = 0;
+    const failingRename = (
+      /** @type {import('node:fs').PathLike} */ src,
+      /** @type {import('node:fs').PathLike} */ dest
+    ) => {
+      calls += 1;
+      if (calls >= 2) throw new Error('swap failed');
+      renameSync(src, dest);
+    };
+    expect(() => publishModelDir(out, [['a.txt', 'new a']], { renameSync: failingRename })).toThrow(
+      /swap failed/
+    );
+    const kept = readdirSync(root).filter((name) => name.startsWith('.echan-import-'));
+    expect(kept).toHaveLength(1);
+    expect(readFileSync(path.join(root, kept[0], 'a.txt'), 'utf8')).toBe('old a');
+    rmSync(path.join(root, kept[0]), { recursive: true, force: true });
   });
 });
 

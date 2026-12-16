@@ -9,7 +9,7 @@ export const BUILTIN_MODEL = 'echan';
 /** Files a folder needs to be listed and loaded as a model (web_ui.json is optional). */
 export const MODEL_RIG_FILES = ['p2l.js', 'p2l_runtime.wasm', 'rig.json', 'rig.p2lrt'];
 const BAD_NAME_CHARS = /[\\/<>:"|?*]/;
-const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+export const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const MAX_NAME = 80;
 
 /** Path-forbidden or control character (never allowed in a model folder name). @param {string} ch */

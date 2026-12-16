@@ -909,3 +909,46 @@ export function buildAxisMoc({ keys, decimals = 3, min = -1, max = 1, def = 0 })
     },
   });
 }
+
+/**
+ * A mesh whose own ParamX keys equal the guard-extended keys of its ancestor part's band
+ * (decimals 3, range chosen so the mesh's own axis needs no guards).
+ */
+export function buildDedupeMoc() {
+  const own = [0.248, 0.249, 0.25, 0.7499999403953552, 0.751];
+  const n = own.length;
+  return buildTinyMoc({
+    paramNames: ['ParamX'],
+    paramDefs: [{ min: 0.2471, max: 0.7515, def: 0.5 }],
+    meshNames: ['M'],
+    mutate(fields, counts) {
+      counts[9] = n;
+      counts[10] = n * 6;
+      counts[11] = 2;
+      counts[12] = 2;
+      counts[13] = 2;
+      counts[14] = 2 + n;
+      counts[6] = 2;
+      fields['part.keyformCount'] = [2];
+      fields['partKeyform.drawOrder'] = [10, 11];
+      fields['parameter.firstBinding'] = [0];
+      fields['parameter.bindingCount'] = [2];
+      fields['parameter.decimals'] = [3];
+      fields['binding.firstKey'] = [0, 2];
+      fields['binding.keyCount'] = [2, n];
+      fields['keys'] = [0.25, 0.75, ...own];
+      fields['bindingIndex'] = [1, 0];
+      fields['band.firstEntry'] = [0, 1];
+      fields['band.entryCount'] = [1, 1];
+      fields['part.band'] = [1];
+      fields['mesh.band'] = [0];
+      fields['mesh.keyformCount'] = [n];
+      fields['meshKeyform.opacity'] = new Array(n).fill(1);
+      fields['meshKeyform.drawOrder'] = new Array(n).fill(100);
+      fields['meshKeyform.firstPosition'] = Array.from({ length: n }, (_, i) => i * 6);
+      const pos = [];
+      for (let i = 0; i < n; i++) pos.push(0, 0, 1, 0, 0, 1);
+      fields['positions'] = pos;
+    },
+  });
+}

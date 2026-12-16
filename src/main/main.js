@@ -2,7 +2,7 @@
 // drag handling, cursor gaze, persistence, and the control server that forwards commands to the
 // renderer (where the mixer runs).
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, watch } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, watch } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -325,8 +325,9 @@ ipcMain.on('avatar:changed', (event, info) => {
       if (++seen > 256 || entries.length >= 32) break;
       const v = info.options[k];
       if (k.length > MAX_AVATAR_KEY || !Array.isArray(v) || v.length > MAX_OPTION_ITEMS) continue;
-      if (!v.every((x) => typeof x === 'string' && x.length <= MAX_AVATAR_VALUE)) continue;
-      entries.push([k, /** @type {string[]} */ (v)]);
+      const items = Array.from(v, (/** @type {unknown} */ x) => x);
+      if (!items.every((x) => typeof x === 'string' && x.length <= MAX_AVATAR_VALUE)) continue;
+      entries.push([k, /** @type {string[]} */ (items)]);
     }
     next.options = Object.fromEntries(entries);
   }
@@ -672,14 +673,14 @@ async function pickAndImport(kind) {
  * @param {string[]} args
  */
 function runImportCli(args) {
-  runningImport = true;
-  importBusy = true;
-  buildMenu();
   const child = spawn(process.execPath, [path.join(REPO_DIR, 'cli', 'echan.js'), ...args], {
     env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
     stdio: ['ignore', 'ignore', 'pipe'],
     windowsHide: true,
   });
+  runningImport = true;
+  importBusy = true;
+  buildMenu();
   let stderr = '';
   let finished = false;
   child.stderr?.on('data', (chunk) => {
@@ -693,6 +694,7 @@ function runImportCli(args) {
     finished = true;
     runningImport = false;
     importBusy = false;
+    if (quitting) return;
     refreshVoices();
     if (code !== 0) {
       const message = stderr.trim() || `echan ${args.join(' ')} failed`;
@@ -738,7 +740,16 @@ function modelSubmenu() {
 async function reloadAvatar() {
   if (!win || win.isDestroyed()) throw new Error('the avatar window is closed');
   rejectPending(new Error('the model changed'));
-  await win.loadURL(nextAvatarUrl());
+  const url = nextAvatarUrl();
+  try {
+    await win.loadURL(url);
+  } catch (error) {
+    const err = /** @type {NodeJS.ErrnoException & { errno?: number }} */ (error);
+    if (err?.code !== 'ERR_ABORTED' && err?.errno !== -3) {
+      readiness.fail(String(/** @type {Error} */ (error)?.message ?? error), loadIdOf(url));
+    }
+    throw error;
+  }
   const info = await loaded();
   if (!info.ok) throw new Error(`the avatar did not load: ${info.error}`);
 }
@@ -880,16 +891,35 @@ function runVoice(args) {
 
 /**
  * Watches the imported-assets folders for tray menu updates. Windows fs.watch floods rename events
- * without an error when its watched folder is deleted, so a callback closes the watcher once the
- * folder is gone; every menu build re-arms watchers for folders that exist again.
+ * without an error when its watched folder is deleted, so each watcher records the folder's
+ * device/inode identity: when the path now names a different directory (deleted and recreated,
+ * or renamed and recreated) the stale watcher is closed and the menu rebuild re-arms the new one.
  */
-/** @type {Map<string, import('node:fs').FSWatcher>} */
+/** @type {Map<string, { watcher: import('node:fs').FSWatcher, id: string, stop: () => void }>} */
 const modelWatchers = new Map();
 const rebuildMenuSoon = debounce(buildMenu, 150);
+/** @param {string} dir @returns {string | null} */
+function dirId(dir) {
+  try {
+    const s = statSync(dir, { bigint: true });
+    return s.isDirectory() ? `${s.dev}:${s.ino}` : null;
+  } catch {
+    return null;
+  }
+}
 function ensureModelWatchers() {
   if (quitting) return;
   for (const dir of [modelsDir(), avatarsDir(), userVoicesDir()]) {
-    if (modelWatchers.has(dir) || !existsSync(dir)) continue;
+    const id = dirId(dir);
+    const existing = modelWatchers.get(dir);
+    if (!id) {
+      existing?.stop();
+      continue;
+    }
+    if (existing) {
+      if (existing.id === id) continue;
+      existing.stop();
+    }
     try {
       let closed = false;
       /** @type {import('node:fs').FSWatcher} */
@@ -902,11 +932,11 @@ function ensureModelWatchers() {
         } catch {
           // already closed
         }
-        modelWatchers.delete(dir);
+        if (modelWatchers.get(dir)?.watcher === watcher) modelWatchers.delete(dir);
       };
       watcher = watch(dir, () => {
         if (closed) return;
-        if (!existsSync(dir)) {
+        if (dirId(dir) !== id) {
           stop();
           buildMenu();
           return;
@@ -915,7 +945,7 @@ function ensureModelWatchers() {
         rebuildMenuSoon();
       });
       watcher.on('error', stop);
-      modelWatchers.set(dir, watcher);
+      modelWatchers.set(dir, { watcher, id, stop });
     } catch {
       // Watching is best-effort; every menu build still re-reads the folders.
     }
@@ -1211,6 +1241,10 @@ async function start() {
     mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
     configWatcher = watch(dataDir(), (_event, name) => {
       if (!name || name === 'config.json') syncConfig();
+      else if (name === 'models') {
+        ensureModelWatchers();
+        rebuildMenuSoon();
+      }
     });
     configWatcher.on('error', () => {});
   } catch {
@@ -1220,8 +1254,7 @@ async function start() {
   app.on('before-quit', () => {
     quitting = true;
     configWatcher?.close();
-    for (const watcher of modelWatchers.values()) watcher.close();
-    modelWatchers.clear();
+    for (const entry of [...modelWatchers.values()]) entry.stop();
     persist.flush();
     server.close();
   });

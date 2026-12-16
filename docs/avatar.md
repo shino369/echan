@@ -11,8 +11,8 @@ reference for the rig, the app's internals, and the protocol.
 
 The model comes from a PSD2Live single-file viewer (`Echan.html`), which inlines the PSD2Live web
 player (`P2LPlayer`, WebGL 1, MIT), its WebAssembly runtime (MIT), and the rig with its textures.
-None of it is Live2D's proprietary Cubism SDK. `echan import` extracts them; `rig.json` records
-the inventory below.
+None of it is Live2D's proprietary Cubism SDK. `echan import` extracts the rig and `web_ui.json`
+and pairs them with the bundled runtime; `rig.json` records the inventory below.
 
 - Canvas 1530 × 2720; hit areas `HitAreaHead`, `HitAreaBody`; no pose groups.
 - Clips (`player.play(id)`): `modifier:m29…` = Idle (12 s loop), m30 Blink, m31 Nod (1.58 s),
@@ -96,15 +96,14 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   moc3 pool ranges the converter reads are bounds-checked before looping or allocating (bands,
   keyforms, geometry, masks, draw groups, blend-shape targets, constraints, and object references),
   keyform counts, triangle indices, deformer kinds/band indexes and blend-shape base keys are
-  checked, and keyform geometry is capped like the runtime (2^24 grid cells per object, 2^23 gated
-  grid cells for the model, 2^22 points per object, 2^25 per model, 2^22 copied records, 2^20
-  color-table entries, 2^25 triangle indices). Duplicate `(parameter, keys)` gate axes are folded
-  together, each ancestor part's guard-axis work is charged once per band against a 2^20-step cap,
-  draw groups must form one tree of bounded depth and size, and deformer/part chains are iterative
-  and depth-capped (1024). Malformed
-  optional companions (including null or non-string entries) are skipped with a warning on
-  stderr; motion curves with invalid segments and physics outputs with invalid vertex indexes are
-  skipped with a warning too. A physics output needs an in-range `VertexIndex`.
+  checked, and keyform geometry is capped (2^23 grid cells per object and for gated grids over the
+  model, 2^22 points per object, 2^25 per model, 2^22 copied records, 2^20 color-table entries,
+  2^25 triangle indices). Identical gate axes are folded together, each ancestor part's guards and
+  per-object axis expansion are charged to the record and step caps (2^20 gated steps), draw
+  groups must form one tree of bounded depth and size, and deformer/part chains are iterative and
+  depth-capped (1024). Malformed optional companions (including null or non-string entries) are
+  skipped with a warning on stderr; motion curves with invalid segments and physics outputs with
+  invalid or missing `VertexIndex` are skipped with a warning too.
 - Clip ids are the motion group name (`Idle`) or `Group#index` (`Idle#0`); an empty motion group
   (`""`, common in VTube Studio exports) names each clip from its motion file stem
   (`mtnBody_angry`, duplicate stems suffixed `#1`). Ids stay unique across named groups and file
@@ -352,8 +351,11 @@ the last one, or, for `pre_tool`, while another cue plays; a repeat of the playi
 - The copied kyoten hook and plugin CLI find the clone through `<data>/install.json`, and use it
   only when the file and the clone's files are owned by the user and not group- or
   world-writable.
-- Trust: the imported model's `p2l.js` is code and runs in the renderer; import only your own
-  exports. On Windows a named pipe can be created first by another local user (the app then exits
-  with an error; a client could reach the impostor). Accepted for a single-user desktop.
+- Trust: `echan import` always writes echan's bundled MIT runtime (`p2l.js`/`p2l_runtime.wasm`),
+  never the viewer's own scripts. A model folder placed by hand under
+  `<data>/models/avatars/<name>/` (or `ECHAN_MODEL=<dir>`) runs its own `p2l.js` in the renderer,
+  so only put trusted folders there. On Windows a named pipe can be created first by another local
+  user (the app then exits with an error; a client could reach the impostor). Accepted for a
+  single-user desktop.
 - Not limited (same-user clients only): audio and snapshot request rates, the number of saved
   cues.

@@ -9,7 +9,7 @@ import { publishModelDir } from './import-files.js';
 
 const MODULE_TAG = '<script type="module">';
 const WEB_UI_MARK = /\r?\nconst WEB_UI = /;
-const RIG_MARK = /P2LPlayer\.fromBytes\([^,]+,[^,]+,decode\("/;
+const RIG_MARK = /P2LPlayer\.fromBytes\([^,\r\n]{1,200},[^,\r\n]{1,200},decode\("/;
 const RUNTIME_DIR = fileURLToPath(new URL('./cubism/runtime/', import.meta.url));
 const MAX_HTML_BYTES = 256 * 1024 * 1024;
 

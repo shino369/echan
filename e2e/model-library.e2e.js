@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -404,13 +405,16 @@ test('keeps Import and Model menus disabled while the picker is open', async () 
         .map((i) => [i.label, i.enabled])
     );
   };
-  await clickImport('Avatar model folder…');
-  await expect.poll(async () => (await pickerOptions()).length).toBe(1);
-  const during = await menuStates();
-  expect(during.Import).toBe(false);
-  expect(during.Model).toBe(false);
-  expect(Object.values(during).every((enabled) => enabled === false)).toBe(true);
-  await ctx.app.evaluate(() => /** @type {any} */ (globalThis).__releasePicker());
+  try {
+    await clickImport('Avatar model folder…');
+    await expect.poll(async () => (await pickerOptions()).length).toBe(1);
+    const during = await menuStates();
+    expect(during.Import).toBe(false);
+    expect(during.Model).toBe(false);
+    expect(Object.values(during).every((enabled) => enabled === false)).toBe(true);
+  } finally {
+    await ctx.app.evaluate(() => /** @type {any} */ (globalThis).__releasePicker?.());
+  }
   await expect.poll(async () => (await menuStates()).Import).toBe(true);
 });
 
@@ -459,4 +463,52 @@ test('stops rebuilding when models/voices is deleted and picks it up after recre
   mkdirSync(dir, { recursive: true });
   writeFileSync(path.join(dir, 'again.voice.gguf'), voiceHeader('drama3-voice'));
   await expect.poll(speakItems).toContain('again');
+});
+
+test('re-arms watchers after immediate delete+recreate, rename, and models/ recreation', async () => {
+  const builds = () =>
+    ctx.app.evaluate(
+      () => /** @type {number} */ (/** @type {any} */ (globalThis).__echanTrayBuilds())
+    );
+  const speakItems = async () => {
+    const items = await ctx.app.evaluate(
+      () => /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray())
+    );
+    const item = items.find((i) => i.label === 'Speaking voice');
+    return item ? item.submenu.map((/** @type {any} */ s) => s.label) : [];
+  };
+  const settled = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const before = await builds();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return (await builds()) === before;
+  };
+  const dir = path.join(home, 'models', 'voices');
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'rapid.voice.gguf'), voiceHeader('drama3-voice'));
+  await expect.poll(speakItems).toContain('rapid');
+  expect(await settled()).toBe(true);
+
+  try {
+    renameSync(dir, path.join(home, 'voices-bak'));
+  } catch {
+    // Windows refuses to rename a directory that is still being watched; recreate it instead.
+    rmSync(dir, { recursive: true, force: true });
+  }
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'moved.voice.gguf'), voiceHeader('drama3-voice'));
+  await expect.poll(speakItems).toContain('moved');
+  // A later write proves the watcher was re-armed on the new folder.
+  writeFileSync(path.join(dir, 'moved2.voice.gguf'), voiceHeader('drama3-voice'));
+  await expect.poll(speakItems).toContain('moved2');
+
+  const models = path.join(home, 'models');
+  rmSync(models, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'reborn.voice.gguf'), voiceHeader('drama3-voice'));
+  await expect.poll(speakItems).toContain('reborn');
+  writeFileSync(path.join(dir, 'reborn2.voice.gguf'), voiceHeader('drama3-voice'));
+  await expect.poll(speakItems).toContain('reborn2');
+  expect(await settled()).toBe(true);
 });
