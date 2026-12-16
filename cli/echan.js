@@ -494,16 +494,24 @@ async function runSetup(args, deps) {
   const root = deps.root ?? ROOT;
   const configFile = settingsFileOf(deps);
   const ctx = cliCtx(deps);
+  const env = deps.env ?? process.env;
+  const override = env.ECHAN_MODEL ? path.resolve(env.ECHAN_MODEL) : null;
   const modelName = configuredModelName(configFile);
   const modelNameOk = validModelName(modelName);
+  /** @type {{ modelDir: string, modelName?: string, modelOverride?: boolean, modelError?: string }} */
+  const modelOptions = override
+    ? { modelDir: override, modelOverride: true }
+    : modelNameOk
+      ? { modelDir: modelDirFor(modelName, ctx), modelName }
+      : {
+          modelDir: modelDir(ctx),
+          modelError: `invalid model name in config.json: ${JSON.stringify(modelName)}`,
+        };
   const { checks, notes } = await setup({
     root,
     installFile: deps.installFile ?? installPath(),
     configFile,
-    modelDir: modelNameOk ? modelDirFor(modelName, ctx) : modelDir(ctx),
-    ...(modelNameOk
-      ? {}
-      : { modelError: `invalid model name in config.json: ${JSON.stringify(modelName)}` }),
+    ...modelOptions,
     // After importing a voice config, so its "tts.speech" path counts.
     speech: () => loadConfig(configFile, { voiceDir: path.join(root, 'src', 'voice') }).speech,
     ...(values['voice-config'] && { voiceConfig: path.resolve(values['voice-config']) }),
@@ -559,17 +567,27 @@ async function runPackModel(args, deps) {
   const root = deps.root ?? ROOT;
   let source = deps.modelDir;
   if (!source) {
+    const env = deps.env ?? process.env;
     const name = values.model ?? configuredModelName(settingsFileOf(deps));
-    if (!validModelName(name)) {
-      throw new UsageError(
-        `invalid model name "${name}": use a folder name without slashes or leading dots`
-      );
-    }
-    source = modelDirFor(name, cliCtx(deps));
-    if (!isModelDir(source)) {
-      throw new Error(
-        `model "${name}" is not installed at ${source}\nFix: echan model lists installed models; echan import <model> adds one`
-      );
+    if (values.model === undefined && env.ECHAN_MODEL) {
+      source = path.resolve(env.ECHAN_MODEL);
+      if (!isModelDir(source)) {
+        throw new Error(
+          `ECHAN_MODEL model folder is not installed at ${source}\nFix: unset ECHAN_MODEL or pass --model <name>`
+        );
+      }
+    } else {
+      if (!validModelName(name)) {
+        throw new UsageError(
+          `invalid model name "${name}": use a folder name without slashes or leading dots`
+        );
+      }
+      source = modelDirFor(name, cliCtx(deps));
+      if (!isModelDir(source)) {
+        throw new Error(
+          `model "${name}" is not installed at ${source}\nFix: echan model lists installed models; echan import <model> adds one`
+        );
+      }
     }
   }
   const { file, model } = await packModel({

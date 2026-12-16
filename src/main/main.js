@@ -50,6 +50,7 @@ import {
 } from '../shared/models.js';
 import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
 import { openModelsFolder } from './folders.js';
+import { createReadiness } from './readiness.js';
 import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
 import { readCatalog, voiceChoices } from './voices.js';
@@ -129,15 +130,14 @@ let avatar = {
   looks: ['cursor'],
   options: /** @type {Record<string, string[]>} */ ({}),
 };
-/** @type {(info: { ok: boolean, error?: string }) => void} */
-let markReady = () => {};
-/** @type {Promise<{ ok: boolean, error?: string }>} */
-let ready = new Promise((resolve) => (markReady = resolve));
+const readiness = createReadiness();
 const READY_TIMEOUT_MS = 20000;
 
-/** Fresh renderer-ready promise for a window (re)load. */
-function resetReady() {
-  ready = new Promise((resolve) => (markReady = resolve));
+/** URL for a fresh renderer load; a new load id keeps an abandoned page's ready from settling it. */
+function nextAvatarUrl() {
+  const load = readiness.beginLoad();
+  const query = new URLSearchParams({ load, ...(E2E ? { e2e: '1' } : {}) });
+  return `echan://app/renderer/index.html?${query}`;
 }
 
 /** Resolves the real and canonical paths of the active model folder. @param {string} dir */
@@ -157,7 +157,9 @@ async function loaded() {
       READY_TIMEOUT_MS
     );
   });
-  const info = /** @type {{ ok: boolean, error?: string }} */ (await Promise.race([ready, late]));
+  const info = /** @type {{ ok: boolean, error?: string }} */ (
+    await Promise.race([readiness.waited(), late])
+  );
   clearTimeout(timer);
   return info;
 }
@@ -250,8 +252,8 @@ ipcMain.on('avatar:reply', (event, msg) => {
 });
 ipcMain.on('avatar:ready', (event, info) => {
   if (!fromAvatar(event)) return;
-  const result = { ok: info?.ok === true, error: String(info?.error ?? '') };
-  markReady(result);
+  const result = readiness.report(info);
+  if (!result) return;
   if (result.ok) {
     sentBubbleArea = '';
     sendBubbleArea();
@@ -419,6 +421,7 @@ function menuTemplate() {
   const offLook = avatar.looks.includes('user') ? 'user' : avatar.looks.find((l) => l !== 'cursor');
   const followingCursor = avatar.look === 'cursor';
   const flags = loadFlags(settingsPath());
+  const voices = currentVoices();
   return [
     {
       label: 'Voice',
@@ -449,8 +452,8 @@ function menuTemplate() {
       },
     },
     ...modelSubmenu(),
-    ...voiceSubmenu('Voice model', 'model', voiceMenu.models),
-    ...voiceSubmenu('Speaking voice', 'voice', voiceMenu.voices),
+    ...voiceSubmenu('Voice model', 'model', voices.models),
+    ...voiceSubmenu('Speaking voice', 'voice', voices.voices),
     {
       label: win?.isVisible() ? 'Hide E-chan' : 'Show E-chan',
       click: () => {
@@ -561,6 +564,9 @@ function menuTemplate() {
 
 /** @type {ReturnType<typeof voiceChoices>} */
 let voiceMenu = { models: [], voices: [] };
+/** Last `speech models --json` catalog; voice files are re-read on every menu build. */
+/** @type {unknown} */
+let voiceCatalog = null;
 let voiceBusy = false;
 let modelBusy = false;
 let importBusy = false;
@@ -683,10 +689,9 @@ function modelSubmenu() {
  * Rejects in-flight renderer requests so they fail fast instead of hanging across the reload.
  */
 async function reloadAvatar() {
-  resetReady();
-  rejectPending(new Error('the model changed'));
   if (!win || win.isDestroyed()) throw new Error('the avatar window is closed');
-  await win.loadURL('echan://app/renderer/index.html' + (E2E ? '?e2e=1' : ''));
+  rejectPending(new Error('the model changed'));
+  await win.loadURL(nextAvatarUrl());
   const info = await loaded();
   if (!info.ok) throw new Error(`the avatar did not load: ${info.error}`);
 }
@@ -735,14 +740,33 @@ async function switchModelFromMenu(name) {
   }
 }
 
+/**
+ * Voice choices for the menu from the current config, cached model catalog, and the voice folders
+ * as they are now (so a voice copied into models/voices shows without a restart).
+ */
+function currentVoices() {
+  try {
+    const config = loadConfig(settingsPath(), { voiceDir: VOICE_DIR });
+    return voiceChoices({
+      config,
+      catalog: voiceCatalog,
+      voiceDir: VOICE_DIR,
+      exists: existsSync,
+      userVoicesDir: userVoicesDir(),
+    });
+  } catch {
+    return voiceMenu;
+  }
+}
+
 /** Rereads the voice config and which models are on this machine, then rebuilds the menu. */
 async function refreshVoices() {
   try {
     const config = loadConfig(settingsPath(), { voiceDir: VOICE_DIR });
-    const catalog = await readCatalog(config.speech);
+    voiceCatalog = await readCatalog(config.speech);
     voiceMenu = voiceChoices({
       config,
-      catalog,
+      catalog: voiceCatalog,
       voiceDir: VOICE_DIR,
       exists: existsSync,
       userVoicesDir: userVoicesDir(),
@@ -912,6 +936,12 @@ async function start() {
   // Without skipTransformProcessType, macOS turns the app back into a Dock app.
   win.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });
   win.webContents.on('will-navigate', (event) => event.preventDefault());
+  // A failed main-frame load settles the readiness promise instead of waiting for the timeout;
+  // ERR_ABORTED (-3) is a superseded navigation (a newer load or a model switch).
+  win.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+    if (!isMainFrame || code === -3) return;
+    readiness.fail(`${description} (${code})`);
+  });
   // No WebRTC route around the network block.
   win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -930,7 +960,7 @@ async function start() {
   screen.on('display-added', sendBubbleArea);
   screen.on('display-removed', sendBubbleArea);
   updateMouse();
-  win.loadURL('echan://app/renderer/index.html' + (E2E ? '?e2e=1' : ''));
+  win.loadURL(nextAvatarUrl()).catch(() => {});
 
   tray = new Tray(HIDDEN ? nativeImage.createEmpty() : trayIcon);
   tray.setToolTip('E-chan');
@@ -1071,8 +1101,19 @@ async function start() {
     // Watching is best-effort; menu clicks and tray popups re-read config.json directly.
   }
 
+  /** @type {import('node:fs').FSWatcher | null} */
+  let userVoicesWatcher = null;
+  try {
+    mkdirSync(userVoicesDir(), { recursive: true, mode: 0o700 });
+    userVoicesWatcher = watch(userVoicesDir(), debounce(buildMenu, 150));
+    userVoicesWatcher.on('error', () => {});
+  } catch {
+    // Watching is best-effort; every menu build still re-reads the voices folders.
+  }
+
   app.on('before-quit', () => {
     configWatcher?.close();
+    userVoicesWatcher?.close();
     persist.flush();
     server.close();
   });

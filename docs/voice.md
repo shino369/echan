@@ -300,8 +300,8 @@ The voice file is saved as `<data>/models/voices/<name>.voice.gguf` (macOS
 next to the imported avatar folders under `<data>/models/avatars/`; `--out <file>` writes somewhere
 else. The tray's **Import → Voice sample…** item opens the file dialog and runs the same import
 with `--use` (the engine auto-transcribes when it is running; otherwise use the CLI with
-`--transcript`). The tray's **Speaking voice** menu and `echan voice voice <name>` list files there
-too.
+`--transcript`). The tray's **Speaking voice** menu and `echan voice voice` (no name) list the
+files there, and `echan voice voice <name>` picks one.
 
 What `--use` does: merges `"voice": "<name>"` and `"voiceFile"` into `<data>/config.json` (the
 `tts` object) without overwriting your other settings, then reloads a running engine; a file

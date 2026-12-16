@@ -2,9 +2,13 @@
 // channel with plain data; the renderer never sees ipcRenderer itself.
 const { contextBridge, ipcRenderer } = require('electron');
 
+// The load id main put in this page's URL, echoed with ready so main ignores a stale page's
+// avatar:ready after a model switch or failed load.
+const LOAD_ID = new URLSearchParams(globalThis.location?.search ?? '').get('load') ?? '';
+
 contextBridge.exposeInMainWorld('echanHost', {
   /** @param {{ ok: boolean, error?: string }} info */
-  ready: (info) => ipcRenderer.send('avatar:ready', info),
+  ready: (info) => ipcRenderer.send('avatar:ready', { ...info, load: LOAD_ID }),
   config: () => ipcRenderer.invoke('avatar:config'),
   /** @param {(kind: string, payload: unknown) => Promise<unknown>} handler */
   onRequest: (handler) => {

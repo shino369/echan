@@ -29,6 +29,22 @@ let mainStderr = '';
 
 const MODEL_FILES = ['p2l.js', 'p2l_runtime.wasm', 'rig.json', 'rig.p2lrt', 'web_ui.json'];
 
+/** Minimal GGUF header with a general.architecture key, enough for the tray's voice codec check. */
+function voiceHeader(/** @type {string} */ arch) {
+  const str = (/** @type {string} */ t) => {
+    const len = Buffer.alloc(8);
+    len.writeBigUInt64LE(BigInt(Buffer.byteLength(t)));
+    return Buffer.concat([len, Buffer.from(t)]);
+  };
+  const head = Buffer.alloc(24);
+  head.write('GGUF', 0);
+  head.writeUInt32LE(3, 4);
+  head.writeBigUInt64LE(1n, 16);
+  const type = Buffer.alloc(4);
+  type.writeUInt32LE(8);
+  return Buffer.concat([head, str('general.architecture'), type, str(arch)]);
+}
+
 /**
  * Copies the test model's files (the two big ones hardlinked when the volume allows) into a
  * library folder, tagging rig.json with its name so the reloaded page proves which folder it read.
@@ -379,4 +395,25 @@ test('keeps Import and Model menus disabled while the picker is open', async () 
   expect(during.Model).toBe(false);
   expect(Object.values(during).every((enabled) => enabled === false)).toBe(true);
   await expect.poll(async () => (await menuStates()).Import).toBe(true);
+});
+
+test('lists a voice copied into models/voices without a restart', async () => {
+  const builds = () =>
+    ctx.app.evaluate(
+      () => /** @type {number} */ (/** @type {any} */ (globalThis).__echanTrayBuilds())
+    );
+  const before = await builds();
+  const dir = path.join(home, 'models', 'voices');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'manual.voice.gguf'), voiceHeader('drama3-voice'));
+  // The models/voices watcher rebuilds the tray menu on its own.
+  await expect.poll(builds).toBeGreaterThan(before);
+  const speakItems = async () => {
+    const items = await ctx.app.evaluate(
+      () => /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray())
+    );
+    const item = items.find((i) => i.label === 'Speaking voice');
+    return item ? item.submenu.map((/** @type {any} */ s) => s.label) : [];
+  };
+  await expect.poll(speakItems).toContain('manual');
 });

@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrateLegacyConfigSafely, updateTtsConfig } from '../shared/config.js';
+import { voiceCodec } from '../main/voices.js';
 import { isObject } from '../shared/motions.js';
 import { settingsPath, statePath, userVoicesDir } from '../shared/paths.js';
 import {
@@ -35,6 +36,12 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = process.env.ECHAN_VOICE_DIR ? path.resolve(process.env.ECHAN_VOICE_DIR) : HERE;
 const STATE_DIR = path.join(DIR, 'state');
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
+
+/** Resolved path with Windows case folded, for path comparisons. @param {string} p */
+const normPath = (p) => {
+  const resolved = path.resolve(p);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+};
 
 /** @typedef {import('./config.js').VoiceConfig} VoiceConfig */
 
@@ -710,7 +717,7 @@ function updateVoiceTts(configPath, updater, files) {
  * @param {string} name
  * @param {{
  *   fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> & Partial<Pick<typeof fs, 'existsSync'>>,
- *   configFile?: string, userVoicesDir?: string
+ *   configFile?: string, userVoicesDir?: string, codecOf?: (file: string) => string | null
  * }} [deps]
  * @returns {{ voice: string, customVoiceFile: string | null }}
  */
@@ -722,21 +729,34 @@ export function applyVoicePreset(dir, name, deps = {}) {
     const own = name.trim();
     const exists = files?.existsSync ?? fs.existsSync;
     if (OWN_VOICE_NAME.test(own)) {
-      if (exists(path.join(dir, 'voices', `${own}.voice.gguf`))) {
-        updateVoiceTts(
-          configPath,
-          (cur) => ({ ...cur, voice: own, voiceFile: `voices/${own}.voice.gguf` }),
-          files
-        );
-        return { voice: own, customVoiceFile: null };
-      }
+      const voicesFile = path.join(dir, 'voices', `${own}.voice.gguf`);
       const library = path.join(deps.userVoicesDir ?? userVoicesDir(), `${own}.voice.gguf`);
-      if (exists(library)) {
-        updateVoiceTts(
-          configPath,
-          (cur) => ({ ...cur, voice: own, voiceFile: library.replaceAll('\\', '/') }),
-          files
+      const file = exists(voicesFile) ? voicesFile : exists(library) ? library : null;
+      if (file) {
+        /** @type {any} */
+        let raw;
+        try {
+          const text = files
+            ? String(files.readFileSync(configPath, 'utf8'))
+            : fs.readFileSync(configPath, 'utf8');
+          raw = JSON.parse(text);
+        } catch {
+          raw = {};
+        }
+        const tts = isObject(raw) && isObject(raw.tts) ? raw.tts : {};
+        const engine = detectEngine(
+          typeof tts.model === 'string' ? tts.model : DEFAULTS.model,
+          typeof tts.engine === 'string' ? tts.engine : undefined
         );
+        const codec = (deps.codecOf ?? voiceCodec)(file);
+        if (codec !== engine) {
+          throw new Error(
+            `voice "${own}" is for ${codec ?? 'another engine'}, not the current ${engine} engine\nFix: switch the engine/model first (echan voice model <preset>) or use a ${engine} voice file`
+          );
+        }
+        const voiceFile =
+          file === voicesFile ? `voices/${own}.voice.gguf` : library.replaceAll('\\', '/');
+        updateVoiceTts(configPath, (cur) => ({ ...cur, voice: own, voiceFile }), files);
         return { voice: own, customVoiceFile: null };
       }
     }
@@ -746,12 +766,12 @@ export function applyVoicePreset(dir, name, deps = {}) {
   }
   /** @type {string | null} */
   let customVoiceFile = null;
-  const voicesDir = path.resolve(deps.userVoicesDir ?? userVoicesDir());
+  const voicesDir = normPath(deps.userVoicesDir ?? userVoicesDir());
   /** @param {string} existing @returns {boolean} */
   const ownVoiceFile = (existing) =>
     DEFAULT_VOICE_FILES.has(existing) ||
     /^voices\/[^/]+$/.test(existing) ||
-    path.dirname(path.resolve(dir, existing)) === voicesDir;
+    normPath(path.dirname(path.resolve(dir, existing))) === voicesDir;
   updateVoiceTts(
     configPath,
     (cur) => {
@@ -826,19 +846,62 @@ export function asrLines(config) {
 }
 
 /**
- * Format the voice preset list for `voice.js voice`.
+ * Format the voice preset list for `voice.js voice`, plus the own voice files under `voices/`
+ * and the imported-voices folder when those folder paths are given.
  *
  * @param {VoiceConfig} config
+ * @param {{
+ *   voiceDir?: string, userVoicesDir?: string, readdir?: (dir: string) => string[],
+ *   codecOf?: (file: string) => string | null
+ * }} [deps]
  * @returns {string[]}
  */
-export function voicePresetLines(config) {
-  return [
+export function voicePresetLines(config, deps = {}) {
+  const lines = [
     `active: ${config.voice} (${config.engine}, ${config.voiceFile})`,
     'presets (pass to `voice.js voice <name>`):',
     ...Object.entries(VOICE_PRESETS).map(
       ([key, info]) => `${key === config.voice ? '*' : ' '} ${key.padEnd(18)} ${info.summary}`
     ),
   ];
+  if (!deps.voiceDir && !deps.userVoicesDir) return lines;
+  /** @param {string} d @returns {string[]} */
+  const readdir =
+    deps.readdir ??
+    ((d) => {
+      try {
+        return fs.readdirSync(d);
+      } catch {
+        return [];
+      }
+    });
+  const presetFiles = new Set(
+    Object.values(VOICE_PRESETS).flatMap((p) => [p.drama, p.irodori].map((f) => path.basename(f)))
+  );
+  const active = config.voiceFile
+    ? normPath(path.resolve(deps.voiceDir ?? DIR, config.voiceFile))
+    : '';
+  const codecOf = deps.codecOf ?? voiceCodec;
+  const seen = new Set();
+  /** @type {string[]} */
+  const own = [];
+  /** @param {string} folder @param {string} where */
+  const add = (folder, where) => {
+    for (const file of readdir(folder).sort()) {
+      if (!file.endsWith('.voice.gguf') || presetFiles.has(file)) continue;
+      const full = path.join(folder, file);
+      if (codecOf(full) !== config.engine) continue;
+      const name = file.slice(0, -'.voice.gguf'.length);
+      if (!OWN_VOICE_NAME.test(name) || seen.has(name)) continue;
+      seen.add(name);
+      const mark = normPath(full) === active ? '*' : ' ';
+      own.push(`${mark} ${name.padEnd(18)} your voice (${where}/${file})`);
+    }
+  };
+  if (deps.voiceDir) add(path.join(deps.voiceDir, 'voices'), 'voices');
+  if (deps.userVoicesDir) add(deps.userVoicesDir, 'models/voices');
+  if (own.length) lines.push('own voices (pass to `voice.js voice <name>`):', ...own);
+  return lines;
 }
 
 /**
@@ -1219,7 +1282,9 @@ async function main() {
   }
   if (command === 'voice') {
     if (rest.length === 0) {
-      console.log(voicePresetLines(config).join('\n'));
+      console.log(
+        voicePresetLines(config, { voiceDir: DIR, userVoicesDir: userVoicesDir() }).join('\n')
+      );
       return 0;
     }
     const prev = config;

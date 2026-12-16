@@ -85,26 +85,32 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   sources), `pose3.json` → `POSE`, `userdata3.json` → `UDAT`, `HitAreas` → `HITA` (fallback:
   face mesh → `HitAreaHead`; topwear, else neck, else bottomwear → `HitAreaBody`), `cdi3.json` names.
 - Referenced files must resolve inside the model folder (absolute paths, `..`, symlinks, and
-  non-files are refused) with size caps (8 MB JSON, 64 MB texture, 256 MB moc3). Malformed optional
-  companions are skipped with a warning on stderr.
+  non-files are refused) with size caps (8 MB JSON, 64 MB texture, 256 MB moc3). The moc3 pool
+  ranges the converter reads are bounds-checked before looping or allocating (bands, keyforms,
+  geometry, masks, draw groups, blend-shape targets, and object references), and keyform geometry
+  is capped like the runtime (2^24 grid cells, 2^22 points per object, 2^25 per model). Malformed optional
+  companions are skipped with a warning on stderr; motion curves with invalid segments are skipped
+  with a warning too.
 - Clip ids are the motion group name (`Idle`) or `Group#index` (`Idle#0`); an empty motion group
   (`""`, common in VTube Studio exports) names each clip from its motion file stem
-  (`mtnBody_angry`, duplicate stems suffixed `#1`). `rig.json` `clipAliases` maps each named group
-  to its first clip so `echan clip Idle` works; unnamed groups have no alias and play by id.
-  Expressions keep the PSD2Live id convention (file stem, `layout.smile.exp3.json` → `smile`).
+  (`mtnBody_angry`, duplicate stems suffixed `#1`). Ids stay unique across named groups and file
+  stems in either order. `rig.json` `clipAliases` maps each named group to its first clip so
+  `echan clip Idle` works; unnamed groups have no alias and play by id. Expressions keep the
+  PSD2Live id convention (file stem, `layout.smile.exp3.json` → `smile`).
 - Inactivity: when a band binding value leaves its key range, Cubism hides that mesh or deformer
-  (and its descendants). The converter adds guard keys just outside the binding keys with opacity
-  or glue intensity 0, and folds ancestor part bands into mesh opacity, so the runtime hides them
-  too; values inside the tolerance band (`10^-decimals`) ramp instead of switching at the exact
-  threshold.
+  (and its descendants). The converter adds guard keys at the Cubism thresholds
+  `f32(first - 10^-decimals)` and `f32(last + 10^-decimals)` with opacity or glue intensity 0
+  (plus an active key within the runtime's 0.001 key snap), and folds ancestor part bands into mesh
+  opacity, so the runtime hides them too with the transition kept within 0.001.
 - `importModel` writes `p2l.js` and `p2l_runtime.wasm` from the bundled MIT runtime
   (`src/tools/cubism/runtime/`, license in `LICENSE.txt`), `rig.p2lrt`, `rig.json` (from
   `inventoryRig`), and a minimal `web_ui.json`.
 - Known limits: moc3 v6 offscreen render groups/composites are not mapped (drawn as nested part
   groups); a blend shape with several constraints uses P2L's product of limit weights rather than
   Cubism's minimum (DeepSeek, Kaguya, Teto and Zundamon have such shapes; differences appear only
-  at intermediate parameter values); advanced PSD2Live-only chunks (`BONE`, `SKIN`, `COLL`,
-  `SIMS`, `PGUI`) are not generated.
+  at intermediate parameter values); Cubism v5+ glue blend-shape targets are skipped with a warning
+  (P2LRT GLUE has no binding form); advanced PSD2Live-only chunks (`BONE`, `SKIN`, `COLL`, `SIMS`,
+  `PGUI`) are not generated.
 
 ## 3. The app
 
@@ -135,7 +141,8 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   styles, fonts, and connections.
 - The controller wraps `player.update` (the viewer's pattern) and runs the layer mixer (§5) once
   per frame before the runtime update.
-- Pointer: drag moves the window, the wheel scales, a click on `HitAreaHead` plays `pat`, a click
+- Pointer: drag moves the window, the wheel scales, a click on a head hit area (`HitAreaHead`, or
+  any hit-area name containing `head`, as Cubism `HitAreas` may be named) plays `pat`, a click
   elsewhere `shy`, a double click `surprised`, right click opens the menu.
 
 ### 3.3 Audio and lip sync

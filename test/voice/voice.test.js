@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -1017,7 +1017,11 @@ describe('applyVoicePreset', () => {
       const fake = files({});
       fake.existsSync = vi.fn(() => true);
       expect(
-        applyVoicePreset('/plug', name, { fs: fake, configFile: '/data/config.json' }).voice
+        applyVoicePreset('/plug', name, {
+          fs: fake,
+          configFile: '/data/config.json',
+          codecOf: () => 'drama',
+        }).voice
       ).toBe(name);
       expect(JSON.parse(fake.written).tts.voiceFile).toBe(`voices/${name}.voice.gguf`);
     }
@@ -1037,7 +1041,11 @@ describe('applyVoicePreset', () => {
       (/** @type {string} */ f) => f === path.join('/plug', 'voices', 'Mine.voice.gguf')
     );
     expect(
-      applyVoicePreset('/plug', ' Mine ', { fs: fake, configFile: '/data/config.json' })
+      applyVoicePreset('/plug', ' Mine ', {
+        fs: fake,
+        configFile: '/data/config.json',
+        codecOf: () => 'irodori',
+      })
     ).toEqual({
       voice: 'Mine',
       customVoiceFile: null,
@@ -1078,6 +1086,7 @@ describe('applyVoicePreset', () => {
         fs: fake,
         configFile: '/data/config.json',
         userVoicesDir: '/data/models/voices',
+        codecOf: () => 'irodori',
       })
     ).toEqual({ voice: 'Mine', customVoiceFile: null });
     expect(JSON.parse(fake.written)).toEqual({
@@ -1087,6 +1096,36 @@ describe('applyVoicePreset', () => {
         voiceFile: libraryFile.replaceAll('\\', '/'),
       },
     });
+  });
+
+  test.skipIf(process.platform !== 'win32')(
+    'should drop an imported voice file with different path case on Windows',
+    () => {
+      const fake = files({
+        tts: { voice: 'mine', voiceFile: 'C:/DATA/Models/Voices/mine.voice.gguf' },
+      });
+      expect(
+        applyVoicePreset('C:/plug', 'echan', {
+          fs: fake,
+          configFile: 'C:/data/config.json',
+          userVoicesDir: 'c:/data/models/voices',
+        })
+      ).toEqual({ voice: 'echan', customVoiceFile: null });
+      expect(JSON.parse(fake.written)).toEqual({ tts: { voice: 'echan' } });
+    }
+  );
+
+  test('should refuse an own voice made for another engine', () => {
+    const fake = files({ tts: { model: 'irodori-tts-v5', voice: 'echan' } });
+    fake.existsSync = vi.fn(() => true);
+    expect(() =>
+      applyVoicePreset('/plug', 'old', {
+        fs: fake,
+        configFile: '/data/config.json',
+        codecOf: () => 'drama',
+      })
+    ).toThrow(/voice "old" is for drama, not the current irodori engine/);
+    expect(fake.writeFileSync).not.toHaveBeenCalled();
   });
 
   test('should rethrow a config.json it cannot read', () => {
@@ -1165,6 +1204,93 @@ describe('voicePresetLines', () => {
   test('should mark nothing for a voice of your own', () => {
     const lines = voicePresetLines({ ...config, voice: 'mine' });
     expect(lines.some((l) => l.startsWith('* '))).toBe(false);
+  });
+
+  test('should list own voices for the engine codec, marking the active one', () => {
+    /** @type {Record<string, string[]>} */
+    const filesIn = {
+      '/plug/voices': [
+        '.hidden.voice.gguf',
+        'echan-calm.voice.gguf',
+        'mine.voice.gguf',
+        'old.voice.gguf',
+        'x.txt',
+      ],
+      '/data/models/voices': [
+        '.hidden.voice.gguf',
+        'imported.voice.gguf',
+        'mine.voice.gguf',
+        'stale.voice.gguf',
+      ],
+    };
+    /** @type {Record<string, string | null>} */
+    const codecs = {
+      'mine.voice.gguf': 'irodori',
+      'imported.voice.gguf': 'irodori',
+      'old.voice.gguf': 'drama',
+      'stale.voice.gguf': 'drama',
+    };
+    const lines = voicePresetLines(
+      {
+        ...config,
+        engine: 'irodori',
+        voice: 'imported',
+        voiceFile: '/data/models/voices/imported.voice.gguf',
+      },
+      {
+        voiceDir: '/plug',
+        userVoicesDir: '/data/models/voices',
+        readdir: (d) => filesIn[d.replaceAll('\\', '/')] ?? [],
+        codecOf: (f) => codecs[path.basename(f)] ?? null,
+      }
+    );
+    expect(lines.slice(lines.indexOf('own voices (pass to `voice.js voice <name>`):'))).toEqual([
+      'own voices (pass to `voice.js voice <name>`):',
+      expect.stringMatching(/^ {2}mine +your voice \(voices\/mine\.voice\.gguf\)$/),
+      expect.stringMatching(/^\* imported +your voice \(models\/voices\/imported\.voice\.gguf\)$/),
+    ]);
+  });
+
+  test('should read real voice file codecs when listing own voices', () => {
+    const dir = fresh();
+    const voices = path.join(dir, 'voices');
+    mkdirSync(voices, { recursive: true });
+    /** @param {string} arch */
+    const header = (arch) => {
+      /** @param {string} t */
+      const str = (t) => {
+        const len = Buffer.alloc(8);
+        len.writeBigUInt64LE(BigInt(Buffer.byteLength(t)));
+        return Buffer.concat([len, Buffer.from(t)]);
+      };
+      const head = Buffer.alloc(24);
+      head.write('GGUF', 0);
+      head.writeUInt32LE(3, 4);
+      head.writeBigUInt64LE(1n, 16);
+      const type = Buffer.alloc(4);
+      type.writeUInt32LE(8);
+      return Buffer.concat([head, str('general.architecture'), type, str(arch)]);
+    };
+    writeFileSync(path.join(voices, 'mine.voice.gguf'), header('irodori-tts-voice'));
+    writeFileSync(path.join(voices, 'old.voice.gguf'), header('drama3-voice'));
+    const lines = voicePresetLines(
+      {
+        ...config,
+        engine: 'irodori',
+        voice: 'mine',
+        voiceFile: 'voices/mine.voice.gguf',
+      },
+      { voiceDir: dir }
+    );
+    expect(lines.slice(lines.indexOf('own voices (pass to `voice.js voice <name>`):'))).toEqual([
+      'own voices (pass to `voice.js voice <name>`):',
+      expect.stringMatching(/^\* mine +your voice \(voices\/mine\.voice\.gguf\)$/),
+    ]);
+  });
+
+  test('should list no own voices when the folders are empty or unreadable', () => {
+    const lines = voicePresetLines(config, { voiceDir: path.join(fresh(), 'missing') });
+    expect(lines.some((l) => l.startsWith('own voices'))).toBe(false);
   });
 });
 

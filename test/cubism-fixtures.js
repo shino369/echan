@@ -163,7 +163,8 @@ export function writePackage(
  * @param {{
  *   version?: number, big?: boolean, meshNames?: string[], paramNames?: string[],
  *   partNames?: string[], colors?: boolean, blendMode?: number[],
- *   paramDefs?: { min?: number, max?: number, def?: number, repeat?: number, type?: number }[]
+ *   paramDefs?: { min?: number, max?: number, def?: number, repeat?: number, type?: number }[],
+ *   mutate?: ((fields: Record<string, any>, counts: Record<number, number>) => void) | null
  * }} [o]
  */
 export function buildTinyMoc({
@@ -175,6 +176,7 @@ export function buildTinyMoc({
   colors = version >= 4,
   blendMode = [],
   paramDefs = [],
+  mutate = null,
 } = {}) {
   const nP = paramNames.length;
   const nM = meshNames.length;
@@ -261,15 +263,24 @@ export function buildTinyMoc({
   }
   // Keep the v6 offscreen tables at zero entries while still exercising their field arrays.
   counts[35] = 0;
+  if (mutate) mutate(fields, counts);
   return buildMoc({ version, big, counts, fields });
 }
 
 /**
  * A feature-rich synthetic model: warps/rotations with parameters and colors, blend shapes on
  * warp/rotation/mesh/part targets, a constraint, glue, nested draw groups, masks, v6 blend modes.
- * @param {{ version?: number, big?: boolean, constantChannels?: boolean }} [o]
+ * @param {{
+ *   version?: number, big?: boolean, constantChannels?: boolean,
+ *   mutate?: ((fields: Record<string, any>, counts: Record<number, number>) => void) | null
+ * }} [o]
  */
-export function buildRichMoc({ version = 5, big = false, constantChannels = false } = {}) {
+export function buildRichMoc({
+  version = 5,
+  big = false,
+  constantChannels = false,
+  mutate = null,
+} = {}) {
   /** @type {number[]} */
   const positions = [];
   /** @param {number[]} arr */
@@ -472,7 +483,7 @@ export function buildRichMoc({ version = 5, big = false, constantChannels = fals
   fields['screenColor.b'] = [0, 0.3];
 
   // ---- blend shapes / constraints / targets ----
-  fields['bsBinding.firstKey'] = [0, 3];
+  fields['bsBinding.firstKey'] = [0, 4];
   fields['bsBinding.keyCount'] = [3, 3];
   fields['bsBinding.baseKey'] = [1, 0];
   fields['bsKeyformBinding.binding'] = [0, 1, 0, 1];
@@ -524,6 +535,7 @@ export function buildRichMoc({ version = 5, big = false, constantChannels = fals
 
   counts[10] = positions.length;
   fields['positions'] = positions;
+  if (mutate) mutate(fields, counts);
   return buildMoc({ version, big, counts, fields });
 }
 
@@ -675,12 +687,12 @@ export function buildVisibilityMoc({ cycle = false } = {}) {
 }
 
 /**
- * Out-of-range gating fixture: ParamX (min -1, max 1, keys [0.25,0.75], both guards) gates mesh
+ * Out-of-range gating fixture: ParamX (min -1, max 1, decimals 3, keys [0.25,0.75], both guards) gates mesh
  * M_own and the glue G0 and part P1 (band ParamX+ParamEye+ParamNeg); ParamEye (min 0, max 2, keys
  * [0,0.1], upper guard only) and ParamLo (min -1, max 1, keys [0.25,1], lower guard only) plus
  * ParamNeg (decimals -1, tolerance 10, never partial) gate rotation deformer D0 (child M_def).
  */
-export function buildOobMoc() {
+export function buildOobMoc({ paramXDecimals = 3 } = {}) {
   /** @type {Record<string, any>} */
   const fields = {
     'parameter.id': ['ParamX', 'ParamEye', 'ParamNeg', 'ParamLo'],
@@ -688,7 +700,7 @@ export function buildOobMoc() {
     'parameter.max': [1, 2, 1, 1],
     'parameter.default': [0, 1, 0.5, 0],
     'parameter.repeat': [0, 0, 0, 0],
-    'parameter.decimals': [3, 3, -1, 3],
+    'parameter.decimals': [paramXDecimals, 3, -1, 3],
     'parameter.firstBinding': [0, 1, 2, 3],
     'parameter.bindingCount': [1, 1, 1, 1],
     'parameter.type': [0, 0, 0, 0],

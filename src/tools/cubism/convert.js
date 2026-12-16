@@ -17,6 +17,49 @@ export const LIMITS = {
   texture: 64 * 1024 * 1024,
   moc: 256 * 1024 * 1024,
 };
+/** Dense grid cell cap, matching the P2L runtime's `Keyform grid too large` limit. */
+export const MAX_GRID_CELLS = 1 << 24;
+/** Keyform geometry caps (warp points, mesh vertices): per object and for the whole model. */
+export const MAX_KEYFORM_POINTS = 1 << 22;
+export const MAX_MODEL_POINTS = 1 << 25;
+/** Texture page caps: entry count and total bytes of distinct page files kept in memory. */
+export const MAX_TEXTURES = 64;
+export const MAX_TEXTURE_BYTES = 192 * 1024 * 1024;
+
+/**
+ * A budget for distinct texture page bytes; throws a Fix-bearing error past [limit].
+ * @param {number} [limit]
+ * @returns {(bytes: number) => void}
+ */
+export function textureByteBudget(limit = MAX_TEXTURE_BYTES) {
+  let used = 0;
+  return (bytes) => {
+    used += bytes;
+    if (used > limit) {
+      throw new Error(
+        `textures are too large (${used} bytes; limit ${limit})\nFix: use smaller texture pages`
+      );
+    }
+  };
+}
+
+/**
+ * A budget for keyform geometry points (warp lattice points, mesh vertices, per keyform and blend
+ * shape); throws a Fix-bearing error past [perObject] for one call or [total] overall.
+ * @param {number} [perObject] @param {number} [total]
+ * @returns {(points: number, what: string) => void}
+ */
+export function pointBudget(perObject = MAX_KEYFORM_POINTS, total = MAX_MODEL_POINTS) {
+  let used = 0;
+  return (points, what) => {
+    used += points;
+    if (points > perObject || used > total) {
+      throw new Error(
+        `${what} is too large (${points} points, ${used} total; limits ${perObject} per object, ${total} total)\nFix: use a smaller model`
+      );
+    }
+  };
+}
 
 // Forms compared by arrEq are always fixed-length per keyform (points, colors, deltas).
 const arrEq = (/** @type {any} */ a, /** @type {any} */ b) => {
@@ -222,30 +265,37 @@ export function normalizeParam(p, value) {
 
 /**
  * Parses one motion3 Curves[].Segments array into its start point and cubic/linear segments.
+ * Returns null when the start point, a segment number, or a segment type is invalid; a truncated
+ * final segment is dropped.
  * @param {any[]} segments
+ * @returns {{ startTime: number, startValue: number, segments: any[] } | null}
  */
 export function parseCurveList(segments) {
   const startTime = segments[0];
   const startValue = segments[1];
+  if (!Number.isFinite(startTime) || !Number.isFinite(startValue)) return null;
   /** @type {any[]} */
   const out = [];
   let i = 2;
   while (i < segments.length) {
     const code = segments[i];
+    if (code !== 0 && code !== 1 && code !== 2 && code !== 3) return null;
     const need = code === 1 ? 6 : 2;
     if (i + need >= segments.length) break;
+    const nums = Array.from({ length: need }, (_, k) => segments[i + 1 + k]);
+    if (!nums.every(Number.isFinite)) return null;
     /** @type {any} */
     const seg = { type: code };
     if (code === 1) {
-      seg.c1t = segments[i + 1];
-      seg.c1v = segments[i + 2];
-      seg.c2t = segments[i + 3];
-      seg.c2v = segments[i + 4];
-      seg.time = segments[i + 5];
-      seg.value = segments[i + 6];
+      seg.c1t = nums[0];
+      seg.c1v = nums[1];
+      seg.c2t = nums[2];
+      seg.c2v = nums[3];
+      seg.time = nums[4];
+      seg.value = nums[5];
     } else {
-      seg.time = segments[i + 1];
-      seg.value = segments[i + 2];
+      seg.time = nums[0];
+      seg.value = nums[1];
     }
     out.push(seg);
     i += need + 1;
@@ -427,6 +477,19 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const F = /** @type {Record<string, any>} */ (moc.fields);
   const V = moc.version;
   const counts = moc.counts;
+  const positionsLen = F['positions'].length;
+  /**
+   * Checks that [count] entries starting at [start] fit in a pool of [len] entries.
+   * @param {number} start @param {number} count @param {number} len @param {string} what
+   */
+  const checkRange = (start, count, len, what) => {
+    if (start < 0 || count < 0 || !(start + count <= len)) {
+      throw new Error(
+        `${what} is out of range (${start}+${count} of ${len})\nFix: re-export the model in Cubism Editor`
+      );
+    }
+  };
+  const usePoints = pointBudget();
   const canvas = moc.canvas;
   const ppu = canvas.pixelsPerUnit;
   const p2lCanvas = {
@@ -469,24 +532,45 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   for (let p = 0; p < nP; p++) {
     const first = F['parameter.firstBinding'][p];
     const n = F['parameter.bindingCount'][p];
+    checkRange(first, n, nParamBindings, `parameter ${p} bindings`);
     for (let b = first; b < first + n; b++) bindingOwner[b] = p;
   }
   /** @param {number} bandIdx */
   const bandAxes = (bandIdx) => {
     const first = F['band.firstEntry'][bandIdx];
     const n = F['band.entryCount'][bandIdx];
+    checkRange(first, n, F['bindingIndex'].length, `band ${bandIdx} entries`);
     const axes = [];
     for (let e = 0; e < n; e++) {
       const b = F['bindingIndex'][first + e];
+      checkRange(b, 1, bindingOwner.length, `band ${bandIdx} binding ${b}`);
       const pid = bindingOwner[b];
+      // A binding owned by no parameter never drives a keyform axis (dropping its single key
+      // keeps the keyform count; an axis that varies leaves a count mismatch error).
+      if (pid < 0) continue;
       const fk = F['binding.firstKey'][b];
       const kc = F['binding.keyCount'][b];
+      checkRange(fk, kc, F['keys'].length, `binding ${b} keys`);
+      if (kc === 0) {
+        throw new Error(`binding ${b} has no keys\nFix: re-export the model in Cubism Editor`);
+      }
       axes.push({ param: pid, keys: Array.from(F['keys'].slice(fk, fk + kc)) });
     }
     return axes;
   };
-  /** @param {any[]} axes */
-  const formCount = (axes) => axes.reduce((n, a) => n * a.keys.length, 1);
+  /** @param {any[]} axes @param {string} what */
+  const formCount = (axes, what) => {
+    let n = 1;
+    for (const a of axes) {
+      n *= a.keys.length;
+      if (n > MAX_GRID_CELLS) {
+        throw new Error(
+          `${what} keyform grid is too large (${n} cells; limit ${MAX_GRID_CELLS})\nFix: use a smaller model`
+        );
+      }
+    }
+    return n;
+  };
   // ---- out-of-range inactivity (Cubism hides objects when a binding axis value is outside its keys) ----
   /** @param {number} pIdx @returns {number} */
   const keyTolerance = (pIdx) => {
@@ -494,23 +578,50 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     return d >= 0 ? Math.fround(Number('1e-' + d)) : Math.fround(10 ** -d);
   };
   /**
+   * Extends an axis with guard keys so the object is inactive outside the Cubism range: active
+   * for f32(first - 10^-d) <= v < f32(last + 10^-d). A lower guard adds two keys (form 0 one
+   * KEY_SNAP before the cutoff, the active form on the cutoff); an upper guard adds the active
+   * form one KEY_SNAP before the cutoff when there is room, then the form-0 key on the cutoff.
+   * That keeps the transition within the runtime's 0.001 key snap instead of ramping over
+   * 10^-decimals.
    * @param {{ param: number, keys: number[] }} axis
-   * @returns {{ param: number, keys: number[], lower: number, upper: number }}
+   * @returns {{ param: number, keys: number[], origLen: number, lower: number, upper: number }}
    */
   const extendToleranceAxis = (axis) => {
-    if (axis.param < 0) return { param: axis.param, keys: axis.keys, lower: 0, upper: 0 };
-    const tol = keyTolerance(axis.param);
+    const base = {
+      param: axis.param,
+      keys: axis.keys,
+      origLen: axis.keys.length,
+      lower: 0,
+      upper: 0,
+    };
+    const eps = keyTolerance(axis.param);
     const first = axis.keys[0];
     const last = axis.keys[axis.keys.length - 1];
     const pr = params[axis.param];
-    const lower = Math.fround(first - tol) > pr.min ? 1 : 0;
-    const upper = Math.fround(last + tol) <= pr.max ? 1 : 0;
-    if (!lower && !upper) return { param: axis.param, keys: axis.keys, lower: 0, upper: 0 };
+    const lowerCut = Math.fround(first - eps);
+    const upperCut = Math.fround(last + eps);
+    const lower = lowerCut > pr.min ? 2 : 0;
+    const upper = upperCut <= pr.max ? (Math.fround(upperCut - KEY_SNAP) > last ? 2 : 1) : 0;
+    if (!lower && !upper) return base;
     const keys = [];
-    if (lower) keys.push(Math.fround(first - tol));
+    if (lower) keys.push(Math.fround(lowerCut - KEY_SNAP), lowerCut);
     keys.push(...axis.keys);
-    if (upper) keys.push(Math.fround(last + tol));
-    return { param: axis.param, keys, lower, upper };
+    if (upper === 2) keys.push(Math.fround(upperCut - KEY_SNAP), upperCut);
+    else if (upper === 1) keys.push(upperCut);
+    return { ...base, keys, lower, upper };
+  };
+  /**
+   * Original key index for an extended axis index, or -1 for a form-0 guard key.
+   * @param {{ origLen: number, lower: number, upper: number }} ax @param {number} idx
+   */
+  const origIndexAt = (ax, idx) => {
+    if (ax.lower > 0) {
+      if (idx < ax.lower) return idx === ax.lower - 1 ? 0 : -1;
+      idx -= ax.lower;
+    }
+    if (idx < ax.origLen) return idx;
+    return ax.upper === 2 && idx - ax.origLen === 0 ? ax.origLen - 1 : -1;
   };
   const nPart = counts[0];
   /** @param {number} p @returns {number[]} part indices from [p] up to the root. */
@@ -518,6 +629,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     /** @type {number[]} */
     const chain = [];
     for (let cur = p; cur >= 0; cur = F['part.parent'][cur]) {
+      checkRange(cur, 1, nPart, 'part reference');
       if (chain.includes(cur)) throw new Error('part parent cycle');
       chain.push(cur);
     }
@@ -525,8 +637,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   };
   /**
    * Gated opacity/intensity grid for axes + the part chain's partial band axes, or null when no
-   * binding axis can leave its key range. Guard keys just outside the binding keys carry 0 so the
-   * runtime hides the object there (the runtime clamps instead of deactivating).
+   * binding axis can leave its key range. Guard keys carry 0 (or the edge form) so the runtime
+   * hides the object outside the Cubism range (the runtime clamps instead of deactivating).
    * @param {{ param: number, keys: number[] }[]} axes
    * @param {number} partIdx
    * @param {number[]} forms
@@ -534,7 +646,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
    */
   const gatedGridFor = (axes, partIdx, forms) => {
     const own = axes.map(extendToleranceAxis);
-    /** @type {{ param: number, keys: number[], lower: number, upper: number }[]} */
+    /** @type {{ param: number, keys: number[], origLen: number, lower: number, upper: number }[]} */
     const extra = [];
     for (const cur of partChain(partIdx)) {
       for (const a of bandAxes(F['part.band'][cur])) {
@@ -546,6 +658,11 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const all = [...own, ...extra];
     const lens = all.map((a) => a.keys.length);
     const total = lens.reduce((n, l) => n * l, 1);
+    if (!(total <= MAX_GRID_CELLS)) {
+      throw new Error(
+        `gated keyform grid is too large (${total} cells; limit ${MAX_GRID_CELLS})\nFix: use a smaller model`
+      );
+    }
     const ownStrides = [];
     let stride = 1;
     for (const a of axes) {
@@ -562,14 +679,9 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
         const idx = rem % lens[j];
         rem = Math.floor(rem / lens[j]);
         coord.push(idx);
-        const ax = all[j];
-        if (j < own.length) {
-          const oi = idx - ax.lower;
-          if (oi < 0 || oi >= axes[j].keys.length) ok = false;
-          else kf += oi * ownStrides[j];
-        } else if ((ax.lower && idx === 0) || (ax.upper && idx === lens[j] - 1)) {
-          ok = false;
-        }
+        const oi = origIndexAt(all[j], idx);
+        if (oi < 0) ok = false;
+        else if (j < own.length) kf += oi * ownStrides[j];
       }
       cells.push({ coord, form: ok ? forms[kf] : 0 });
     }
@@ -578,7 +690,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
 
   // ---- blend shape tables ----
   const hasBs = V >= 4 && counts[25] > 0;
-  const bsOwner = new Int32Array(counts[25]).fill(-1);
+  // Count 25 is only bounded by a field array (and therefore by the file size) on v4+.
+  const bsOwner = hasBs ? new Int32Array(counts[25]).fill(-1) : new Int32Array(0);
   /** @type {number[][]} */
   const bsKeys = [];
   /** @type {number[]} */
@@ -587,11 +700,13 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     for (let p = 0; p < nP; p++) {
       const first = F['parameter.firstBlendShapeBinding'][p];
       const n = F['parameter.blendShapeBindingCount'][p];
+      checkRange(first, n, counts[25], `parameter ${p} blend shape bindings`);
       for (let b = first; b < first + n; b++) bsOwner[b] = p;
     }
     for (let b = 0; b < counts[25]; b++) {
       const fk = F['bsBinding.firstKey'][b];
       const kc = F['bsBinding.keyCount'][b];
+      checkRange(fk, kc, F['keys'].length, `blend shape binding ${b} keys`);
       bsKeys.push(Array.from(F['keys'].slice(fk, fk + kc)));
       bsBaseKey.push(F['bsBinding.baseKey'][b]);
     }
@@ -603,6 +718,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const param = F['constraint.parameter'][k];
     const fv = F['constraint.firstValue'][k];
     const nv = F['constraint.valueCount'][k];
+    checkRange(fv, nv, F['constraintValue.key'].length, `constraint ${k} values`);
     const points = [];
     for (let i = 0; i < nv; i++) {
       points.push([F['constraintValue.key'][fv + i], F['constraintValue.weight'][fv + i]]);
@@ -614,10 +730,13 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     /** @type {number[][]} */
     const map = Array.from({ length: objectCount }, () => []);
     const values = F[`${tag}.${field}`];
+    const kfBindings = F['bsKeyformBinding.binding'].length;
     for (let t = 0; t < values.length; t++) {
       const obj = values[t];
+      checkRange(obj, 1, objectCount, `${tag}.${field}`);
       const first = F[`${tag}.firstBinding`][t];
       const cnt = F[`${tag}.bindingCount`][t];
+      checkRange(first, cnt, kfBindings, `${tag}.${field} bindings`);
       for (let i = first; i < first + cnt; i++) map[obj].push(i);
     }
     return map;
@@ -632,15 +751,28 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   /** @param {number} kbIdx */
   const readBsMeta = (kbIdx) => {
     const b = kb.binding[kbIdx];
+    checkRange(b, 1, bsKeys.length, `blend shape keyform binding ${kbIdx}`);
+    const param = bsOwner[b];
+    if (param < 0) {
+      throw new Error(
+        `blend shape binding ${b} has no owning parameter\nFix: re-export the model in Cubism Editor`
+      );
+    }
     const first = kb.firstConstraintEntry[kbIdx];
     const n = kb.constraintEntryCount[kbIdx];
+    checkRange(first, n, F['constraintIndex'].length, `blend shape ${kbIdx} constraints`);
     const limits = [];
     for (let e = first; e < first + n; e++) {
       const c = constraints[F['constraintIndex'][e]];
+      if (!c) {
+        throw new Error(
+          `blend shape ${kbIdx} references a missing constraint\nFix: re-export the model in Cubism Editor`
+        );
+      }
       limits.push({ param: c.param, points: c.points });
     }
     return {
-      param: bsOwner[b],
+      param,
       keys: bsKeys[b],
       neutral: bsBaseKey[b],
       firstKf: kb.firstKeyform[kbIdx],
@@ -694,6 +826,11 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   // ---- deformers (topologically ordered, parents first) ----
   const nD = counts[1];
   const dParents = Array.from(F['deformer.parent']);
+  for (let i = 0; i < nD; i++) {
+    if (dParents[i] >= 0) checkRange(dParents[i], 1, nD, `deformer ${i} parent`);
+    const part = F['deformer.part'][i];
+    if (part >= 0) checkRange(part, 1, nPart, `deformer ${i} part`);
+  }
   /** @type {number[]} */
   const dOrder = [];
   const dSeen = new Uint8Array(nD);
@@ -725,7 +862,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const visible = F['deformer.visible'][orig] !== 0;
     const enabled = F['deformer.enabled'][orig] !== 0;
     const axes = bandAxes(F['deformer.band'][orig]);
-    const nKf = formCount(axes);
+    const nKf = formCount(axes, `deformer ${orig}`);
     if (kind === 0) {
       // warp
       const firstKf = F['warp.firstKeyform'][ki];
@@ -736,9 +873,12 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       const columns = F['warp.columns'][ki];
       const rows = F['warp.rows'][ki];
       const pointCount = F['warp.pointCount'][ki];
-      if (pointCount !== (columns + 1) * (rows + 1)) {
+      if (columns < 0 || rows < 0 || pointCount !== (columns + 1) * (rows + 1)) {
         throw new Error(`warp ${orig}: point count ${pointCount} != (${columns}+1)*(${rows}+1)`);
       }
+      const warpKfs = F['warpKeyform.firstPosition'].length;
+      checkRange(firstKf, nKf, warpKfs, `warp ${orig} keyforms`);
+      usePoints(nKf * pointCount, `warp ${orig} lattice`);
       const wPar = F['deformer.parent'][orig];
       const latticeForms = [];
       const opForms = [];
@@ -746,6 +886,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       for (let c = 0; c < nKf; c++) {
         const kf = firstKf + c;
         const fp = F['warpKeyform.firstPosition'][kf];
+        checkRange(fp, 2 * pointCount, positionsLen, `warp ${orig} positions`);
         const pts = new Float32Array(pointCount * 2);
         for (let j = 0; j < pointCount; j++) {
           const [x, y] = convPoint(
@@ -777,6 +918,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       const shapes = [];
       for (const kbIdx of warpTargets[ki] ?? []) {
         const meta = readBsMeta(kbIdx);
+        checkRange(meta.firstKf, meta.keys.length, warpKfs, `warp ${orig} blend shape keyforms`);
+        usePoints(meta.keys.length * pointCount, `warp ${orig} blend shape`);
         const shapeArr = [];
         for (let k = 0; k < meta.keys.length; k++) {
           if (k === meta.neutral) {
@@ -785,6 +928,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
           }
           const kf = meta.firstKf + k;
           const fp = F['warpKeyform.firstPosition'][kf];
+          checkRange(fp, 2 * pointCount, positionsLen, `warp ${orig} blend shape positions`);
           const points = new Array(pointCount * 2);
           for (let j = 0; j < pointCount; j++) {
             const [dx, dy] = convDelta(
@@ -844,6 +988,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       if (kfCount !== nKf) {
         throw new Error(`rotation ${orig}: keyform count ${kfCount} != band ${nKf}`);
       }
+      const rotKfs = F['rotationKeyform.opacity'].length;
+      checkRange(firstKf, nKf, rotKfs, `rotation ${orig} keyforms`);
       const rPar = F['deformer.parent'][orig];
       const scaleFactor = rotScaleFactor(orig);
       const pivotForms = [];
@@ -892,6 +1038,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       const shapes = [];
       for (const kbIdx of rotTargets[ki] ?? []) {
         const meta = readBsMeta(kbIdx);
+        checkRange(meta.firstKf, meta.keys.length, rotKfs, `rotation ${orig} blend shape keyforms`);
         const shapeArr = [];
         for (let k = 0; k < meta.keys.length; k++) {
           if (k === meta.neutral) {
@@ -958,14 +1105,27 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   /** @type {any[]} */
   const meshes = [];
   for (let i = 0; i < nM; i++) {
-    const parent = F['mesh.deformer'][i] >= 0 ? dRemap[F['mesh.deformer'][i]] : -1;
+    const dRaw = F['mesh.deformer'][i];
+    if (dRaw >= 0) checkRange(dRaw, 1, nD, `mesh ${i} deformer`);
+    const meshPart = F['mesh.part'][i];
+    if (meshPart >= 0) checkRange(meshPart, 1, nPart, `mesh ${i} part`);
+    const parent = dRaw >= 0 ? dRemap[dRaw] : -1;
     const axes = bandAxes(F['mesh.band'][i]);
-    const nKf = formCount(axes);
+    const nKf = formCount(axes, `mesh ${i}`);
     const kfCount = F['mesh.keyformCount'][i];
     if (kfCount !== nKf) throw new Error(`mesh ${i}: keyform count ${kfCount} != band ${nKf}`);
     const firstKf = F['mesh.firstKeyform'][i];
     const Vcount = F['mesh.vertexCount'][i];
+    const firstUv = F['mesh.firstUv'][i];
+    const idxStart = F['mesh.firstTriangleIndex'][i];
+    const idxCount = F['mesh.triangleIndexCount'][i];
+    const meshKfs = F['meshKeyform.firstPosition'].length;
+    checkRange(firstKf, nKf, meshKfs, `mesh ${i} keyforms`);
+    checkRange(firstUv, 2 * Vcount, F['uvs'].length, `mesh ${i} uvs`);
+    checkRange(idxStart, idxCount, F['triangleIndices'].length, `mesh ${i} indices`);
+    usePoints(nKf * Vcount, `mesh ${i} keyforms`);
     const fp0 = F['meshKeyform.firstPosition'][firstKf];
+    checkRange(fp0, 2 * Vcount, positionsLen, `mesh ${i} positions`);
     const restRaw = F['positions'].slice(fp0, fp0 + 2 * Vcount);
     const rest = new Float32Array(2 * Vcount);
     for (let j = 0; j < Vcount; j++) {
@@ -980,6 +1140,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     for (let c = 0; c < nKf; c++) {
       const kf = firstKf + c;
       const fp = F['meshKeyform.firstPosition'][kf];
+      checkRange(fp, 2 * Vcount, positionsLen, `mesh ${i} positions`);
       const d = new Float32Array(2 * Vcount);
       for (let j = 0; j < Vcount; j++) {
         const [dx, dy] = convDelta(
@@ -1001,8 +1162,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const channels = [];
     const doGrid = channelGrid(axes, doForms, scalarEq);
     if (doGrid) channels.push({ channel: 0, kind: 0, grid: doGrid });
-    const opGrid =
-      gatedGridFor(axes, F['mesh.part'][i], opForms) ?? channelGrid(axes, opForms, scalarEq);
+    const opGrid = gatedGridFor(axes, meshPart, opForms) ?? channelGrid(axes, opForms, scalarEq);
     if (opGrid) channels.push({ channel: 1, kind: 0, grid: opGrid });
     const mulGrid = channelGrid(axes, mulForms.mul, colorEq);
     if (mulGrid) channels.push({ channel: 2, kind: 1, grid: mulGrid });
@@ -1020,6 +1180,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const shapes = [];
     for (const kbIdx of meshTargets[i] ?? []) {
       const meta = readBsMeta(kbIdx);
+      checkRange(meta.firstKf, meta.keys.length, meshKfs, `mesh ${i} blend shape keyforms`);
+      usePoints(meta.keys.length * Vcount, `mesh ${i} blend shape`);
       const shapeArr = [];
       for (let k = 0; k < meta.keys.length; k++) {
         if (k === meta.neutral) {
@@ -1028,6 +1190,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
         }
         const kf = meta.firstKf + k;
         const fp = F['meshKeyform.firstPosition'][kf];
+        checkRange(fp, 2 * Vcount, positionsLen, `mesh ${i} blend shape positions`);
         const deltas = new Array(2 * Vcount);
         for (let j = 0; j < Vcount; j++) {
           const [dx, dy] = convDelta(
@@ -1064,10 +1227,16 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       });
     }
     // masks / blend
+    const firstMask = F['mesh.firstMask'][i];
+    const maskCount = F['mesh.maskCount'][i];
+    checkRange(firstMask, maskCount, F['maskEntries'].length, `mesh ${i} masks`);
     const maskedBy = [];
-    for (let k = 0; k < F['mesh.maskCount'][i]; k++) {
-      const m = F['maskEntries'][F['mesh.firstMask'][i] + k];
-      if (m >= 0) maskedBy.push(m);
+    for (let k = 0; k < maskCount; k++) {
+      const m = F['maskEntries'][firstMask + k];
+      if (m >= 0) {
+        checkRange(m, 1, nM, `mesh ${i} mask`);
+        maskedBy.push(m);
+      }
     }
     const mflags = F['mesh.flags'][i];
     const invertMask = (mflags & 8) !== 0;
@@ -1075,8 +1244,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const visible =
       F['mesh.visible'][i] !== 0 &&
       F['mesh.enabled'][i] !== 0 &&
-      partChainEnabled(F['mesh.part'][i]) &&
-      deformerChainActive(F['mesh.deformer'][i]);
+      partChainEnabled(meshPart) &&
+      deformerChainActive(dRaw);
     let blend = 0;
     let alphaBlend = 0;
     if (V >= 6 && F['mesh.blendMode']) {
@@ -1087,12 +1256,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       if (mflags & 1) blend = 1;
       else if (mflags & 2) blend = 2;
     }
-    const vertexCount = F['mesh.vertexCount'][i];
-    const firstUv = F['mesh.firstUv'][i];
-    const uvs = new Float32Array(vertexCount * 2);
-    for (let j = 0; j < vertexCount * 2; j++) uvs[j] = F['uvs'][firstUv + j];
-    const idxStart = F['mesh.firstTriangleIndex'][i];
-    const idxCount = F['mesh.triangleIndexCount'][i];
+    const uvs = new Float32Array(2 * Vcount);
+    for (let j = 0; j < 2 * Vcount; j++) uvs[j] = F['uvs'][firstUv + j];
     const indices = new Uint32Array(idxCount);
     for (let j = 0; j < idxCount; j++) indices[j] = F['triangleIndices'][idxStart + j];
     meshes.push({
@@ -1126,8 +1291,12 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const parts = [];
   for (let i = 0; i < nPart; i++) {
     const axes = bandAxes(F['part.band'][i]);
-    const nKf = formCount(axes);
+    const nKf = formCount(axes, `part ${i}`);
+    const kfCount = F['part.keyformCount'][i];
+    if (kfCount !== nKf) throw new Error(`part ${i}: keyform count ${kfCount} != band ${nKf}`);
     const firstKf = F['part.firstKeyform'][i];
+    const partKfs = F['partKeyform.drawOrder'].length;
+    checkRange(firstKf, nKf, partKfs, `part ${i} keyforms`);
     const doForms = [];
     for (let c = 0; c < nKf; c++) doForms.push(F['partKeyform.drawOrder'][firstKf + c]);
     const channels = [];
@@ -1142,6 +1311,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const shapes = [];
     for (const kbIdx of partTargets[i] ?? []) {
       const meta = readBsMeta(kbIdx);
+      checkRange(meta.firstKf, meta.keys.length, partKfs, `part ${i} blend shape keyforms`);
       const shapeArr = [];
       for (let k = 0; k < meta.keys.length; k++) {
         if (k === meta.neutral) {
@@ -1193,17 +1363,28 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const gObjNested = F['groupObject.nestedGroup'];
   const gFirst = F['group.firstObject'];
   const gCount = F['group.objectCount'];
-  /** @param {number} gi @param {number} part @param {number} drawOrder @returns {any} */
-  const buildGroup = (gi, part, drawOrder) => {
+  /**
+   * @param {number} gi @param {number} part @param {number} drawOrder
+   * @param {Set<number>} [visiting]
+   * @returns {any}
+   */
+  const buildGroup = (gi, part, drawOrder, visiting = new Set()) => {
+    if (visiting.has(gi)) throw new Error('draw group cycle');
+    const path = new Set(visiting).add(gi);
     const children = [];
     const first = gFirst[gi];
     const cnt = gCount[gi];
+    checkRange(first, cnt, gObjKind.length, `group ${gi} objects`);
     for (let k = 0; k < cnt; k++) {
       const kind = gObjKind[first + k];
       const idx = gObjIndex[first + k];
-      if (kind === 0) children.push({ mesh: idx });
-      else {
+      if (kind === 0) {
+        checkRange(idx, 1, meshes.length, `group ${gi} mesh`);
+        children.push({ mesh: idx });
+      } else {
         const nested = gObjNested[first + k];
+        checkRange(nested, 1, nGroups, `group ${gi} nested group`);
+        checkRange(idx, 1, nPart, `group ${gi} part`);
         const partDo = F['part.firstKeyform'][idx];
         children.push({
           group: {
@@ -1211,7 +1392,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
             drawOrder: Math.round(F['partKeyform.drawOrder'][partDo]),
             channels: [],
             composite: null,
-            children: buildGroup(nested, idx, 0).children,
+            children: buildGroup(nested, idx, 0, path).children,
           },
         });
       }
@@ -1234,8 +1415,11 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const glues = [];
   for (let g = 0; g < counts[20]; g++) {
     const axes = bandAxes(F['glue.band'][g]);
-    const nKf = formCount(axes);
+    const nKf = formCount(axes, `glue ${g}`);
+    const kfCount = F['glue.keyformCount'][g];
+    if (kfCount !== nKf) throw new Error(`glue ${g}: keyform count ${kfCount} != band ${nKf}`);
     const firstKf = F['glue.firstKeyform'][g];
+    checkRange(firstKf, nKf, F['glueKeyform.intensity'].length, `glue ${g} keyforms`);
     const intForms = [];
     for (let c = 0; c < nKf; c++) intForms.push(F['glueKeyform.intensity'][firstKf + c]);
     const channels = [];
@@ -1244,7 +1428,9 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const pairs = [];
     const firstInfo = F['glue.firstInfo'][g];
     const infoCount = F['glue.infoCount'][g];
-    for (let p = 0; p < infoCount / 2; p++) {
+    const pairCount = Math.floor(infoCount / 2);
+    checkRange(firstInfo, pairCount * 2, F['glueInfo.vertex'].length, `glue ${g} info`);
+    for (let p = 0; p < pairCount; p++) {
       const e = firstInfo + 2 * p;
       pairs.push({
         a: F['glueInfo.vertex'][e],
@@ -1253,31 +1439,58 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
         weightB: F['glueInfo.weight'][e + 1],
       });
     }
+    const meshA = F['glue.meshA'][g];
+    const meshB = F['glue.meshB'][g];
+    checkRange(meshA, 1, nM, `glue ${g} meshA`);
+    checkRange(meshB, 1, nM, `glue ${g} meshB`);
     glues.push({
       id: F['glue.id'][g],
-      meshA: F['glue.meshA'][g],
-      meshB: F['glue.meshB'][g],
+      meshA,
+      meshB,
       intensity: intForms[0],
       pairs,
       channels,
     });
   }
+  // P2LRT GLUE has no blend-shape binding form, so Cubism v5+ glue targets cannot be converted.
+  const nGlueTargets = V >= 5 ? counts[34] : 0;
+  let glueTargetBindings = 0;
+  for (let t = 0; t < nGlueTargets; t++) {
+    glueTargetBindings += Math.max(0, F['glueTarget.bindingCount'][t] | 0);
+  }
+  if (glueTargetBindings > 0) {
+    report.warnings.push(
+      `${glueTargetBindings} glue blend-shape binding(s) were skipped (not supported by the P2L runtime)`
+    );
+  }
 
   // ---- textures ----
   /** @type {any[]} */
   const textures = [];
+  /** @type {Map<string, any>} */
+  const texturePages = new Map();
+  const useTextureBytes = textureByteBudget();
   for (const rel of arr(refs.Textures)) {
-    const ref = /** @type {{ full: string, size: number }} */ (resolveRef(rel, 'texture', true));
-    const buf = readBuf(ref, 'texture', LIMITS.texture);
-    if (buf.length < 24 || buf.toString('latin1', 1, 4) !== 'PNG') {
-      throw new Error(`texture "${text(rel)}" is not a PNG\nFix: export texture pages as PNG`);
+    if (textures.length >= MAX_TEXTURES) {
+      throw new Error(`too many textures (limit ${MAX_TEXTURES})\nFix: use fewer texture pages`);
     }
-    textures.push({
-      kind: 0,
-      width: buf.readUInt32BE(16),
-      height: buf.readUInt32BE(20),
-      bytes: buf,
-    });
+    const ref = /** @type {{ full: string, size: number }} */ (resolveRef(rel, 'texture', true));
+    let page = texturePages.get(ref.full);
+    if (!page) {
+      const buf = readBuf(ref, 'texture', LIMITS.texture);
+      if (buf.length < 24 || buf.toString('latin1', 1, 4) !== 'PNG') {
+        throw new Error(`texture "${text(rel)}" is not a PNG\nFix: export texture pages as PNG`);
+      }
+      useTextureBytes(buf.length);
+      page = {
+        kind: 0,
+        width: buf.readUInt32BE(16),
+        height: buf.readUInt32BE(20),
+        bytes: buf,
+      };
+      texturePages.set(ref.full, page);
+    }
+    textures.push(page);
   }
 
   // ---- physics3 ----
@@ -1391,6 +1604,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   /** @param {string} file @returns {string} */
   const motionStem = (file) =>
     /** @type {string} */ (file.split(/[\\/]/).pop()).replace(/\.motion3\.json$/i, '') || 'motion';
+  /** Clip ids must be unique across named groups and unnamed-group file stems. */
+  const usedClipIds = new Set();
   for (const [groupName, entries] of Object.entries(motions)) {
     const list = arr(entries);
     list.forEach((rawEntry, idx) => {
@@ -1406,44 +1621,52 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
         clipId = list.length === 1 ? groupName : `${groupName}#${idx}`;
       } else {
         // Unnamed motion groups (common in VTube Studio exports) name clips by file stem.
-        const stem = motionStem(entry.File);
-        clipId = stem;
-        for (let n = 1; clips.some((c) => c.id === clipId); n++) clipId = `${stem}#${n}`;
+        clipId = motionStem(entry.File);
       }
+      const baseId = clipId;
+      for (let n = 1; usedClipIds.has(clipId); n++) clipId = `${baseId}#${n}`;
+      usedClipIds.add(clipId);
       const curves = [];
       const targetCurves = [];
       const curveFades = [];
       for (const curve of arr(mj.Curves)) {
-        const target = curve.Target;
-        const parsed = parseCurveList(arr(curve.Segments));
+        const c = asObject(curve);
+        const target = c.Target;
+        const parsed = parseCurveList(arr(c.Segments));
+        if (!parsed) {
+          report.warnings.push(
+            `motion "${text(entry.File)}" curve "${text(c.Id)}" has invalid segments; skipped`
+          );
+          continue;
+        }
         if (target === 'Parameter') {
-          const pid = pMap.get(curve.Id);
+          const pid = pMap.get(c.Id);
           if (pid === undefined) continue;
           const ci = curves.length;
           curves.push({ param: pid, ...parsed });
-          if (Number.isFinite(curve.FadeInTime) || Number.isFinite(curve.FadeOutTime)) {
+          if (Number.isFinite(c.FadeInTime) || Number.isFinite(c.FadeOutTime)) {
             curveFades.push({
               curve: ci,
-              fadeIn: num(curve.FadeInTime, -1),
-              fadeOut: num(curve.FadeOutTime, -1),
+              fadeIn: num(c.FadeInTime, -1),
+              fadeOut: num(c.FadeOutTime, -1),
             });
           }
         } else if (target === 'PartOpacity') {
-          const partIdx = partIndex.get(curve.Id);
+          const partIdx = partIndex.get(c.Id);
           if (partIdx === undefined) continue;
           targetCurves.push({
             target: 1,
             part: partIdx,
-            fadeIn: num(curve.FadeInTime, -1),
-            fadeOut: num(curve.FadeOutTime, -1),
+            fadeIn: num(c.FadeInTime, -1),
+            fadeOut: num(c.FadeOutTime, -1),
             ...parsed,
           });
         } else if (target === 'Model') {
           targetCurves.push({
-            target: curve.Id === 'EyeBlink' ? 3 : curve.Id === 'LipSync' ? 4 : 2,
+            target: c.Id === 'EyeBlink' ? 3 : c.Id === 'LipSync' ? 4 : 2,
             part: -1,
-            fadeIn: num(curve.FadeInTime, -1),
-            fadeOut: num(curve.FadeOutTime, -1),
+            fadeIn: num(c.FadeInTime, -1),
+            fadeOut: num(c.FadeOutTime, -1),
             ...parsed,
           });
         }

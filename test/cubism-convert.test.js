@@ -18,7 +18,9 @@ import {
   formGrid,
   normalizeParam,
   parseCurveList,
+  pointBudget,
   reduceGrid,
+  textureByteBudget,
 } from '../src/tools/cubism/convert.js';
 import { fresh } from './support.js';
 import {
@@ -347,8 +349,23 @@ describe('convert helpers', () => {
       ],
     });
     // A truncated final segment is dropped.
-    expect(parseCurveList([0, 0, 0, 1]).segments).toEqual([]);
-    expect(parseCurveList([0, 0, 1, 0, 0]).segments).toEqual([]);
+    expect(parseCurveList([0, 0, 0, 1])?.segments).toEqual([]);
+    expect(parseCurveList([0, 0, 1, 0, 0])?.segments).toEqual([]);
+    // Invalid start points, segment types and numbers are rejected.
+    expect(parseCurveList([])).toBeNull();
+    expect(parseCurveList([NaN, 0])).toBeNull();
+    expect(parseCurveList([0, Infinity])).toBeNull();
+    expect(parseCurveList([0, 0, 9, 1, 2])).toBeNull();
+    expect(parseCurveList([0, 0, 0, NaN, 1])).toBeNull();
+    expect(parseCurveList([0, 0, 1, 0, 0, 0.5, 'x', 1, 1])).toBeNull();
+  });
+
+  it('budgets keyform points per object and overall', () => {
+    const budget = pointBudget(10, 15);
+    budget(5, 'first');
+    budget(5, 'second');
+    expect(() => budget(6, 'third')).toThrow(/third is too large .* 15 total/);
+    expect(() => pointBudget(10, 15)(11, 'big')).toThrow(/big is too large .* 10 per object/);
   });
 });
 
@@ -680,28 +697,30 @@ describe('convertModel', () => {
       owner.channels.find((/** @type {any} */ c) => c.channel === ch)?.grid;
 
     const own = channelOf(data.meshes[0], 1);
-    expect(gridKeys(own)).toEqual([[0.249, 0.25, 0.75, 0.751]]);
-    expect(gridForms(own)).toEqual([0, 1, 1, 0]);
+    expect(gridKeys(own)).toEqual([[0.248, 0.249, 0.25, 0.75, 0.751]]);
+    expect(gridForms(own)).toEqual([0, 1, 1, 1, 0]);
     // M_def relies on the runtime propagating deformer D0's opacity.
     expect(data.meshes[1].channels).toEqual([]);
     const part = channelOf(data.meshes[2], 1);
     expect(part.axes.map((/** @type {any} */ a) => a.param)).toEqual([0, 1]);
     expect(gridKeys(part)).toEqual([
-      [0.249, 0.25, 0.75, 0.751],
+      [0.248, 0.249, 0.25, 0.75, 0.751],
       [0, 0.1, 0.101],
     ]);
-    expect(gridForms(part)).toEqual([0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0]);
+    expect(gridForms(part)).toEqual([0, 1, 1, 1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0]);
     const deform = channelOf(data.deformers[0], 1);
     expect(deform.axes.map((/** @type {any} */ a) => a.param)).toEqual([1, 2, 3]);
     expect(gridKeys(deform)).toEqual([
       [0, 0.1, 0.101],
       [0, 0.5],
-      [0.249, 0.25, 1],
+      [0.248, 0.249, 0.25, 1],
     ]);
-    expect(gridForms(deform)).toEqual([0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0]);
+    expect(gridForms(deform)).toEqual([
+      0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0,
+    ]);
     const glue = channelOf(data.glues[0], 6);
-    expect(gridKeys(glue)).toEqual([[0.249, 0.25, 0.75, 0.751]]);
-    expect(gridForms(glue)).toEqual([0, 1, 0.5, 0]);
+    expect(gridKeys(glue)).toEqual([[0.248, 0.249, 0.25, 0.75, 0.751]]);
+    expect(gridForms(glue)).toEqual([0, 1, 1, 0.5, 0]);
     expect(scalarAt(glue, [0.1, 0, 0.5, 0])).toBe(0);
     expect(scalarAt(glue, [0.25, 0, 0.5, 0])).toBe(1);
     expect(scalarAt(glue, [0.75, 0, 0.5, 0])).toBe(0.5);
@@ -725,6 +744,32 @@ describe('convertModel', () => {
       { M_own: 1, M_def: 0, M_part: 1 },
       { M_own: 1, M_def: 1, M_part: 1 },
     ]);
+  });
+
+  it('switches at the Cubism threshold for parameters with coarse decimals', async () => {
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildOobMoc({ paramXDecimals: 2 }),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    const { bytes, data } = convertModel(dir, 'model.model3.json');
+    const own = data.meshes[0].channels.find((/** @type {any} */ c) => c.channel === 1)?.grid;
+    expect(own.axes[0].keys.map((/** @type {number} */ k) => Math.round(k * 1000) / 1000)).toEqual([
+      0.239, 0.24, 0.25, 0.75, 0.759, 0.76,
+    ]);
+    // Cubism is active for f32(first - 0.01) <= v < f32(last + 0.01); the guard transition stays
+    // within the runtime's 0.001 snap instead of ramping over the 0.01 tolerance band.
+    const state = (/** @type {number} */ ParamX) => ({
+      ParamX,
+      ParamEye: 1,
+      ParamNeg: 0.5,
+      ParamLo: 0,
+    });
+    const opacities = await evalMeshOpacities(
+      new Uint8Array(bytes),
+      [0.2395, 0.24, 0.245, 0.3, 0.7, 0.7595, 0.7601].map(state)
+    );
+    expect(opacities.map((o) => o.M_own)).toEqual([0, 1, 1, 1, 1, 1, 0]);
   });
 
   it('ignores band axes whose binding has no owning parameter', () => {
@@ -1030,6 +1075,95 @@ describe('convertModel', () => {
     ]);
   });
 
+  it('gives named and unnamed motion-group clips unique ids in either order', () => {
+    const motion = JSON.stringify({
+      Meta: { Duration: 1, Fps: 30 },
+      Curves: [{ Target: 'Parameter', Id: 'ParamA', Segments: [0, 0, 0, 1, 1] }],
+    });
+    const ids = (/** @type {any} */ motions) => {
+      const dir = writeRich({
+        model3: richModel3({ FileReferences: { Motions: motions } }),
+        files: { 'Idle.motion3.json': motion },
+      });
+      return convertModel(dir, 'model.model3.json').data.clips.map((/** @type {any} */ c) => c.id);
+    };
+    expect(
+      ids({ '': [{ File: 'Idle.motion3.json' }], Idle: [{ File: 'm2.motion3.json' }] })
+    ).toEqual(['Idle', 'Idle#1']);
+    expect(
+      ids({ Idle: [{ File: 'm2.motion3.json' }], '': [{ File: 'Idle.motion3.json' }] })
+    ).toEqual(['Idle', 'Idle#1']);
+  });
+
+  it('skips malformed motion curves with a warning', () => {
+    const dir = writeRich({
+      files: {
+        'm2.motion3.json': JSON.stringify({
+          Meta: { Duration: 1, Fps: 30 },
+          Curves: [
+            { Target: 'Parameter', Id: 'ParamA', Segments: [] },
+            { Target: 'Parameter', Id: 'ParamA', Segments: [0, 0, 1, 0, 0, 0.5, 'x', 1, 1] },
+            { Target: 'Parameter', Id: 'ParamA', Segments: [0, 0, 0, 1, 1] },
+          ],
+        }),
+      },
+    });
+    const { report, data } = convertModel(dir, 'model.model3.json');
+    expect(report.warnings).toEqual([
+      'motion "m2.motion3.json" curve "ParamA" has invalid segments; skipped',
+      'motion "m2.motion3.json" curve "ParamA" has invalid segments; skipped',
+    ]);
+    expect(data.clips.find((/** @type {any} */ c) => c.group === 'Walk').curves).toHaveLength(1);
+  });
+
+  it('warns when Cubism glue blend-shape targets are skipped', () => {
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildRichMoc({
+        mutate: (fields, counts) => {
+          counts[34] = 1;
+          fields['glueTarget.glue'] = [0];
+          fields['glueTarget.firstBinding'] = [0];
+          fields['glueTarget.bindingCount'] = [1];
+        },
+      }),
+      model3: richModel3(),
+      model3Name: 'model.model3.json',
+      files: richFiles(),
+    });
+    const { report } = convertModel(dir, 'model.model3.json');
+    expect(report.warnings).toEqual([
+      '1 glue blend-shape binding(s) were skipped (not supported by the P2L runtime)',
+    ]);
+  });
+
+  it('loads the rich converted rig in the bundled runtime', async () => {
+    const dir = fresh();
+    writePackage(dir, {
+      // Make every rich-fixture mesh visible so the runtime returns real opacity values.
+      moc: buildRichMoc({
+        mutate: (fields) => {
+          fields['part.initiallyVisible'][1] = 1;
+          fields['mesh.visible'][1] = 1;
+          fields['mesh.enabled'][2] = 1;
+        },
+      }),
+      // The fixture pose hides every part once the runtime applies it, so leave it out here.
+      model3: richModel3({ FileReferences: { Pose: undefined } }),
+      model3Name: 'model.model3.json',
+      files: richFiles(),
+    });
+    const { bytes } = convertModel(dir, 'model.model3.json');
+    const opacities = await evalMeshOpacities(new Uint8Array(bytes), [
+      { ParamA: 0.5, ParamB: 1.25, ParamC: 0.25, ParamD: 0, ParamAngleX: -5, ParamEyeLOpen: 1 },
+      { ParamA: 0, ParamB: 0, ParamC: 0, ParamD: 1, ParamAngleX: 30, ParamEyeLOpen: 0 },
+    ]);
+    expect(opacities).toEqual([
+      { face: 1, neck: 0.333, topwear: 0.667 },
+      { face: 1, neck: 0.5, topwear: 1 },
+    ]);
+  });
+
   it('rejects bad keyform counts, point counts and parent cycles', () => {
     const base = (/** @type {any} */ fields, /** @type {Record<number, number>} */ counts) =>
       buildMoc({ counts, fields });
@@ -1238,5 +1372,294 @@ describe('convertModel', () => {
     expect(
       chunksOf(convertModel(unknown, 'model.model3.json').bytes).map((c) => c.tag)
     ).not.toContain('POSE');
+  });
+  it('ignores unvalidated blend-shape counts on moc3 v1-v3', () => {
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildTinyMoc({ version: 3, mutate: (_f, c) => (c[25] = 2_147_483_647) }),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    expect(convertModel(dir, 'model.model3.json').report.version).toBe(3);
+  });
+
+  it('caps and deduplicates texture pages', () => {
+    const repeated = writeRich({
+      model3: richModel3({ FileReferences: { Textures: ['tex.png', 'tex.png'] } }),
+    });
+    expect(convertModel(repeated, 'model.model3.json').report.counts.textures).toBe(2);
+    const many = writeRich({
+      model3: richModel3({ FileReferences: { Textures: new Array(65).fill('tex.png') } }),
+    });
+    expect(() => convertModel(many, 'model.model3.json')).toThrow(/too many textures/);
+    const budget = textureByteBudget(10);
+    budget(6);
+    expect(() => budget(5)).toThrow(/textures are too large .* 10/);
+  });
+
+  it('treats a mesh without a part as unparented', () => {
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildRichMoc({ mutate: (f) => (f['mesh.part'][0] = -1) }),
+      model3: richModel3(),
+      model3Name: 'model.model3.json',
+      files: richFiles(),
+    });
+    expect(convertModel(dir, 'model.model3.json').report.counts.meshes).toBe(3);
+  });
+
+  it('rejects out-of-range moc3 pool indexes and counts', () => {
+    /** @type {(mutate: (f: Record<string, any>, c: Record<number, number>) => void) => () => any} */
+    const rich = (mutate) => {
+      const dir = fresh();
+      writePackage(dir, {
+        moc: buildRichMoc({ mutate }),
+        model3: richModel3(),
+        model3Name: 'model.model3.json',
+        files: richFiles(),
+      });
+      return () => convertModel(dir, 'model.model3.json');
+    };
+    /** @type {[(f: Record<string, any>, c: Record<number, number>) => void, RegExp][]} */
+    const cases = [
+      [(f) => (f['mesh.vertexCount'][0] = 5_000_000), /mesh 0 uvs is out of range/],
+      [(f) => (f['mesh.firstUv'][0] = -1), /mesh 0 uvs is out of range/],
+      [(f) => (f['mesh.vertexCount'][0] = -1), /mesh 0 uvs is out of range/],
+      [(f) => (f['mesh.triangleIndexCount'][0] = 100), /mesh 0 indices is out of range/],
+      [(f) => (f['mesh.firstKeyform'][0] = 7), /mesh 0 keyforms is out of range/],
+      [(f) => (f['meshKeyform.firstPosition'][1] = 99_999), /mesh 0 positions is out of range/],
+      [
+        (f) => (f['meshKeyform.firstPosition'][14] = 99_999),
+        /mesh 0 blend shape positions is out of range/,
+      ],
+      [
+        (f) => (f['bsKeyformBinding.firstKeyform'][2] = 15),
+        /mesh 0 blend shape keyforms is out of range/,
+      ],
+      [(f) => (f['warp.firstKeyform'][0] = 14), /warp 0 keyforms is out of range/],
+      [
+        (f) => {
+          f['warp.columns'][0] = -1;
+          f['warp.pointCount'][0] = 0;
+        },
+        /warp 0: point count 0 != \(-1\+1\)\*\(1\+1\)/,
+      ],
+      [(f) => (f['warpKeyform.firstPosition'][0] = 99_999), /warp 0 positions is out of range/],
+      [
+        (f) => (f['bsKeyformBinding.firstKeyform'][0] = 14),
+        /warp 0 blend shape keyforms is out of range/,
+      ],
+      [
+        (f) => (f['warpKeyform.firstPosition'][14] = 99_999),
+        /warp 0 blend shape positions is out of range/,
+      ],
+      [(f) => (f['rotation.firstKeyform'][0] = 7), /rotation 1 keyforms is out of range/],
+      [
+        (f) => (f['bsKeyformBinding.firstKeyform'][1] = 6),
+        /rotation 1 blend shape keyforms is out of range/,
+      ],
+      [(f) => (f['part.keyformCount'][0] = 2), /part 0: keyform count 2 != band 1/],
+      [(f) => (f['part.firstKeyform'][1] = 8), /part 1 keyforms is out of range/],
+      [
+        (f) => (f['bsKeyformBinding.firstKeyform'][3] = 6),
+        /part 1 blend shape keyforms is out of range/,
+      ],
+      [(f) => (f['glue.keyformCount'][0] = 3), /glue 0: keyform count 3 != band 4/],
+      [(f) => (f['glue.firstKeyform'][0] = 3), /glue 0 keyforms is out of range/],
+      [
+        (f) => {
+          f['glue.firstInfo'][0] = 1;
+          f['glue.infoCount'][0] = 2;
+        },
+        /glue 0 info is out of range/,
+      ],
+      [
+        (f) => {
+          f['parameter.firstBinding'][0] = 5;
+          f['parameter.bindingCount'][0] = 1;
+        },
+        /parameter 0 bindings is out of range/,
+      ],
+      [
+        (f) => {
+          f['parameter.firstBlendShapeBinding'][3] = 5;
+          f['parameter.blendShapeBindingCount'][3] = 1;
+        },
+        /parameter 3 blend shape bindings is out of range/,
+      ],
+      [(f) => (f['bsBinding.firstKey'][0] = 6), /blend shape binding 0 keys is out of range/],
+      [
+        (f) => {
+          f['constraint.firstValue'][0] = 1;
+          f['constraint.valueCount'][0] = 2;
+        },
+        /constraint 0 values is out of range/,
+      ],
+      [
+        (f) => {
+          f['bsKeyformBinding.firstConstraintEntry'][0] = 1;
+          f['bsKeyformBinding.constraintEntryCount'][0] = 1;
+        },
+        /blend shape 0 constraints is out of range/,
+      ],
+      [
+        (f) => (f['bsKeyformBinding.binding'][0] = 9),
+        /blend shape keyform binding 0 is out of range/,
+      ],
+      [
+        (f) => (f['parameter.blendShapeBindingCount'][3] = 0),
+        /blend shape binding 0 has no owning parameter/,
+      ],
+      [(f) => (f['group.objectCount'][0] = 2_147_483_647), /group 0 objects is out of range/],
+      [(f) => (f['groupObject.nestedGroup'][1] = 0), /draw group cycle/],
+      [(f) => (f['groupObject.index'][0] = 9), /group 0 mesh is out of range/],
+      [(f) => (f['groupObject.nestedGroup'][1] = 9), /group 0 nested group is out of range/],
+      [(f) => (f['groupObject.index'][1] = 9), /group 0 part is out of range/],
+      [(f) => (f['deformer.parent'][0] = 9), /deformer 0 parent is out of range/],
+      [(f) => (f['deformer.part'][0] = 9), /deformer 0 part is out of range/],
+      [(f) => (f['mesh.deformer'][0] = 9), /mesh 0 deformer is out of range/],
+      [(f) => (f['mesh.part'][0] = 9), /mesh 0 part is out of range/],
+      [(f) => (f['mesh.maskCount'][0] = 3), /mesh 0 masks is out of range/],
+      [(f) => (f['maskEntries'][0] = 9), /mesh 0 mask is out of range/],
+      [(f) => (f['warpTarget.warp'][0] = 9), /warpTarget\.warp is out of range/],
+      [(f) => (f['warpTarget.bindingCount'][0] = 5), /warpTarget\.warp bindings is out of range/],
+      [(f) => (f['constraintIndex'][0] = 5), /blend shape 0 references a missing constraint/],
+      [(f) => (f['glue.meshA'][0] = 9), /glue 0 meshA is out of range/],
+      [(f) => (f['part.parent'][1] = 9), /part reference is out of range/],
+    ];
+    for (const [mutate, match] of cases) {
+      expect(rich(mutate), String(match)).toThrow(match);
+    }
+  });
+
+  it('rejects bad bands, unowned varying axes, and oversized keyform grids', () => {
+    /** @type {(mutate: (f: Record<string, any>, c: Record<number, number>) => void, opts?: any) => () => any} */
+    const tiny = (mutate, opts = {}) => {
+      const dir = fresh();
+      writePackage(dir, {
+        moc: buildTinyMoc({ ...opts, mutate }),
+        model3: { FileReferences: { Moc: 'model.moc3' } },
+      });
+      return () => convertModel(dir, 'model.model3.json');
+    };
+    expect(tiny((f) => (f['band.entryCount'] = [1]))).toThrow(/band 0 entries is out of range/);
+    expect(
+      tiny((f, c) => {
+        f['band.entryCount'] = [1];
+        f['bindingIndex'] = [5];
+        c[11] = 1;
+      })
+    ).toThrow(/band 0 binding 5 is out of range/);
+    /** @type {(f: Record<string, any>, c: Record<number, number>) => void} */
+    const oneBinding = (f, c) => {
+      f['band.entryCount'] = [1];
+      f['bindingIndex'] = [0];
+      f['binding.firstKey'] = [5];
+      f['binding.keyCount'] = [1];
+      f['parameter.firstBinding'] = [0, 0, 0];
+      f['parameter.bindingCount'] = [1, 0, 0];
+      c[11] = 1;
+      c[12] = 1;
+      c[13] = 1;
+      c[14] = 0;
+    };
+    expect(tiny(oneBinding)).toThrow(/binding 0 keys is out of range/);
+    expect(
+      tiny((f, c) => {
+        oneBinding(f, c);
+        f['binding.firstKey'] = [0];
+        f['binding.keyCount'] = [0];
+      })
+    ).toThrow(/binding 0 has no keys/);
+    expect(
+      tiny((f, c) => {
+        f['band.entryCount'] = [1];
+        f['bindingIndex'] = [0];
+        f['binding.firstKey'] = [0];
+        f['binding.keyCount'] = [2];
+        f['keys'] = [0, 1];
+        f['mesh.band'] = [0];
+        f['mesh.firstKeyform'] = [0];
+        f['mesh.keyformCount'] = [2];
+        f['meshKeyform.firstPosition'] = [0, 0];
+        f['meshKeyform.opacity'] = [0.5, 1];
+        f['meshKeyform.drawOrder'] = [100, 101];
+        c[9] = 2;
+        c[11] = 1;
+        c[12] = 1;
+        c[13] = 1;
+        c[14] = 2;
+      })
+    ).toThrow(/mesh 0: keyform count 2 != band 1/);
+    /** @type {'mesh' | 'part'} */
+    const where = 'part';
+    const hugeGrid = (/** @type {'mesh' | 'part'} */ mode) => {
+      /** @type {number[]} */
+      const keys = [];
+      for (let half = 0; half < 2; half++) {
+        for (let i = 0; i < 4097; i++) keys.push(-0.5 + i / 4096);
+      }
+      return tiny(
+        (f, c) => {
+          f['parameter.firstBinding'] = [0];
+          f['parameter.bindingCount'] = [2];
+          f['band.firstEntry'] = [0, 0];
+          f['band.entryCount'] = [0, 2];
+          f['bindingIndex'] = [0, 1];
+          f['binding.firstKey'] = [0, 4097];
+          f['binding.keyCount'] = [4097, 4097];
+          f['keys'] = keys;
+          f['part.band'] = [0, 1];
+          f['part.firstKeyform'] = [0, 1];
+          f['part.keyformCount'] = [1, 1];
+          f['partKeyform.drawOrder'] = [10, 11];
+          f['part.parent'] = [-1, -1];
+          f['part.enabled'] = [1, 1];
+          f['part.initiallyVisible'] = [1, 1];
+          if (mode === 'part') f['mesh.part'] = [1];
+          else f['mesh.band'] = [1];
+          c[11] = 2;
+          c[12] = 2;
+          c[13] = 2;
+          c[14] = 8194;
+        },
+        { paramNames: ['ParamX'], partNames: ['P0', 'P1'], paramDefs: [{ min: -2, max: 2 }] }
+      );
+    };
+    expect(hugeGrid(where)).toThrow(/gated keyform grid is too large/);
+    expect(hugeGrid('mesh')).toThrow(/mesh 0 keyform grid is too large/);
+    expect(
+      tiny((f, c) => {
+        const keys = Array.from({ length: 4097 }, (_, i) => i / 4096);
+        f['parameter.firstBinding'] = [0, 0, 0];
+        f['parameter.bindingCount'] = [1, 0, 0];
+        f['parameter.min'] = [0, 0, 0];
+        f['parameter.max'] = [1, 1, 1];
+        f['band.firstEntry'] = [0];
+        f['band.entryCount'] = [1];
+        f['bindingIndex'] = [0];
+        f['binding.firstKey'] = [0];
+        f['binding.keyCount'] = [4097];
+        f['keys'] = keys;
+        f['mesh.band'] = [0];
+        f['mesh.firstKeyform'] = [0];
+        f['mesh.keyformCount'] = [4097];
+        f['mesh.vertexCount'] = [2000];
+        f['mesh.firstUv'] = [0];
+        f['mesh.triangleIndexCount'] = [0];
+        f['meshKeyform.firstPosition'] = new Array(4097).fill(0);
+        f['meshKeyform.opacity'] = new Array(4097).fill(1);
+        f['meshKeyform.drawOrder'] = new Array(4097).fill(100);
+        f['uvs'] = new Array(4000).fill(0);
+        f['positions'] = new Array(4000).fill(0);
+        c[9] = 4097;
+        c[10] = 4000;
+        c[11] = 1;
+        c[12] = 1;
+        c[13] = 1;
+        c[14] = 4097;
+        c[15] = 4000;
+        c[16] = 0;
+      })
+    ).toThrow(/mesh 0 keyforms is too large/);
   });
 });

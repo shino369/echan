@@ -10,6 +10,7 @@ import {
   migrateLegacyConfigSafely,
   updateConfig,
 } from '../src/shared/config.js';
+import { BUILTIN_MODEL } from '../src/shared/models.js';
 import { isObject } from '../src/shared/motions.js';
 import { settingsPath } from '../src/shared/paths.js';
 import { saveJson } from '../src/shared/store.js';
@@ -17,7 +18,8 @@ import { saveJson } from '../src/shared/store.js';
 /**
  * @typedef {{ name: string, ok: boolean, detail: string, fix?: string, required?: boolean }} Check
  * @typedef {{
- *   root: string, installFile: string, modelDir: string, modelError?: string, configFile?: string,
+ *   root: string, installFile: string, modelDir: string, modelName?: string,
+ *   modelOverride?: boolean, modelError?: string, configFile?: string,
  *   stateFile?: string, voiceConfig?: string, nodeVersion?: string,
  *   has?: (cmd: string, flag?: string) => boolean, resolve?: (id: string) => string,
  *   speech?: () => string, stopDaemon?: () => Promise<boolean>,
@@ -110,6 +112,17 @@ export async function setup(options) {
   }
   const speech = (options.speech ?? (() => 'speech'))();
   const speechFound = path.isAbsolute(speech) ? existsSync(speech) : has(speech, '--version');
+  const modelName = options.modelName ?? BUILTIN_MODEL;
+  const modelOk = !options.modelError && existsSync(path.join(options.modelDir, 'rig.p2lrt'));
+  /** @type {string} */
+  let modelFix;
+  if (options.modelError) modelFix = 'echan model <name> (lists installed models)';
+  else if (options.modelOverride)
+    modelFix = `unset ECHAN_MODEL, or import into that folder (echan import <model> --out ${options.modelDir})`;
+  else if (modelName === BUILTIN_MODEL)
+    modelFix = 'echan fetch (downloads the built-in E-chan model)';
+  else
+    modelFix = `echan model echan, or re-import "${modelName}" (echan import <model> --name ${modelName})`;
   /** @type {Check[]} */
   const checks = [
     {
@@ -128,11 +141,9 @@ export async function setup(options) {
     },
     {
       name: 'avatar model',
-      ok: !options.modelError && existsSync(path.join(options.modelDir, 'rig.p2lrt')),
+      ok: modelOk,
       detail: options.modelError ?? options.modelDir,
-      fix: options.modelError
-        ? 'echan model <name> (lists installed models)'
-        : 'node cli/echan.js import <Echan.html> --model3 <layout.model3.json>',
+      fix: modelFix,
     },
     {
       name: 'voice engine (speech.cpp)',

@@ -47,8 +47,10 @@ pnpm check
    trilingual READMEs (`README.md`, `README.ja.md`, `README.zh-TW.md`) untouched unless updating all
    three together.
 6. **Never commit models, personal voice configs, logs, or secrets.** `src/voice/config.json`,
-   exported model files (`*.p2lrt`, `*.wasm`, `*.moc3`), `auth.token`, `.env*`, `*.key`, and `*.pem`
-   must stay untracked.
+   exported model files (`*.p2lrt`, `*.moc3`), `auth.token`, `.env*`, `*.key`, and `*.pem` must
+   stay untracked. The one vendored exception is the bundled MIT PSD2Live web runtime under
+   `src/tools/cubism/runtime/` (`p2l.js`, `p2l_runtime.wasm`; provenance and license in
+   `LICENSE.txt`), so other `*.wasm` files stay untracked.
 
 ## Quality Gate
 

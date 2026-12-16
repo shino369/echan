@@ -18,14 +18,9 @@ function io(over = {}) {
   const dir = fresh();
   const ctx = { env: { ECHAN_HOME: dir } };
   const configFile = path.join(dir, 'config.json');
-  // The running app saves the model it loaded, like the real /v1/model handler does.
-  const request = vi.fn(async (/** @type {any} */ o) => {
-    if (o.path === '/v1/model') {
-      const prev = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {};
-      writeFileSync(configFile, JSON.stringify({ ...prev, model: o.json.name }));
-    }
-    return { status: 200, json: { ok: true } };
-  });
+  // The running app handles /v1/model itself (loads the model and saves config.json); the fake
+  // only answers, so a CLI that wrongly writes config.json itself is caught.
+  const request = vi.fn(async () => ({ status: 200, json: { ok: true } }));
   const t = captureIo({ env: { ECHAN_HOME: dir }, settingsFile: configFile, request, ...over });
   return {
     ...t,
@@ -68,16 +63,12 @@ describe('echan model', () => {
     expect(t2.out).toContain('  mine  models/avatars/mine');
   });
 
-  it('switches the model in config.json and asks a running app to reload', async () => {
+  it('asks a running app to reload and leaves config.json to it', async () => {
     const t = io();
     makeModel(path.join(t.models, 'kaguya'));
     writeFileSync(t.configFile, JSON.stringify({ avatar: true, tts: { voice: 'echan' } }));
     expect(await main(['model', 'kaguya'], t.deps)).toBe(0);
-    expect(t.json()).toEqual({
-      avatar: true,
-      tts: { voice: 'echan' },
-      model: 'kaguya',
-    });
+    expect(t.json()).toEqual({ avatar: true, tts: { voice: 'echan' } });
     expect(t.request).toHaveBeenCalledWith(
       expect.objectContaining({ path: '/v1/model', method: 'POST', json: { name: 'kaguya' } })
     );
@@ -144,7 +135,7 @@ describe('echan import into the models folder', () => {
       outDir: path.join(t.models, '大肥鱼'),
       force: false,
     });
-    expect(t.json()).toEqual({ model: '大肥鱼' });
+    expect(existsSync(t.configFile)).toBe(false);
     expect(t.request).toHaveBeenCalledWith(
       expect.objectContaining({ path: '/v1/model', method: 'POST', json: { name: '大肥鱼' } })
     );
@@ -160,7 +151,7 @@ describe('echan import into the models folder', () => {
     expect(t.deps.importModel).toHaveBeenCalledWith(
       expect.objectContaining({ outDir: path.join(t.models, 'my model') })
     );
-    expect(t.json().model).toBe('my model');
+    expect(existsSync(t.configFile)).toBe(false);
 
     const folder = fresh();
     writeFileSync(path.join(folder, 'zundamon.model3.json'), '{}');
@@ -187,7 +178,7 @@ describe('echan import into the models folder', () => {
       model3Path: undefined,
       force: false,
     });
-    expect(t.json().model).toBe('Echan');
+    expect(existsSync(t.configFile)).toBe(false);
     expect(t.out[0]).toMatch(/clips \(no clip names; pass --model3\)$/);
     expect(t.out[1]).toBe('Active model: Echan');
 
@@ -196,7 +187,7 @@ describe('echan import into the models folder', () => {
     expect(htm.deps.importViewer).toHaveBeenCalledWith(
       expect.objectContaining({ htmlPath: 'Viewer.HTM', outDir: path.join(htm.models, 'Viewer') })
     );
-    expect(htm.json().model).toBe('Viewer');
+    expect(existsSync(htm.configFile)).toBe(false);
   });
 
   it('keeps --out as a direct write without changing the active model', async () => {
