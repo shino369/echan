@@ -1,9 +1,10 @@
 // Imports a standard Live2D Cubism model folder (model3.json + .moc3 + companions) into a model
 // folder echan can play: converts the package to P2LRT with the bundled MIT PSD2Live runtime, then
 // writes the runtime, the rig, rig.json and a minimal web_ui.json.
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { publishModelDir } from './import-files.js';
 import { inventoryRig } from './import-viewer.js';
 import { convertModel } from './cubism/convert.js';
 
@@ -25,8 +26,16 @@ export function locateModel3(modelPath) {
       model3Name: path.basename(modelPath),
     };
   }
+  /** @param {string} file */
+  const isFile = (file) => {
+    try {
+      return statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
   const hits = readdirSync(modelPath).filter(
-    (f) => f.toLowerCase().endsWith('.model3.json') && statSync(path.join(modelPath, f)).isFile()
+    (f) => f.toLowerCase().endsWith('.model3.json') && isFile(path.join(modelPath, f))
   );
   if (hits.length === 0) {
     throw new Error(
@@ -49,10 +58,16 @@ export function locateModel3(modelPath) {
  * @returns {Record<string, string>}
  */
 export function clipAliasesFromClips(clips) {
-  /** @type {Record<string, string>} */
-  const aliases = {};
-  for (const clip of clips) if (clip.group && !aliases[clip.group]) aliases[clip.group] = clip.id;
-  return aliases;
+  /** @type {[string, string][]} */
+  const entries = [];
+  /** @type {Set<string>} */
+  const seen = new Set();
+  for (const clip of clips) {
+    if (!clip.group || seen.has(clip.group)) continue;
+    seen.add(clip.group);
+    entries.push([clip.group, clip.id]);
+  }
+  return Object.fromEntries(entries);
 }
 
 /**
@@ -83,7 +98,6 @@ export async function importModel({
     clipAliases: clipAliasesFromClips(converted.data.clips),
   };
   const webUi = { title: path.basename(modelDir), sliders: {} };
-  mkdirSync(outDir, { recursive: true });
   /** @type {[string, string | Buffer][]} */
   const files = [
     ['p2l.js', p2lSource],
@@ -92,7 +106,7 @@ export async function importModel({
     ['web_ui.json', JSON.stringify(webUi, null, 2) + '\n'],
     ['rig.json', JSON.stringify(rigJson, null, 2) + '\n'],
   ];
-  for (const [name, data] of files) writeFileSync(path.join(outDir, name), data);
+  publishModelDir(outDir, files);
   return {
     outDir,
     files: files.map(([name]) => name),

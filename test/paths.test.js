@@ -10,7 +10,9 @@ import {
   ensureAuthToken,
   modelDir,
   modelsDir,
+  normPath,
   readAuthToken,
+  samePath,
   socketPath,
   statePath,
   userMotionsPath,
@@ -74,6 +76,16 @@ describe('socketPath', () => {
 
   it('defaults to the running process', () => {
     expect(socketPath()).toMatch(/echan/);
+  });
+});
+
+describe('samePath', () => {
+  it('compares resolved paths case-insensitively on Windows only', () => {
+    expect(samePath('C:/Data/Models/A', 'c:\\data\\models\\a', 'win32')).toBe(true);
+    expect(samePath('/Data/Models/A', '/data/models/a', 'linux')).toBe(false);
+    expect(samePath('/a/b/../c', '/a/c', 'linux')).toBe(true);
+    expect(normPath('C:/A/b', 'win32')).toBe(path.win32.resolve('C:/A/b').toLowerCase());
+    expect(normPath('C:/A/b', 'linux')).toBe(path.posix.resolve('C:/A/b'));
   });
 });
 

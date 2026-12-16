@@ -204,4 +204,63 @@ describe('own voices', () => {
       { name: 'lib', summary: 'your voice (models/voices/lib.voice.gguf)', active: true },
     ]);
   });
+
+  it('does not let a wrong-codec voices/ file hide a matching models/voices file', () => {
+    const config = {
+      model: 'irodori-tts-v5',
+      engine: 'irodori',
+      irodori: { steps: 40 },
+      voice: 'mine',
+      voiceFile: '/v/models/voices/mine.voice.gguf',
+    };
+    const codecs = /** @type {Record<string, string>} */ ({
+      'voices/mine.voice.gguf': 'drama',
+      'models/voices/mine.voice.gguf': 'irodori',
+    });
+    const { voices } = voiceChoices({
+      config,
+      catalog: null,
+      voiceDir: '/v',
+      exists: () => false,
+      voiceFiles: () => ['mine.voice.gguf'],
+      userVoicesDir: '/v/models/voices',
+      userVoiceFiles: () => ['mine.voice.gguf'],
+      codecOf: (f) => codecs[f.replaceAll('\\', '/').replace(/^.*\/v\//, '')] ?? null,
+    });
+    expect(voices).toEqual([
+      { name: 'mine', summary: 'your voice (models/voices/mine.voice.gguf)', active: true },
+    ]);
+  });
+
+  it('skips preset-name collisions case-insensitively and checks the active preset path', () => {
+    const config = {
+      model: 'irodori-tts-v5',
+      engine: 'irodori',
+      irodori: { steps: 40 },
+      voice: 'echan',
+      voiceFile: '/v/voices/mine.voice.gguf',
+    };
+    const codecs = /** @type {Record<string, string>} */ ({
+      'echan-irodori.voice.gguf': 'irodori',
+      'Echan.voice.gguf': 'irodori',
+      'Echan-calm.voice.gguf': 'irodori',
+      'mine.voice.gguf': 'irodori',
+      'lib.voice.gguf': 'irodori',
+    });
+    const { voices } = voiceChoices({
+      config,
+      catalog: null,
+      voiceDir: '/v',
+      exists: (f) => f.endsWith('echan-irodori.voice.gguf'),
+      voiceFiles: () => ['echan-irodori.voice.gguf', 'Echan.voice.gguf', 'mine.voice.gguf'],
+      userVoicesDir: '/v/models/voices',
+      userVoiceFiles: () => ['Echan.voice.gguf', 'lib.voice.gguf', 'Echan-calm.voice.gguf'],
+      codecOf: (f) => codecs[path.basename(f)] ?? null,
+    });
+    expect(voices).toEqual([
+      { name: 'echan', summary: expect.any(String), active: false },
+      { name: 'mine', summary: 'your voice (voices/mine.voice.gguf)', active: true },
+      { name: 'lib', summary: 'your voice (models/voices/lib.voice.gguf)', active: false },
+    ]);
+  });
 });

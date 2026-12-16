@@ -53,12 +53,17 @@ overrides it for one launch. Imported voice files live beside them in
 
 `echan import` writes a library folder from either a live2d-from-image single-file viewer
 (`echan import <viewer.html> [--model3 <model3.json>]`) or a standard Live2D Cubism package
-(`echan import <folder | model3.json>`), and checks the wasm and `P2LRT` magic bytes. The folder
-name is the source's name (`Echan.html` → `Echan`, the single `.model3.json` stem for a folder,
-else the folder name) cleaned of path-forbidden characters, or `--name <name>`; `echan` is
-reserved for the built-in model. After importing, `echan import` selects the new model in
-`config.json` and asks a running app to reload it; `--out <dir>` writes straight to a folder
-without changing the selection.
+(`echan import <folder | model3.json>`). For a viewer only its `WEB_UI` JSON and `P2LRT` rig bytes
+are read (up to 256 MB of HTML); the viewer's own JavaScript and WASM are never executed or copied
+— the bundled runtime is written and validates the rig. Files are staged in a private sibling
+folder and moved into place file by file: an existing folder keeps unrelated files, generated
+files are overwritten with a backup restored if the import fails, and a new folder appears
+atomically, so a failed import leaves no partial model folder. Folder files are owner-only
+(0700/0600). The folder name is the source's name (`Echan.html` → `Echan`,
+the single `.model3.json` stem for a folder, else the folder name) cleaned of path-forbidden
+characters and Windows reserved device names, or `--name <name>`; `echan` is reserved for the
+built-in model. After importing, `echan import` selects the new model in `config.json` and asks a
+running app to reload it; `--out <dir>` writes straight to a folder without changing the selection.
 
 `echan model` lists the installed runnable models (a folder needs `p2l.js`, `p2l_runtime.wasm`,
 `rig.json`, and `rig.p2lrt`) with the active one marked; `echan model <name>` saves the choice in
@@ -85,12 +90,21 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   sources), `pose3.json` → `POSE`, `userdata3.json` → `UDAT`, `HitAreas` → `HITA` (fallback:
   face mesh → `HitAreaHead`; topwear, else neck, else bottomwear → `HitAreaBody`), `cdi3.json` names.
 - Referenced files must resolve inside the model folder (absolute paths, `..`, symlinks, and
-  non-files are refused) with size caps (8 MB JSON, 64 MB texture, 256 MB moc3). The moc3 pool
-  ranges the converter reads are bounds-checked before looping or allocating (bands, keyforms,
-  geometry, masks, draw groups, blend-shape targets, and object references), and keyform geometry
-  is capped like the runtime (2^24 grid cells, 2^22 points per object, 2^25 per model). Malformed optional
-  companions are skipped with a warning on stderr; motion curves with invalid segments are skipped
-  with a warning too.
+  non-files are refused) with size caps (8 MB JSON, 64 MB texture, 256 MB moc3; optional companion
+  JSON reads at most 256 files and 64 MB in total, textures at most 64 pages and 192 MB of distinct
+  page files). `.moc3` counts are non-negative and parsed field arrays are capped at 512 MB. The
+  moc3 pool ranges the converter reads are bounds-checked before looping or allocating (bands,
+  keyforms, geometry, masks, draw groups, blend-shape targets, constraints, and object references),
+  keyform counts, triangle indices, deformer kinds/band indexes and blend-shape base keys are
+  checked, and keyform geometry is capped like the runtime (2^24 grid cells per object, 2^23 gated
+  grid cells for the model, 2^22 points per object, 2^25 per model, 2^22 copied records, 2^20
+  color-table entries, 2^25 triangle indices). Duplicate `(parameter, keys)` gate axes are folded
+  together, each ancestor part's guard-axis work is charged once per band against a 2^20-step cap,
+  draw groups must form one tree of bounded depth and size, and deformer/part chains are iterative
+  and depth-capped (1024). Malformed
+  optional companions (including null or non-string entries) are skipped with a warning on
+  stderr; motion curves with invalid segments and physics outputs with invalid vertex indexes are
+  skipped with a warning too. A physics output needs an in-range `VertexIndex`.
 - Clip ids are the motion group name (`Idle`) or `Group#index` (`Idle#0`); an empty motion group
   (`""`, common in VTube Studio exports) names each clip from its motion file stem
   (`mtnBody_angry`, duplicate stems suffixed `#1`). Ids stay unique across named groups and file
@@ -98,13 +112,20 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   `echan clip Idle` works; unnamed groups have no alias and play by id. Expressions keep the
   PSD2Live id convention (file stem, `layout.smile.exp3.json` → `smile`).
 - Inactivity: when a band binding value leaves its key range, Cubism hides that mesh or deformer
-  (and its descendants). The converter adds guard keys at the Cubism thresholds
-  `f32(first - 10^-decimals)` and `f32(last + 10^-decimals)` with opacity or glue intensity 0
-  (plus an active key within the runtime's 0.001 key snap), and folds ancestor part bands into mesh
-  opacity, so the runtime hides them too with the transition kept within 0.001.
-- `importModel` writes `p2l.js` and `p2l_runtime.wasm` from the bundled MIT runtime
-  (`src/tools/cubism/runtime/`, license in `LICENSE.txt`), `rig.p2lrt`, `rig.json` (from
-  `inventoryRig`), and a minimal `web_ui.json`.
+  (and its descendants). The converter adds guard keys around the Cubism thresholds
+  `f32(first - 10^-decimals)` and `f32(last + 10^-decimals)` with opacity or glue intensity 0,
+  stepped in float32 ULP space so every guard key is strictly ordered and at least the runtime's
+  0.001 key snap away from its neighbour (the runtime checks the lower key first); a cutoff that
+  lands within 0.001 of the last key moves that authored key down a few ULPs so the cutoff key is
+  reachable, and a cutoff that rounds to the last key gets a guard just above it. When the
+  tolerance is finer than the 0.001 snap (decimals ≥ 4), a single-key axis is centred on the
+  reachable cutoff key with a guard below it, and a multi-key axis keeps its authored keys with a
+  guard placed one snap above the last key. Ancestor part bands are folded into mesh opacity, so
+  the runtime hides objects with the transition kept within 0.001.
+- `importModel` and `importViewer` write `p2l.js` and `p2l_runtime.wasm` from the bundled MIT
+  runtime (`src/tools/cubism/runtime/`, license in `LICENSE.txt`), `rig.p2lrt`, `rig.json` (from
+  `inventoryRig`), and `web_ui.json` (`importViewer` keeps the viewer's; `importModel` writes a
+  minimal one).
 - Known limits: moc3 v6 offscreen render groups/composites are not mapped (drawn as nested part
   groups); a blend shape with several constraints uses P2L's product of limit weights rather than
   Cubism's minimum (DeepSeek, Kaguya, Teto and Zundamon have such shapes; differences appear only
@@ -128,10 +149,14 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   via the **Follow cursor** menu item).
 - Single instance (`requestSingleInstanceLock`). Window position, scale, outfit, look mode, and the
   menu switches persist in `state.json` in the data folder.
-- Switching the model (`Model` menu, `echan model <name>`, `POST /v1/model`) updates `config.json`,
-  points the `echan:` protocol at the new folder, rejects in-flight renderer requests, and reloads
-  the window, waiting for its `avatar:ready` (20 s timeout). The tray **Import** submenu runs
-  `echan import` / `echan voice import --use` as a child process after a native file dialog.
+- Switching the model (`Model` menu, `echan model <name>`, `POST /v1/model`) points the `echan:`
+  protocol at the new folder atomically with the active folder, rejects in-flight renderer
+  requests, and reloads the window, waiting for that load's `avatar:ready` (20 s timeout; a
+  main-frame `did-fail-load`, renderer crash, or window close settles the load at once, and a new
+  load supersedes earlier waiters). `config.json` is written only after the new model loads; on
+  failure the previous folder and window are restored without touching `config.json` (rollback
+  failures are logged). The tray **Import** submenu runs `echan import` / `echan voice import
+--use` as a child process after a native file dialog (paths are passed after `--`).
 - Assets load over a custom `echan:` protocol; the control server is §4.1.
 
 ### 3.2 Renderer (`src/renderer/`)
@@ -186,8 +211,9 @@ Routes: `GET /v1/health`, `/v1/rig`, `/v1/state`, `/v1/cues`, `/v1/snapshot?scal
 `POST /v1/command`, `/v1/chunk`, `/v1/model`, `/v1/audio`, `/v1/quit`.
 
 `POST /v1/model` takes `{"name":"<model>"}` (an empty `{}` uses the model named in `config.json`),
-saves it in `config.json`, reloads the window, and answers
-`{"ok":true,"model":"<name>","dir":"<folder>"}`; an unknown or invalid name is a 400 with a `fix`.
+loads the new model in the window first, and only then saves it in `config.json`, answering
+`{"ok":true,"model":"<name>","dir":"<folder>"}`; a failed load restores the previous model and
+leaves `config.json` unchanged, and an unknown or invalid name is a 400 with a `fix`.
 `/v1/health` reports `model` (the active folder) and `modelName` (its library name, or `null` for
 an `ECHAN_MODEL` folder outside the library).
 

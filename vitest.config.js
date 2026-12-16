@@ -16,6 +16,7 @@ export default defineConfig({
         'src/voice/hook.js',
         'hooks/**/*.js',
         'install/**/*.js',
+        'src/main/folders.js',
         'src/main/readiness.js',
         'src/main/server.js',
         'src/main/relay.js',

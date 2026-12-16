@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, test, vi } from 'vitest';
-import { DEFAULTS, loadConfig } from '../../src/voice/config.js';
+import { DEFAULTS, OWN_VOICE_NAME, loadConfig } from '../../src/voice/config.js';
 import {
   applyAsrConfig,
   applyModelConfig,
@@ -735,6 +735,30 @@ describe('pickArgs', () => {
   });
 });
 
+describe('OWN_VOICE_NAME', () => {
+  test('accepts folder-safe names and rejects flag-like or special-character ones', () => {
+    for (const name of ['mine', 'my voice', 'わたし', 'a.b', 'echan-custom']) {
+      expect(OWN_VOICE_NAME.test(name), name).toBe(true);
+    }
+    for (const name of [
+      '-x',
+      '=x',
+      'a=b',
+      '.hidden',
+      'x.',
+      'x ',
+      ' x',
+      'a/b',
+      'a\\b',
+      'a:b',
+      'a\u0001b',
+      'x'.repeat(81),
+    ]) {
+      expect(OWN_VOICE_NAME.test(name), name).toBe(false);
+    }
+  });
+});
+
 describe('parseImportArgs', () => {
   test('should parse audio path, transcript, loudness, and --use flags', () => {
     expect(
@@ -784,6 +808,24 @@ describe('parseImportArgs', () => {
       /not both/
     );
     expect(() => parseImportArgs(['a.wav', '--name', 'bad/name'])).toThrow(/invalid voice name/);
+  });
+
+  test('should accept a leading-dash path after -- and reject preset-name collisions', () => {
+    expect(parseImportArgs(['--use', '--', '-clip.wav'])).toMatchObject({
+      audioPath: '-clip.wav',
+      use: true,
+      name: 'clip',
+    });
+    expect(() => parseImportArgs(['--', '-a.wav', '-b.wav'])).toThrow(/unexpected argument/);
+    expect(() => parseImportArgs(['a.wav', '--name', 'Echan'])).toThrow(
+      /matches the built-in preset "echan"[\s\S]*Fix:/
+    );
+    expect(() => parseImportArgs(['a.wav', '--name', 'echan-calm'])).toThrow(/built-in preset/);
+    expect(parseImportArgs(['Echan.wav']).name).toBe('Echan-custom');
+    expect(() => parseImportArgs(['a.wav', '--name', 'x'.repeat(81)])).toThrow(
+      /invalid voice name/
+    );
+    expect(parseImportArgs([`${'y'.repeat(90)}.wav`]).name).toBe('y'.repeat(80));
   });
 });
 
@@ -912,6 +954,10 @@ describe('parseModelOptions', () => {
     expect(() => parseModelOptions(['--model', '--device'])).toThrow(/--model requires/);
     expect(() => parseModelOptions(['--device'])).toThrow(/--device requires/);
     expect(() => parseModelOptions(['--device', '--steps', '16'])).toThrow(/--device requires/);
+    expect(() => parseModelOptions(['--model=-x'])).toThrow(/--model requires/);
+    expect(() => parseModelOptions(['--device=-x'])).toThrow(/--device requires/);
+    expect(() => parseModelOptions(['--model=a\u0001b'])).toThrow(/control characters/);
+    expect(() => parseModelOptions(['--device=a\nb'])).toThrow(/control characters/);
     expect(() => parseModelOptions(['--steps'])).toThrow(/--steps requires/);
     expect(() => parseModelOptions(['--steps', '0'])).toThrow(/positive integer/);
     expect(() => parseModelOptions(['--steps=abc'])).toThrow(/positive integer/);
@@ -1128,6 +1174,36 @@ describe('applyVoicePreset', () => {
     expect(fake.writeFileSync).not.toHaveBeenCalled();
   });
 
+  test('should skip a wrong-codec voices/ file and pick the matching models/voices file', () => {
+    const fake = files({ tts: { model: 'irodori-tts-v5', voice: 'echan' } });
+    const voicesFile = path.join('/plug', 'voices', 'mine.voice.gguf');
+    const libraryFile = path.join('/data/models/voices', 'mine.voice.gguf');
+    fake.existsSync = vi.fn((/** @type {string} */ f) => f === voicesFile || f === libraryFile);
+    expect(
+      applyVoicePreset('/plug', 'mine', {
+        fs: fake,
+        configFile: '/data/config.json',
+        userVoicesDir: '/data/models/voices',
+        codecOf: (f) => (f === libraryFile ? 'irodori' : 'drama'),
+      })
+    ).toEqual({ voice: 'mine', customVoiceFile: null });
+    expect(JSON.parse(fake.written).tts.voiceFile).toBe(libraryFile.replaceAll('\\', '/'));
+  });
+
+  test('should refuse when both own voice files are for another engine', () => {
+    const fake = files({ tts: { model: 'irodori-tts-v5', voice: 'echan' } });
+    fake.existsSync = vi.fn(() => true);
+    expect(() =>
+      applyVoicePreset('/plug', 'mine', {
+        fs: fake,
+        configFile: '/data/config.json',
+        userVoicesDir: '/data/models/voices',
+        codecOf: () => 'drama',
+      })
+    ).toThrow(/voice "mine" is for drama, not the current irodori engine/);
+    expect(fake.writeFileSync).not.toHaveBeenCalled();
+  });
+
   test('should rethrow a config.json it cannot read', () => {
     const fake = files({});
     fake.readFileSync.mockImplementation(() => {
@@ -1291,6 +1367,24 @@ describe('voicePresetLines', () => {
   test('should list no own voices when the folders are empty or unreadable', () => {
     const lines = voicePresetLines(config, { voiceDir: path.join(fresh(), 'missing') });
     expect(lines.some((l) => l.startsWith('own voices'))).toBe(false);
+  });
+
+  test('should skip preset-name collisions and malformed own voice names', () => {
+    const lines = voicePresetLines(
+      { ...config, engine: 'irodori', voice: 'echan' },
+      {
+        voiceDir: '/plug',
+        userVoicesDir: '/data/models/voices',
+        readdir: (d) =>
+          d.replaceAll('\\', '/') === '/plug/voices'
+            ? ['Echan.voice.gguf', 'echan-irodori.voice.gguf', '-bad.voice.gguf']
+            : ['Echan-calm.voice.gguf', 'ok.voice.gguf'],
+        codecOf: () => 'irodori',
+      }
+    );
+    const own = lines.slice(lines.indexOf('own voices (pass to `voice.js voice <name>`):'));
+    expect(own).toHaveLength(2);
+    expect(own[1]).toMatch(/^ {2}ok +your voice \(models\/voices\/ok\.voice\.gguf\)$/);
   });
 });
 

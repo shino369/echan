@@ -305,7 +305,7 @@ describe('echan setup', () => {
     expect(await main(['setup'], t.deps)).toBe(0);
     const line = t.out.find((l) => l.startsWith('✗ avatar model:'));
     expect(line).toContain('invalid model name in config.json: "../x"');
-    expect(line).toContain('  Fix: echan model <name> (lists installed models)');
+    expect(line).toContain('  Fix: echan model (lists installed models), then echan model <name>');
   });
 
   it('checks the ECHAN_MODEL folder when set', async () => {

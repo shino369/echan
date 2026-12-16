@@ -22,6 +22,7 @@ import {
   modelDir,
   modelsDir,
   readAuthToken,
+  samePath,
   settingsPath,
   socketPath,
 } from '../src/shared/paths.js';
@@ -217,9 +218,10 @@ export async function toCommand(name, args, readStdin) {
 
 /**
  * One request to the app, or with `daemon` to the background daemon; a `json` body makes it a POST.
- * @param {Deps} deps @param {string} route @param {{ json?: unknown, daemon?: boolean }} [o]
+ * @param {Deps} deps @param {string} route
+ * @param {{ json?: unknown, daemon?: boolean, timeoutMs?: number }} [o]
  */
-function call(deps, route, { json, daemon = false } = {}) {
+function call(deps, route, { json, daemon = false, timeoutMs } = {}) {
   const custom = daemon ? deps.daemonSocket : deps.socketPath;
   const ctx = deps.env ? { env: deps.env } : {};
   const token = custom ? null : readAuthToken(dataDir(ctx));
@@ -235,6 +237,7 @@ function call(deps, route, { json, daemon = false } = {}) {
     path: route,
     ...(token && { token }),
     ...(json !== undefined && { method: /** @type {const} */ ('POST'), json }),
+    ...(timeoutMs !== undefined && { timeoutMs }),
   });
 }
 
@@ -325,7 +328,10 @@ function voiceCli(args, deps) {
   const spawn = deps.spawn ?? nodeSpawn;
   const script = path.join(deps.root ?? ROOT, 'src', 'voice', 'voice.js');
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [script, ...args], { stdio: 'inherit' });
+    const child = spawn(process.execPath, [script, ...args], {
+      stdio: 'inherit',
+      windowsHide: true,
+    });
     child.once('error', () => resolve(1));
     child.once('close', (code) => resolve(code ?? 1));
   });
@@ -708,9 +714,13 @@ async function runOff(args, deps) {
 /** Path context for tests that inject an environment. @param {Deps} deps */
 const cliCtx = (deps) => (deps.env ? { env: deps.env } : {});
 
-/** Asks a running app to load [name]; undefined when no app is running. @param {Deps} deps @param {string} name */
+/**
+ * Asks a running app to load [name]; undefined when no app is running. The app waits up to 20 s
+ * for the new model and another 20 s for a rollback, so the request outlives that window.
+ * @param {Deps} deps @param {string} name
+ */
 async function askReload(deps, name) {
-  return unlessDown(call(deps, '/v1/model', { json: { name } }));
+  return unlessDown(call(deps, '/v1/model', { json: { name }, timeoutMs: 45_000 }));
 }
 
 /**
@@ -749,7 +759,7 @@ async function runModel(args, deps) {
   const override = env.ECHAN_MODEL ? path.resolve(env.ECHAN_MODEL) : null;
   const choices = modelChoices({ ctx });
   if (override) {
-    const match = choices.find((c) => path.resolve(c.dir) === override);
+    const match = choices.find((c) => samePath(c.dir, override));
     if (match) match.active = true;
     deps.out(`active: ${override} (ECHAN_MODEL override)`);
   } else {

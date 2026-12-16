@@ -458,10 +458,16 @@ export function parseImportArgs(argv) {
   let lufs;
   let keepLoudness = false;
   let use = false;
+  let literal = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--transcript' && argv[i + 1] !== undefined) {
+    if (!literal && arg === '--') {
+      literal = true;
+    } else if (literal || !arg.startsWith('-')) {
+      if (!audioPath) audioPath = arg;
+      else throw new Error(`unexpected argument for import: ${arg}`);
+    } else if (arg === '--transcript' && argv[i + 1] !== undefined) {
       transcript = argv[++i];
     } else if (arg === '--transcript-file' && argv[i + 1] !== undefined) {
       transcriptFile = argv[++i];
@@ -478,10 +484,6 @@ export function parseImportArgs(argv) {
       use = true;
     } else if (arg.startsWith('-')) {
       throw new Error(`unknown option for import: ${arg}`);
-    } else if (!audioPath) {
-      audioPath = arg;
-    } else {
-      throw new Error(`unexpected argument for import: ${arg}`);
     }
   }
   if (!audioPath) {
@@ -499,10 +501,23 @@ export function parseImportArgs(argv) {
     .basename(audioPath, path.extname(audioPath))
     .replace(/[^A-Za-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  const resolvedName = (name ?? (stem || 'custom')).trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(resolvedName)) {
+  const explicit = name !== undefined;
+  let resolvedName = (name ?? (stem || 'custom')).trim();
+  if (!explicit) {
+    resolvedName = resolvedName.slice(0, 80);
+    if (Object.hasOwn(VOICE_PRESETS, resolvedName.toLowerCase())) {
+      resolvedName = `${resolvedName.slice(0, 80 - '-custom'.length)}-custom`;
+    }
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(resolvedName)) {
     throw new Error(
-      `invalid voice name "${resolvedName}": use letters, digits, hyphens, or underscores`
+      `invalid voice name "${resolvedName}": use letters, digits, hyphens, or underscores (max 80)`
+    );
+  }
+  const preset = resolvedName.toLowerCase();
+  if (Object.hasOwn(VOICE_PRESETS, preset)) {
+    throw new Error(
+      `invalid voice name "${resolvedName}": it matches the built-in preset "${preset}"\nFix: pass another --name (e.g. ${resolvedName}-custom)`
     );
   }
   return {
@@ -597,16 +612,22 @@ export function parseModelOptions(argv, options = {}) {
   let steps;
 
   /**
+   * @param {string | undefined} val
+   * @param {string} flag
+   * @param {string} message
+   */
+  const checkValue = (val, flag, message) => {
+    if (val === undefined || !val.trim() || val.startsWith('-')) throw new Error(message);
+    if (/[\p{Cc}]/u.test(val)) throw new Error(`${flag} must not contain control characters`);
+    return val;
+  };
+  /**
    * @param {number} idx
    * @param {string} flag
    * @param {string} message
    */
   const takeValue = (idx, flag, message) => {
-    const val = argv[idx + 1];
-    if (val === undefined || !val.trim() || val.startsWith('-')) {
-      throw new Error(message ?? `${flag} requires a value`);
-    }
-    return val;
+    return checkValue(argv[idx + 1], flag, message ?? `${flag} requires a value`);
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -619,13 +640,20 @@ export function parseModelOptions(argv, options = {}) {
       );
       i += 1;
     } else if (arg.startsWith('--model=')) {
-      model = arg.slice('--model='.length);
+      model = checkValue(
+        arg.slice('--model='.length),
+        '--model',
+        '--model requires a preset name, catalog name, or .gguf path'
+      );
     } else if (arg === '--device') {
       device = takeValue(i, '--device', '--device requires a device name');
       i += 1;
     } else if (arg.startsWith('--device=')) {
-      device = arg.slice('--device='.length);
-      if (!device.trim()) throw new Error('--device requires a device name');
+      device = checkValue(
+        arg.slice('--device='.length),
+        '--device',
+        '--device requires a device name'
+      );
     } else if (arg === '--steps') {
       steps = parseStepsValue(
         takeValue(i, '--steps', '--steps requires a positive integer or "default"')
@@ -731,8 +759,15 @@ export function applyVoicePreset(dir, name, deps = {}) {
     if (OWN_VOICE_NAME.test(own)) {
       const voicesFile = path.join(dir, 'voices', `${own}.voice.gguf`);
       const library = path.join(deps.userVoicesDir ?? userVoicesDir(), `${own}.voice.gguf`);
-      const file = exists(voicesFile) ? voicesFile : exists(library) ? library : null;
-      if (file) {
+      /** @type {{ file: string, stored: string }[]} */
+      const candidates = [];
+      if (exists(voicesFile)) {
+        candidates.push({ file: voicesFile, stored: `voices/${own}.voice.gguf` });
+      }
+      if (library !== voicesFile && exists(library)) {
+        candidates.push({ file: library, stored: library.replaceAll('\\', '/') });
+      }
+      if (candidates.length) {
         /** @type {any} */
         let raw;
         try {
@@ -748,15 +783,19 @@ export function applyVoicePreset(dir, name, deps = {}) {
           typeof tts.model === 'string' ? tts.model : DEFAULTS.model,
           typeof tts.engine === 'string' ? tts.engine : undefined
         );
-        const codec = (deps.codecOf ?? voiceCodec)(file);
-        if (codec !== engine) {
+        const codecOf = deps.codecOf ?? voiceCodec;
+        const match = candidates.find((c) => codecOf(c.file) === engine);
+        if (!match) {
+          const codec = codecOf(candidates[0].file);
           throw new Error(
             `voice "${own}" is for ${codec ?? 'another engine'}, not the current ${engine} engine\nFix: switch the engine/model first (echan voice model <preset>) or use a ${engine} voice file`
           );
         }
-        const voiceFile =
-          file === voicesFile ? `voices/${own}.voice.gguf` : library.replaceAll('\\', '/');
-        updateVoiceTts(configPath, (cur) => ({ ...cur, voice: own, voiceFile }), files);
+        updateVoiceTts(
+          configPath,
+          (cur) => ({ ...cur, voice: own, voiceFile: match.stored }),
+          files
+        );
         return { voice: own, customVoiceFile: null };
       }
     }
@@ -876,24 +915,27 @@ export function voicePresetLines(config, deps = {}) {
       }
     });
   const presetFiles = new Set(
-    Object.values(VOICE_PRESETS).flatMap((p) => [p.drama, p.irodori].map((f) => path.basename(f)))
+    Object.values(VOICE_PRESETS).flatMap((p) =>
+      [p.drama, p.irodori].map((f) => path.basename(f).toLowerCase())
+    )
   );
   const active = config.voiceFile
     ? normPath(path.resolve(deps.voiceDir ?? DIR, config.voiceFile))
     : '';
   const codecOf = deps.codecOf ?? voiceCodec;
-  const seen = new Set();
+  const seen = new Set(Object.keys(VOICE_PRESETS).map((name) => name.toLowerCase()));
   /** @type {string[]} */
   const own = [];
   /** @param {string} folder @param {string} where */
   const add = (folder, where) => {
     for (const file of readdir(folder).sort()) {
-      if (!file.endsWith('.voice.gguf') || presetFiles.has(file)) continue;
+      if (!file.endsWith('.voice.gguf') || presetFiles.has(file.toLowerCase())) continue;
       const full = path.join(folder, file);
       if (codecOf(full) !== config.engine) continue;
       const name = file.slice(0, -'.voice.gguf'.length);
-      if (!OWN_VOICE_NAME.test(name) || seen.has(name)) continue;
-      seen.add(name);
+      const lower = name.toLowerCase();
+      if (!OWN_VOICE_NAME.test(name) || seen.has(lower)) continue;
+      seen.add(lower);
       const mark = normPath(full) === active ? '*' : ' ';
       own.push(`${mark} ${name.padEnd(18)} your voice (${where}/${file})`);
     }
@@ -1178,6 +1220,7 @@ function sayNow(requests, reply, harness = 'claude') {
   return (
     spawnSync(process.execPath, [path.join(HERE, 'say.js'), job], {
       stdio: 'inherit',
+      windowsHide: true,
     }).status ?? 1
   );
 }
@@ -1428,7 +1471,13 @@ async function main() {
         lufs: parsed.lufs,
         keepLoudness: parsed.keepLoudness,
       });
-      const status = spawnSync(cmd, args, { stdio: 'inherit' }).status ?? 1;
+      const res = spawnSync(cmd, args, { stdio: 'inherit', windowsHide: true });
+      if (res.error) {
+        throw new Error(
+          `could not run ${cmd}: ${res.error.message}\nFix: install speech.cpp or fix "speech" in config.json (docs/voice.md)`
+        );
+      }
+      const status = res.status ?? 1;
       if (status !== 0) return status;
       console.log(`voice file created: ${outPath}`);
       if (parsed.use) {
@@ -1465,7 +1514,13 @@ async function main() {
     if (rest[0] === '--pick') {
       const [cmd, args] = pickArgs(config, Number(rest[1]));
       fs.mkdirSync(path.dirname(config.voiceFile), { recursive: true });
-      const status = spawnSync(cmd, args, { stdio: 'inherit' }).status ?? 1;
+      const res = spawnSync(cmd, args, { stdio: 'inherit', windowsHide: true });
+      if (res.error) {
+        throw new Error(
+          `could not run ${cmd}: ${res.error.message}\nFix: install speech.cpp or fix "speech" in config.json (docs/voice.md)`
+        );
+      }
+      const status = res.status ?? 1;
       if (status === 0) {
         console.log(`voice file: ${config.voiceFile}\nreload it: voice.js off && voice.js on`);
       }

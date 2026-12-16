@@ -320,6 +320,7 @@ function configuredModelName(dir) {
       !name.startsWith('.') &&
       !name.endsWith('.') &&
       !/[\\/<>:"|?*]/.test(name) &&
+      !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name) &&
       !Array.from(name).some((ch) => ch.charCodeAt(0) < 0x20)
     )
       return name;

@@ -28,6 +28,15 @@ describe('parseMoc', () => {
     expect(() => parseMoc(bad)).toThrow(/truncated \.moc3 file \(positions:/);
   });
 
+  it('rejects negative counts and excessive field allocations', () => {
+    const bad = Buffer.from(buildTinyMoc({ version: 5 }));
+    bad.writeInt32LE(-1, 64 + 480 * 4); // count 0 (part count)
+    expect(() => parseMoc(bad)).toThrow(/invalid \.moc3 count -1 at 0[\s\S]*Fix:/);
+    expect(() => parseMoc(buildRichMoc(), { maxAlloc: 100 })).toThrow(
+      /\.moc3 fields are too large \(.* limit 100\)[\s\S]*Fix:/
+    );
+  });
+
   it('parses the canvas and empty field arrays of an empty model', () => {
     const m = parseMoc(
       buildMoc({

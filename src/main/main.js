@@ -30,9 +30,12 @@ import {
 } from '../shared/geometry.js';
 import { MotionError } from '../shared/motions.js';
 import {
+  avatarsDir,
   dataDir,
   ensureAuthToken,
   modelDir,
+  modelsDir,
+  samePath,
   settingsPath,
   socketPath,
   statePath,
@@ -140,11 +143,20 @@ function nextAvatarUrl() {
   return `echan://app/renderer/index.html?${query}`;
 }
 
-/** Resolves the real and canonical paths of the active model folder. @param {string} dir */
-async function pointModelDir(dir) {
+/** Resolves the real and canonical paths of a model folder. @param {string} dir */
+async function modelRootPaths(dir) {
   const resolved = path.resolve(dir);
   const real = await realpath(resolved).catch(() => resolved);
-  modelRoots = { resolved, real };
+  return { resolved, real };
+}
+
+/** Load id carried by an echan URL's query, or '' when there is none. @param {unknown} url */
+function loadIdOf(url) {
+  try {
+    return new URL(String(url)).searchParams.get('load') ?? '';
+  } catch {
+    return '';
+  }
 }
 
 /** The renderer's load result, or a failure when it never reports. */
@@ -282,22 +294,41 @@ const CUE_NAME_RE = /^[\p{L}\p{N}_.-]{1,40}$/u;
 const LOOK_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/;
 const isLookName = (/** @type {unknown} */ v) => typeof v === 'string' && LOOK_NAME_RE.test(v);
 
+const MAX_AVATAR_KEY = 64;
+const MAX_AVATAR_VALUE = 256;
+const MAX_OPTION_ITEMS = 64;
+
 ipcMain.on('avatar:changed', (event, info) => {
   if (!fromAvatar(event) || !isRecord(info)) return;
   const next = { ...avatar };
   if (isRecord(info.state)) {
-    next.state = Object.fromEntries(
-      Object.entries(info.state)
-        .filter(([, v]) => typeof v === 'string')
-        .slice(0, 32)
-    );
+    /** @type {[string, string][]} */
+    const entries = [];
+    let seen = 0;
+    for (const k in info.state) {
+      if (!Object.hasOwn(info.state, k)) continue;
+      if (++seen > 256 || entries.length >= 32) break;
+      const v = info.state[k];
+      if (k.length > MAX_AVATAR_KEY || typeof v !== 'string' || v.length > MAX_AVATAR_VALUE) {
+        continue;
+      }
+      entries.push([k, v]);
+    }
+    next.state = Object.fromEntries(entries);
   }
   if (isRecord(info.options)) {
-    next.options = Object.fromEntries(
-      Object.entries(info.options)
-        .filter(([, v]) => Array.isArray(v) && v.every((x) => typeof x === 'string'))
-        .slice(0, 32)
-    );
+    /** @type {[string, string[]][]} */
+    const entries = [];
+    let seen = 0;
+    for (const k in info.options) {
+      if (!Object.hasOwn(info.options, k)) continue;
+      if (++seen > 256 || entries.length >= 32) break;
+      const v = info.options[k];
+      if (k.length > MAX_AVATAR_KEY || !Array.isArray(v) || v.length > MAX_OPTION_ITEMS) continue;
+      if (!v.every((x) => typeof x === 'string' && x.length <= MAX_AVATAR_VALUE)) continue;
+      entries.push([k, /** @type {string[]} */ (v)]);
+    }
+    next.options = Object.fromEntries(entries);
   }
   if (isRecord(info.ui)) {
     next.ui = {
@@ -544,9 +575,14 @@ function menuTemplate() {
     {
       label: 'Open models folder',
       click: () => {
-        void openModelsFolder(shell).catch((error) =>
-          console.error('open models folder:', /** @type {Error} */ (error).message)
-        );
+        void openModelsFolder(shell)
+          .then(() => {
+            ensureModelWatchers();
+            buildMenu();
+          })
+          .catch((error) =>
+            console.error('open models folder:', /** @type {Error} */ (error).message)
+          );
       },
     },
     { label: 'Open data folder', click: () => shell.openPath(dataDir()) },
@@ -571,6 +607,8 @@ let voiceBusy = false;
 let modelBusy = false;
 let importBusy = false;
 let runningImport = false;
+let quitting = false;
+const MAX_STDERR = 16 * 1024;
 
 /** Native-picker import actions wired from the tray. @param {'model-folder' | 'viewer-html' | 'voice'} kind */
 function startImportPicker(kind) {
@@ -585,7 +623,7 @@ function startImportPicker(kind) {
  * @param {'model-folder' | 'viewer-html' | 'voice'} kind
  */
 async function chooseImport(kind) {
-  if (!win || win.isDestroyed() || importBusy) return;
+  if (!win || win.isDestroyed() || importBusy || modelBusy || voiceBusy || quitting) return;
   importBusy = true;
   buildMenu();
   try {
@@ -617,10 +655,15 @@ async function pickAndImport(kind) {
               { name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'flac', 'ogg', 'opus', 'aac'] },
             ],
           };
-  const picked = await dialog.showOpenDialog(/** @type {Electron.BrowserWindow} */ (win), options);
+  const parent = win && !win.isDestroyed() && win.isVisible() ? win : undefined;
+  const picked = parent
+    ? await dialog.showOpenDialog(parent, options)
+    : await dialog.showOpenDialog(options);
   const file = picked.filePaths[0];
-  if (picked.canceled || !file) return;
-  runImportCli(kind === 'voice' ? ['voice', 'import', file, '--use'] : ['import', file]);
+  if (picked.canceled || !file || quitting || !win || win.isDestroyed()) return;
+  runImportCli(
+    kind === 'voice' ? ['voice', 'import', '--use', '--', file] : ['import', '--', file]
+  );
 }
 
 /**
@@ -639,7 +682,11 @@ function runImportCli(args) {
   });
   let stderr = '';
   let finished = false;
-  child.stderr?.on('data', (chunk) => (stderr += chunk));
+  child.stderr?.on('data', (chunk) => {
+    if (stderr.length < MAX_STDERR) {
+      stderr += String(chunk).slice(0, MAX_STDERR - stderr.length);
+    }
+  });
   /** @param {number | null} code */
   const done = (code) => {
     if (finished) return;
@@ -699,27 +746,30 @@ async function reloadAvatar() {
 /**
  * Switches the active model to [name] and reloads the renderer window against its folder. Only a
  * model that loads is saved in config.json; on any failure the previous folder and window are
- * restored.
+ * restored. The active folder and its canonical roots are swapped together after resolving them.
  * @param {string} name
  */
 async function applyModel(name) {
   if (modelBusy) throw new Error('a model switch is already in progress');
   modelBusy = true;
   buildMenu();
-  const previous = { dir: MODEL_DIR, name: activeModelName };
+  const previous = { dir: MODEL_DIR, name: activeModelName, roots: modelRoots };
   try {
     const { dir } = resolveModel(name);
+    const roots = await modelRootPaths(dir);
     MODEL_DIR = dir;
     activeModelName = name;
-    await pointModelDir(dir);
+    modelRoots = roots;
     try {
       await reloadAvatar();
       selectModel(name, { configFile: settingsPath() });
     } catch (error) {
       MODEL_DIR = previous.dir;
       activeModelName = previous.name;
-      await pointModelDir(previous.dir);
-      await reloadAvatar().catch(() => {});
+      modelRoots = previous.roots;
+      await reloadAvatar().catch((/** @type {any} */ rollback) =>
+        console.error('model rollback failed:', rollback?.message ?? rollback)
+      );
       throw error;
     }
     return { name, dir };
@@ -805,6 +855,7 @@ function voiceSubmenu(label, command, choices) {
  * @param {string[]} args
  */
 function runVoice(args) {
+  if (voiceBusy || importBusy) return;
   voiceBusy = true;
   buildMenu();
   const child = spawn(
@@ -816,7 +867,10 @@ function runVoice(args) {
       windowsHide: true,
     }
   );
+  let finished = false;
   const done = () => {
+    if (finished) return;
+    finished = true;
     voiceBusy = false;
     refreshVoices();
   };
@@ -824,8 +878,53 @@ function runVoice(args) {
   child.once('close', done);
 }
 
+/**
+ * Watches the imported-assets folders for tray menu updates. Windows fs.watch floods rename events
+ * without an error when its watched folder is deleted, so a callback closes the watcher once the
+ * folder is gone; every menu build re-arms watchers for folders that exist again.
+ */
+/** @type {Map<string, import('node:fs').FSWatcher>} */
+const modelWatchers = new Map();
+const rebuildMenuSoon = debounce(buildMenu, 150);
+function ensureModelWatchers() {
+  if (quitting) return;
+  for (const dir of [modelsDir(), avatarsDir(), userVoicesDir()]) {
+    if (modelWatchers.has(dir) || !existsSync(dir)) continue;
+    try {
+      let closed = false;
+      /** @type {import('node:fs').FSWatcher} */
+      let watcher;
+      const stop = () => {
+        if (closed) return;
+        closed = true;
+        try {
+          watcher.close();
+        } catch {
+          // already closed
+        }
+        modelWatchers.delete(dir);
+      };
+      watcher = watch(dir, () => {
+        if (closed) return;
+        if (!existsSync(dir)) {
+          stop();
+          buildMenu();
+          return;
+        }
+        if (dir === modelsDir()) ensureModelWatchers();
+        rebuildMenuSoon();
+      });
+      watcher.on('error', stop);
+      modelWatchers.set(dir, watcher);
+    } catch {
+      // Watching is best-effort; every menu build still re-reads the folders.
+    }
+  }
+}
+
 let trayBuilds = 0;
 function buildMenu() {
+  ensureModelWatchers();
   trayBuilds += 1;
   tray?.setContextMenu(Menu.buildFromTemplate(menuTemplate()));
 }
@@ -849,7 +948,7 @@ async function start() {
   MODEL_DIR = selected.dir;
   activeModelName = selected.name;
   if (selected.override) {
-    const match = modelChoices().find((c) => path.resolve(c.dir) === path.resolve(MODEL_DIR));
+    const match = modelChoices().find((c) => samePath(c.dir, MODEL_DIR));
     if (match) activeModelName = match.name;
   }
   if (!isModelDir(MODEL_DIR)) {
@@ -857,7 +956,7 @@ async function start() {
       `no runnable model in ${MODEL_DIR}\nFix: echan fetch, echan import <model>, or echan model <name>`
     );
   }
-  await pointModelDir(MODEL_DIR);
+  modelRoots = await modelRootPaths(MODEL_DIR);
   const rendererRoot = path.join(SRC_DIR, 'renderer');
   const sharedRoot = path.join(SRC_DIR, 'shared');
   const [realRenderer, realShared] = await Promise.all([
@@ -938,9 +1037,14 @@ async function start() {
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   // A failed main-frame load settles the readiness promise instead of waiting for the timeout;
   // ERR_ABORTED (-3) is a superseded navigation (a newer load or a model switch).
-  win.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+  win.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
     if (!isMainFrame || code === -3) return;
-    readiness.fail(`${description} (${code})`);
+    readiness.fail(`${description} (${code})`, loadIdOf(url));
+  });
+  win.webContents.on('render-process-gone', (_event, details) => {
+    const message = `the avatar renderer stopped (${details.reason})`;
+    readiness.fail(message);
+    rejectPending(new Error(message));
   });
   // No WebRTC route around the network block.
   win.webContents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
@@ -952,6 +1056,8 @@ async function start() {
   win.on('blur', stopDrag);
   win.on('closed', () => {
     stopDrag();
+    readiness.fail('the avatar window closed');
+    rejectPending(new Error('the avatar window is closed'));
     win = null;
   });
   win.on('move', sendBubbleArea);
@@ -960,7 +1066,12 @@ async function start() {
   screen.on('display-added', sendBubbleArea);
   screen.on('display-removed', sendBubbleArea);
   updateMouse();
-  win.loadURL(nextAvatarUrl()).catch(() => {});
+  const initialUrl = nextAvatarUrl();
+  win.loadURL(initialUrl).catch((error) => {
+    const err = /** @type {NodeJS.ErrnoException & { errno?: number }} */ (error);
+    if (err?.code === 'ERR_ABORTED' || err?.errno === -3) return;
+    readiness.fail(String(/** @type {Error} */ (error)?.message ?? error), loadIdOf(initialUrl));
+  });
 
   tray = new Tray(HIDDEN ? nativeImage.createEmpty() : trayIcon);
   tray.setToolTip('E-chan');
@@ -969,6 +1080,11 @@ async function start() {
       buildMenu();
       tray?.popUpContextMenu();
     });
+  }
+  try {
+    mkdirSync(userVoicesDir(), { recursive: true, mode: 0o700 });
+  } catch {
+    // Watching is best-effort; every menu build still re-reads the folders.
   }
   buildMenu();
   refreshVoices();
@@ -1101,19 +1217,11 @@ async function start() {
     // Watching is best-effort; menu clicks and tray popups re-read config.json directly.
   }
 
-  /** @type {import('node:fs').FSWatcher | null} */
-  let userVoicesWatcher = null;
-  try {
-    mkdirSync(userVoicesDir(), { recursive: true, mode: 0o700 });
-    userVoicesWatcher = watch(userVoicesDir(), debounce(buildMenu, 150));
-    userVoicesWatcher.on('error', () => {});
-  } catch {
-    // Watching is best-effort; every menu build still re-reads the voices folders.
-  }
-
   app.on('before-quit', () => {
+    quitting = true;
     configWatcher?.close();
-    userVoicesWatcher?.close();
+    for (const watcher of modelWatchers.values()) watcher.close();
+    modelWatchers.clear();
     persist.flush();
     server.close();
   });

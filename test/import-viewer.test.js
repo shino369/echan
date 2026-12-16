@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   clipAliases,
@@ -10,6 +11,8 @@ import {
 import { fakeRuntime } from './fake-runtime.js';
 import { fresh } from './support.js';
 
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const RUNTIME = path.join(HERE, '..', 'src', 'tools', 'cubism', 'runtime');
 const WASM = Buffer.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
 const RIG = Buffer.concat([Buffer.from('P2LRT'), Buffer.from([0, 0, 0, 2])]);
 const PLAYER = 'export class P2LPlayer {\n  static async create() {}\n}\n';
@@ -32,21 +35,20 @@ function viewerHtml({ wasm = WASM, rig = RIG, player = PLAYER, webUi = '{"toggle
 }
 
 describe('extractViewer', () => {
-  it('returns the player source, WEB_UI, runtime and rig', () => {
+  it('returns only WEB_UI and the rig', () => {
     const parts = extractViewer(viewerHtml({ webUi: '{"title": "E", "toggles": [{"id": "a"}]}' }));
-    expect(parts.p2lSource).toContain('export class P2LPlayer');
-    expect(parts.p2lSource).not.toContain('WEB_UI');
     expect(parts.webUi).toEqual({ title: 'E', toggles: [{ id: 'a' }] });
-    expect(parts.wasm.equals(WASM)).toBe(true);
     expect(parts.rig.equals(RIG)).toBe(true);
+    expect(Object.keys(parts).sort()).toEqual(['rig', 'webUi']);
+    // The viewer's script and WASM are ignored; invalid ones do not matter.
+    const odd = extractViewer(
+      viewerHtml({ wasm: Buffer.from('nope'), player: 'export const evil = 1;' })
+    );
+    expect(odd.rig.equals(RIG)).toBe(true);
   });
 
   it('refuses a page without the module script', () => {
     expect(() => extractViewer('<html></html>')).toThrow(/module script/);
-  });
-
-  it('refuses a module without the P2LPlayer class', () => {
-    expect(() => extractViewer(viewerHtml({ player: 'export const x = 1;' }))).toThrow(/P2LPlayer/);
   });
 
   it('refuses a module without WEB_UI', () => {
@@ -58,15 +60,13 @@ describe('extractViewer', () => {
     expect(() => extractViewer(viewerHtml({ webUi: '{oops}' }))).toThrow(/WEB_UI/);
   });
 
-  it('refuses a missing runtime or rig', () => {
-    expect(() =>
-      extractViewer(viewerHtml().replace('WebAssembly.instantiate(decode', 'x('))
-    ).toThrow(/runtime/);
+  it('refuses a missing rig and an unterminated payload', () => {
     expect(() => extractViewer(viewerHtml().replace('fromBytes(', 'other('))).toThrow(/rig/);
+    const cut = viewerHtml().replace(`${RIG.toString('base64')}"`, RIG.toString('base64'));
+    expect(() => extractViewer(cut)).toThrow(/not terminated/);
   });
 
-  it('checks the magic bytes', () => {
-    expect(() => extractViewer(viewerHtml({ wasm: Buffer.from('nope') }))).toThrow(/WebAssembly/);
+  it('checks the rig magic bytes', () => {
     expect(() => extractViewer(viewerHtml({ rig: Buffer.from('nope') }))).toThrow(/P2LRT/);
   });
 });
@@ -115,8 +115,14 @@ describe('clipAliases', () => {
     });
   });
 
-  it('returns no aliases without motion groups', () => {
+  it('returns no aliases without motion groups and handles prototype-named groups', () => {
     expect(clipAliases({}, clips)).toEqual({});
+    const model3 = JSON.parse(
+      '{"FileReferences":{"Motions":{"__proto__":[{"File":"layout.modifier_6d3239.motion3.json"}]}}}'
+    );
+    const aliases = clipAliases(model3, clips);
+    expect(Object.hasOwn(aliases, '__proto__')).toBe(true);
+    expect(aliases['__proto__']).toBe('modifier:m29:6d6f74696f6e');
   });
 });
 
@@ -154,7 +160,14 @@ describe('importViewer', () => {
       'web_ui.json',
       'rig.json',
     ]);
-    expect(readFileSync(path.join(out, 'p2l.js'), 'utf8')).toContain('P2LPlayer');
+    expect(
+      readFileSync(path.join(out, 'p2l.js')).equals(readFileSync(path.join(RUNTIME, 'p2l.js')))
+    ).toBe(true);
+    expect(
+      readFileSync(path.join(out, 'p2l_runtime.wasm')).equals(
+        readFileSync(path.join(RUNTIME, 'p2l_runtime.wasm'))
+      )
+    ).toBe(true);
     expect(readFileSync(path.join(out, 'rig.p2lrt')).equals(RIG)).toBe(true);
     const rig = JSON.parse(readFileSync(path.join(out, 'rig.json'), 'utf8'));
     expect(rig.clipAliases).toEqual({ Idle: 'modifier:m29:6d6f74696f6e' });
@@ -170,14 +183,28 @@ describe('importViewer', () => {
     expect(JSON.parse(readFileSync(path.join(out, 'rig.json'), 'utf8')).clipAliases).toEqual({});
   });
 
-  it('instantiates the embedded runtime by default', async () => {
+  it('validates the rig with the bundled runtime by default', async () => {
     const dir = fresh();
     const html = path.join(dir, 'Echan.html');
     writeFileSync(html, viewerHtml());
-    // The fixture runtime is an empty but valid module, so loading the rig finds no exports.
+    // The tiny fixture rig is not a complete P2LRT file, so the bundled runtime rejects it.
     await expect(importViewer({ htmlPath: html, outDir: path.join(dir, 'model') })).rejects.toThrow(
-      TypeError
+      /could not be loaded/
     );
+  });
+
+  it('caps the viewer HTML size', async () => {
+    const dir = fresh();
+    const html = path.join(dir, 'Echan.html');
+    writeFileSync(html, viewerHtml());
+    await expect(
+      importViewer({
+        htmlPath: html,
+        outDir: path.join(dir, 'model'),
+        maxHtmlBytes: 10,
+        instantiate,
+      })
+    ).rejects.toThrow(/too large[\s\S]*Fix:/);
   });
 
   it('refuses to overwrite a model folder unless forced', async () => {

@@ -80,7 +80,8 @@ kyoten workspace, run them as `pnpm plugin run echan <command>`.
 ## Bring your own model and voice
 
 Import any [live2d-from-image](https://github.com/shino369/live2d-from-image) single-file WebGL
-viewer instead of running `fetch`:
+viewer, or a standard Live2D Cubism model package (`.model3.json` + `.moc3`, v1–v6), instead of
+running `fetch`:
 
 ```bash
 node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.json>

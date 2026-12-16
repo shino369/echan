@@ -167,14 +167,18 @@ export const MOC_FIELDS = [
 ];
 
 const TYPE_SIZE = { name: 64, u8: 1, u16: 2, i32: 4, f32: 4 };
+/** Default cap on the bytes allocated across all parsed field arrays. */
+export const MAX_MOC_ALLOC = 512 * 1024 * 1024;
 
 /**
  * Parses a .moc3 buffer. Throws with a clear message when the file is not a valid moc3 of a
- * supported version or is truncated.
+ * supported version, has a negative count, allocates too much across its field arrays, or is
+ * truncated.
  * @param {Uint8Array} buf
+ * @param {{ maxAlloc?: number }} [options]
  * @returns {ParsedMoc}
  */
-export function parseMoc(buf) {
+export function parseMoc(buf, options = {}) {
   const b = Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength);
   if (b.length < 64 || b.toString('latin1', 0, 4) !== 'MOC3') {
     throw new Error('not a .moc3 file (bad magic bytes)');
@@ -200,7 +204,14 @@ export function parseMoc(buf) {
   const countLen = version >= 5 ? 64 : 32;
   if (slots[0] + countLen * 4 > b.length) throw new Error('truncated .moc3 file (count table)');
   const counts = new Int32Array(countLen);
-  for (let i = 0; i < countLen; i++) counts[i] = rd.i32(slots[0] + i * 4);
+  for (let i = 0; i < countLen; i++) {
+    counts[i] = rd.i32(slots[0] + i * 4);
+    if (counts[i] < 0) {
+      throw new Error(
+        `invalid .moc3 count ${counts[i]} at ${i}\nFix: re-export the model in Cubism Editor`
+      );
+    }
+  }
   const canvasOff = slots[1];
   if (canvasOff + 21 > b.length) throw new Error('truncated .moc3 file (canvas)');
   const canvas = {
@@ -213,13 +224,23 @@ export function parseMoc(buf) {
   };
   /** @type {Record<string, any>} */
   const fields = {};
+  const maxAlloc = options.maxAlloc ?? MAX_MOC_ALLOC;
+  let allocBytes = 0;
   for (const [key, slot, type, count, since = 1] of MOC_FIELDS) {
     if (since > version) continue;
     const n = counts[count];
     const off = slots[slot];
     const size = TYPE_SIZE[type];
-    if (n > 0 && off + n * size > b.length) {
-      throw new Error(`truncated .moc3 file (${key}: ${n} entries at ${off})`);
+    if (n > 0) {
+      if (off + n * size > b.length) {
+        throw new Error(`truncated .moc3 file (${key}: ${n} entries at ${off})`);
+      }
+      allocBytes += n * size;
+      if (allocBytes > maxAlloc) {
+        throw new Error(
+          `.moc3 fields are too large (${allocBytes} bytes; limit ${maxAlloc})\nFix: use a smaller model`
+        );
+      }
     }
     /** @type {any} */
     let v;

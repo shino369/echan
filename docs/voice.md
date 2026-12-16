@@ -301,7 +301,12 @@ next to the imported avatar folders under `<data>/models/avatars/`; `--out <file
 else. The tray's **Import → Voice sample…** item opens the file dialog and runs the same import
 with `--use` (the engine auto-transcribes when it is running; otherwise use the CLI with
 `--transcript`). The tray's **Speaking voice** menu and `echan voice voice` (no name) list the
-files there, and `echan voice voice <name>` picks one.
+files there, and `echan voice voice <name>` picks one. Voice names are 1–80 ASCII letters, digits,
+`-`, or `_`; `echan` and `echan-calm` (in any case) are preset names and are rejected for
+`--name` (a name derived from the audio file gets `-custom` appended). Own voice files dropped
+into `voices/` or `models/voices/` are listed when their name is folder-safe (no leading `-` or
+dot, no `=`, no trailing dot or space, no control or Windows-forbidden characters) and matches
+the current engine's codec.
 
 What `--use` does: merges `"voice": "<name>"` and `"voiceFile"` into `<data>/config.json` (the
 `tts` object) without overwriting your other settings, then reloads a running engine; a file
@@ -310,9 +315,17 @@ want to generate the `.voice.gguf` file and switch manually later.
 
 #### Step 2 — Reload the engine and test
 
+If you passed `--use` and the engine was already running, Step 1 reloaded it; if the engine was
+stopped, start it with `voice on`. If you omitted `--use`, reload it here:
+
 ```bash
-node cli/echan.js voice off
+node cli/echan.js voice off   # only needed when the engine was already running
 node cli/echan.js voice on
+```
+
+Then check and test:
+
+```bash
 node cli/echan.js voice status
 node cli/echan.js voice test "こんにちは、新しい声でちゃんと聞こえてる？"
 ```

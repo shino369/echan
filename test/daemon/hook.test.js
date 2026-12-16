@@ -495,6 +495,8 @@ describe('prompt reminder', () => {
       ' x ',
       'x.',
       'a\u0001b',
+      'CON',
+      'nul.txt',
       'x'.repeat(81),
       5,
     ]) {

@@ -116,7 +116,8 @@ export async function setup(options) {
   const modelOk = !options.modelError && existsSync(path.join(options.modelDir, 'rig.p2lrt'));
   /** @type {string} */
   let modelFix;
-  if (options.modelError) modelFix = 'echan model <name> (lists installed models)';
+  if (options.modelError)
+    modelFix = 'echan model (lists installed models), then echan model <name>';
   else if (options.modelOverride)
     modelFix = `unset ECHAN_MODEL, or import into that folder (echan import <model> --out ${options.modelDir})`;
   else if (modelName === BUILTIN_MODEL)

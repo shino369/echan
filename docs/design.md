@@ -21,7 +21,8 @@ One GitHub repository, `shino369/echan`, gives a coding agent a voice and a body
 - npm publishing, `npx`, or a packaged (signed) `.app` / `.exe`. Users run from a clone.
 - A hosted service or any network access beyond the local engine and the agent CLIs the user
   already uses (and GitHub, once, to fetch release assets).
-- Other avatars' formats. Bring-your-own means another live2d-from-image export (§8).
+- Other avatars' formats. Bring-your-own covers another live2d-from-image export and standard
+  Live2D Cubism packages (`.model3.json` + `.moc3`) (§8); non-Live2D formats are out of scope.
 
 ## 2. Decisions
 

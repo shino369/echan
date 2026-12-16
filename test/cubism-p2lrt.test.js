@@ -23,6 +23,7 @@ describe('p2lrt writer primitives', () => {
     expect(t.ref('')).toBe(0xffffffff);
     expect(t.ref(null)).toBe(0xffffffff);
     expect(t.ref(undefined)).toBe(0xffffffff);
+    expect(t.ref(/** @type {any} */ (5))).toBe(0xffffffff);
     const s = t.serialize();
     expect(s.readUInt32LE(0)).toBe(2);
     expect(s.readUInt32LE(4)).toBe(0);
@@ -84,9 +85,36 @@ describe('p2lrt writer primitives', () => {
     expect(b.length).toBe(106);
   });
 
-  it('refuses non-finite floats', () => {
+  it('refuses non-finite floats and float32 overflow', () => {
     expect(() => new Out().f32(NaN)).toThrow(/non-finite f32/);
     expect(() => new Out().f32(Infinity)).toThrow(/non-finite f32/);
+    expect(() => new Out().f32(1e40)).toThrow(/non-finite f32/);
+    expect(() => new Out().floats([1e40])).toThrow(/non-finite f32/);
+  });
+
+  it('refuses grid and binding fields that would truncate in u16', () => {
+    const grid = (/** @type {any} */ g) =>
+      writeGrid(new Out(), g, () => {
+        throw new Error('unused');
+      });
+    expect(() =>
+      grid({ axes: new Array(0xffff).fill({ param: 0, keys: [0] }), cells: [] })
+    ).toThrow(/too many axes/);
+    expect(() =>
+      grid({ axes: [{ param: 0, keys: new Array(0x10000).fill(0) }], cells: [] })
+    ).toThrow(/too many keys/);
+    expect(() =>
+      grid({ axes: [{ param: 0, keys: [0] }], cells: [{ coord: [70000], form: 0 }] })
+    ).toThrow(/coordinate 70000 is out of range/);
+    const binding = (/** @type {any} */ b) => writeBindings(new Out(), b, () => {});
+    const shape = { param: 0, keys: [0], neutral: 0, shapes: [], limits: [] };
+    expect(() => binding(new Array(0x10000).fill(shape))).toThrow(/too many blend shapes/);
+    expect(() =>
+      binding([{ ...shape, limits: new Array(0x10000).fill({ param: 0, points: [] }) }])
+    ).toThrow(/too many limits/);
+    expect(() =>
+      binding([{ ...shape, limits: [{ param: 0, points: new Array(0x10000) }] }])
+    ).toThrow(/too many points/);
   });
 
   it('writes grid, channel and binding records', () => {

@@ -75,11 +75,18 @@ function addModel(/** @type {string} */ name) {
 }
 
 /** Waits until the current page reports it loaded the rig tagged with [name]. */
-const loadedModel = (/** @type {string} */ name) =>
-  ctx.page.waitForFunction((/** @type {string} */ n) => {
-    const rig = /** @type {any} */ (/** @type {any} */ (window).__echan)?.rig;
-    return rig && (rig._model === n || Boolean(/** @type {any} */ (window).__echanError));
+const loadedModel = async (/** @type {string} */ name) => {
+  await ctx.page.waitForFunction((/** @type {string} */ n) => {
+    const w = /** @type {any} */ (window);
+    return Boolean(w.__echanError) || w.__echan?.rig?._model === n;
   }, name);
+  const state = await ctx.page.evaluate(() => {
+    const w = /** @type {any} */ (window);
+    return { error: w.__echanError ?? null, model: w.__echan?.rig?._model ?? null };
+  });
+  expect(state.error).toBeNull();
+  expect(state.model).toBe(name);
+};
 
 const config = () => JSON.parse(readFileSync(path.join(home, 'config.json'), 'utf8'));
 const health = async () =>
@@ -91,7 +98,11 @@ async function modelItems() {
     () => /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray())
   );
   const submenu = items.find((i) => i.label === 'Model');
-  return submenu ? submenu.submenu.map((/** @type {any} */ s) => [s.label, s.checked]) : null;
+  return submenu
+    ? /** @type {[string, boolean][]} */ (
+        submenu.submenu.map((/** @type {any} */ s) => [s.label, s.checked])
+      )
+    : null;
 }
 
 const trayLabels = async () =>
@@ -166,7 +177,7 @@ function cli(args) {
   child.stderr.on('data', (d) => (err += d));
   return new Promise((resolve, reject) => {
     child.once('error', reject);
-    child.once('exit', (code) => resolve({ code, out, err }));
+    child.once('close', (code) => resolve({ code, out, err }));
   });
 }
 
@@ -249,6 +260,8 @@ test('switches, lists, and refuses models from the CLI', async () => {
 
 test('picks up a folder added by hand, and a deleted one disappears', async () => {
   addModel('gamma');
+  // The models/avatars watcher rebuilds the tray menu without any other action.
+  await expect.poll(async () => (await modelItems())?.map(([name]) => name)).toContain('gamma');
   const switched = await cli(['model', 'gamma']);
   expect(switched.code).toBe(0);
   await loadedModel('gamma');
@@ -267,6 +280,7 @@ test('picks up a folder added by hand, and a deleted one disappears', async () =
   expect(bad.json.fix).toContain('use one of');
 
   rmSync(path.join(home, 'models', 'avatars', 'beta'), { recursive: true, force: true });
+  await expect.poll(async () => (await modelItems())?.map(([name]) => name)).not.toContain('beta');
   const listed = await cli(['model']);
   expect(listed.out).toContain('* gamma  models/avatars/gamma');
   expect(listed.out).not.toContain('beta');
@@ -374,7 +388,9 @@ test('keeps Import and Model menus disabled while the picker is open', async () 
       /** @type {any} */ options
     ) => {
       g.__pickerOptions.push(options);
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await new Promise((resolve) => {
+        g.__releasePicker = resolve;
+      });
       return { canceled: true, filePaths: [] };
     };
   });
@@ -394,6 +410,7 @@ test('keeps Import and Model menus disabled while the picker is open', async () 
   expect(during.Import).toBe(false);
   expect(during.Model).toBe(false);
   expect(Object.values(during).every((enabled) => enabled === false)).toBe(true);
+  await ctx.app.evaluate(() => /** @type {any} */ (globalThis).__releasePicker());
   await expect.poll(async () => (await menuStates()).Import).toBe(true);
 });
 
@@ -416,4 +433,30 @@ test('lists a voice copied into models/voices without a restart', async () => {
     return item ? item.submenu.map((/** @type {any} */ s) => s.label) : [];
   };
   await expect.poll(speakItems).toContain('manual');
+});
+
+test('stops rebuilding when models/voices is deleted and picks it up after recreation', async () => {
+  const builds = () =>
+    ctx.app.evaluate(
+      () => /** @type {number} */ (/** @type {any} */ (globalThis).__echanTrayBuilds())
+    );
+  const speakItems = async () => {
+    const items = await ctx.app.evaluate(
+      () => /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray())
+    );
+    const item = items.find((i) => i.label === 'Speaking voice');
+    return item ? item.submenu.map((/** @type {any} */ s) => s.label) : [];
+  };
+  const dir = path.join(home, 'models', 'voices');
+  expect(existsSync(dir)).toBe(true);
+  rmSync(dir, { recursive: true, force: true });
+  // The watcher closes itself when the folder vanishes; no rename storm rebuilds the menu.
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  const settled = await builds();
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  expect(await builds()).toBe(settled);
+  expect(await speakItems()).not.toContain('manual');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'again.voice.gguf'), voiceHeader('drama3-voice'));
+  await expect.poll(speakItems).toContain('again');
 });

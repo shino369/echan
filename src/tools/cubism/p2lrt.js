@@ -35,7 +35,7 @@ export class StrTable {
 
   /** @param {string | null | undefined} s @returns {number} */
   ref(s) {
-    if (!s) return 0xffffffff;
+    if (typeof s !== 'string' || !s) return 0xffffffff;
     let i = this.map.get(s);
     if (i === undefined) {
       i = this.map.size;
@@ -119,7 +119,9 @@ export class Out {
 
   /** @param {number} v */
   f32(v) {
-    if (!Number.isFinite(v)) throw new Error(`non-finite f32: ${v}`);
+    if (!Number.isFinite(v) || !Number.isFinite(Math.fround(v))) {
+      throw new Error(`non-finite f32: ${v}`);
+    }
     const b = Buffer.allocUnsafe(4);
     b.writeFloatLE(v);
     return this.raw(b);
@@ -144,8 +146,15 @@ export class Out {
   /** @param {ArrayLike<number>} arr */
   floats(arr) {
     this.align(4).u8(0).u8(0).u8(0).u8(0).u32(arr.length);
-    for (let i = 0; i < arr.length; i++) this.f32(arr[i]);
-    return this;
+    const b = Buffer.allocUnsafe(arr.length * 4);
+    for (let i = 0; i < arr.length; i++) {
+      const v = arr[i];
+      if (!Number.isFinite(v) || !Number.isFinite(Math.fround(v))) {
+        throw new Error(`non-finite f32: ${v}`);
+      }
+      b.writeFloatLE(v, i * 4);
+    }
+    return this.raw(b);
   }
 
   /** @param {ArrayLike<number>} arr */
@@ -163,11 +172,12 @@ export class Out {
       .u8(0)
       .u8(0)
       .u32(arr.length);
+    const b = Buffer.allocUnsafe(arr.length * (short ? 2 : 4));
     for (let i = 0; i < arr.length; i++) {
-      if (short) this.u16(arr[i]);
-      else this.u32(arr[i]);
+      if (short) b.writeUInt16LE(arr[i] & 0xffff, i * 2);
+      else b.writeUInt32LE(arr[i] >>> 0, i * 4);
     }
-    return this;
+    return this.raw(b);
   }
 
   /** @param {Uint8Array} buf */
@@ -179,8 +189,9 @@ export class Out {
   /** @param {number[]} arr */
   plainU32s(arr) {
     this.u32(arr.length);
-    for (const v of arr) this.u32(v);
-    return this;
+    const b = Buffer.allocUnsafe(arr.length * 4);
+    for (let i = 0; i < arr.length; i++) b.writeUInt32LE(arr[i] >>> 0, i * 4);
+    return this.raw(b);
   }
 
   /** @returns {Buffer} */
@@ -199,14 +210,32 @@ export function writeGrid(out, grid, writeForm) {
     out.u16(0xffff);
     return;
   }
+  if (grid.axes.length >= 0xffff) {
+    throw new Error(
+      `keyform grid has too many axes (${grid.axes.length}; limit ${0xffff - 1})\nFix: use a smaller model`
+    );
+  }
   out.u16(grid.axes.length);
   for (const axis of grid.axes) {
+    if (axis.keys.length > 0xffff) {
+      throw new Error(
+        `keyform grid axis has too many keys (${axis.keys.length}; limit ${0xffff})\nFix: use a smaller model`
+      );
+    }
     out.u32(axis.param);
     out.floats(axis.keys);
   }
   out.u32(grid.cells.length);
   for (const cell of grid.cells) {
-    for (let i = 0; i < grid.axes.length; i++) out.u16(cell.coord[i]);
+    for (let i = 0; i < grid.axes.length; i++) {
+      const coord = cell.coord[i];
+      if (!Number.isInteger(coord) || coord < 0 || coord > 0xffff) {
+        throw new Error(
+          `keyform grid coordinate ${coord} is out of range (limit ${0xffff})\nFix: use a smaller model`
+        );
+      }
+      out.u16(coord);
+    }
     writeForm(cell.form);
   }
 }
@@ -234,6 +263,11 @@ export function writeChannels(out, channels) {
  * @param {(shape: any) => void} writeShape
  */
 export function writeBindings(out, list, writeShape) {
+  if (list.length > 0xffff) {
+    throw new Error(
+      `too many blend shapes (${list.length}; limit ${0xffff})\nFix: use a smaller model`
+    );
+  }
   out.u16(list.length);
   for (const b of list) {
     out.u32(b.param);
@@ -246,8 +280,18 @@ export function writeBindings(out, list, writeShape) {
         writeShape(s);
       }
     }
+    if (b.limits.length > 0xffff) {
+      throw new Error(
+        `blend shape has too many limits (${b.limits.length}; limit ${0xffff})\nFix: use a smaller model`
+      );
+    }
     out.u16(b.limits.length);
     for (const l of b.limits) {
+      if (l.points.length > 0xffff) {
+        throw new Error(
+          `blend shape limit has too many points (${l.points.length}; limit ${0xffff})\nFix: use a smaller model`
+        );
+      }
       out.u32(l.param);
       out.u16(l.points.length);
       for (const [v, w] of l.points) out.f32(v).f32(w);

@@ -1,7 +1,15 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { publishModelDir } from '../src/tools/import-files.js';
 import { clipAliasesFromClips, importModel, locateModel3 } from '../src/tools/import-model.js';
 import { convertModel } from '../src/tools/cubism/convert.js';
 import { fresh } from './support.js';
@@ -36,6 +44,20 @@ describe('locateModel3', () => {
     expect(loc.model3Name).toBe('A.Model3.json');
   });
 
+  it('skips a dangling model3.json symlink', () => {
+    const dir = fresh();
+    writeFileSync(path.join(dir, 'A.model3.json'), '{}');
+    try {
+      symlinkSync(path.join(dir, 'missing.json'), path.join(dir, 'dangling.model3.json'));
+    } catch (error) {
+      // Windows without Developer Mode refuses file symlinks; nothing to exercise there.
+      const code = /** @type {NodeJS.ErrnoException} */ (error).code;
+      if (code === 'EPERM' || code === 'EACCES') return;
+      throw error;
+    }
+    expect(locateModel3(dir).model3Name).toBe('A.model3.json');
+  });
+
   it('rejects folders with no or several model3.json files', () => {
     const none = fresh();
     expect(() => locateModel3(none)).toThrow(/no \*\.model3\.json[\s\S]*Fix:/);
@@ -64,6 +86,57 @@ describe('clipAliasesFromClips', () => {
         { group: 'Idle', id: 'Idle' },
       ])
     ).toEqual({ Idle: 'Idle' });
+  });
+
+  it('handles prototype-named motion groups as plain keys', () => {
+    const aliases = clipAliasesFromClips([
+      { group: 'constructor', id: 'a' },
+      { group: '__proto__', id: 'b' },
+      { group: 'Idle', id: 'c' },
+    ]);
+    expect(Object.hasOwn(aliases, 'constructor')).toBe(true);
+    expect(aliases.constructor).toBe('a');
+    expect(Object.hasOwn(aliases, '__proto__')).toBe(true);
+    expect(aliases['__proto__']).toBe('b');
+    expect(aliases.Idle).toBe('c');
+  });
+});
+
+describe('publishModelDir', () => {
+  it('publishes files, replaces only generated ones, and leaves no staging folder behind', () => {
+    const root = fresh();
+    const out = path.join(root, 'model');
+    publishModelDir(out, [
+      ['a.txt', 'one'],
+      ['b.bin', Buffer.from([1, 2])],
+    ]);
+    expect(readFileSync(path.join(out, 'a.txt'), 'utf8')).toBe('one');
+    expect(readFileSync(path.join(out, 'b.bin')).equals(Buffer.from([1, 2]))).toBe(true);
+    writeFileSync(path.join(out, 'notes.txt'), 'keep me');
+    publishModelDir(out, [['a.txt', 'two']]);
+    expect(readFileSync(path.join(out, 'a.txt'), 'utf8')).toBe('two');
+    expect(readFileSync(path.join(out, 'notes.txt'), 'utf8')).toBe('keep me');
+    expect(readdirSync(out).sort()).toEqual(['a.txt', 'b.bin', 'notes.txt']);
+    expect(readdirSync(root).filter((name) => name.startsWith('.echan-import-'))).toEqual([]);
+    if (process.platform !== 'win32') {
+      expect(statSync(out).mode & 0o777).toBe(0o700);
+      expect(statSync(path.join(out, 'a.txt')).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it('keeps the previous folder and cleans up when writing fails', () => {
+    const root = fresh();
+    const out = path.join(root, 'model');
+    publishModelDir(out, [['old.txt', 'keep']]);
+    expect(() =>
+      publishModelDir(out, [
+        ['new.txt', 'written'],
+        ['bad.bin', /** @type {any} */ (123)],
+      ])
+    ).toThrow();
+    expect(readdirSync(out)).toEqual(['old.txt']);
+    expect(readFileSync(path.join(out, 'old.txt'), 'utf8')).toBe('keep');
+    expect(readdirSync(root).filter((name) => name.startsWith('.echan-import-'))).toEqual([]);
   });
 });
 
@@ -148,6 +221,31 @@ describe('importModel', () => {
       importModel({ modelPath: pkg.model3Path, outDir: out, instantiate })
     ).rejects.toThrow(/already holds a model; pass --force/);
     await importModel({ modelPath: pkg.model3Path, outDir: out, force: true, instantiate });
+  });
+
+  it('keeps unrelated files in an existing out folder, including with --force', async () => {
+    const src = fresh();
+    const pkg = simplePackage(src);
+    const out = path.join(fresh(), 'my-model');
+    mkdirSync(out, { recursive: true });
+    writeFileSync(path.join(out, 'notes.txt'), 'mine');
+    const instantiate = async () =>
+      fakeRuntime({ parameters: [], clips: [], expressions: [], hitAreas: [] }).exports;
+    await importModel({ modelPath: pkg.model3Path, outDir: out, instantiate });
+    expect(readFileSync(path.join(out, 'notes.txt'), 'utf8')).toBe('mine');
+    writeFileSync(path.join(out, 'motions.json'), '{}');
+    await importModel({ modelPath: pkg.model3Path, outDir: out, force: true, instantiate });
+    expect(readFileSync(path.join(out, 'notes.txt'), 'utf8')).toBe('mine');
+    expect(readFileSync(path.join(out, 'motions.json'), 'utf8')).toBe('{}');
+    expect(readdirSync(out).sort()).toEqual([
+      'motions.json',
+      'notes.txt',
+      'p2l.js',
+      'p2l_runtime.wasm',
+      'rig.json',
+      'rig.p2lrt',
+      'web_ui.json',
+    ]);
   });
 
   it('propagates conversion errors before writing anything', async () => {

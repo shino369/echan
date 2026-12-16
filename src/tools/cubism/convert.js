@@ -8,6 +8,38 @@ import { StrTable, Out, writeGrid, writeChannels, writeBindings, buildContainer 
 
 const KEY_SNAP = 0.001;
 const DEFAULT_DRAW_ORDER = 500;
+
+/**
+ * Returns the float32 nearest [x + delta] in the delta direction, moved further one ULP at a time
+ * until the float32 gap from [x] is at least float32(|delta|). Keeps guard keys strictly monotonic
+ * and strictly outside the runtime's `< KEY_SNAP` snap comparison.
+ * @param {number} x @param {number} delta
+ */
+/** The next float32 above [v] (or below, with [up] false). @param {number} v @param {boolean} up */
+function adjacentF32(v, up) {
+  if (!Number.isFinite(v)) return v;
+  const dv = new DataView(new ArrayBuffer(4));
+  dv.setFloat32(0, v, true);
+  let bits = dv.getUint32(0, true);
+  if (v === 0) bits = up ? 1 : 0x80000001;
+  else bits = v > 0 === up ? bits + 1 : bits - 1;
+  dv.setUint32(0, bits, true);
+  return dv.getFloat32(0, true);
+}
+
+function stepF32(x, delta) {
+  const up = delta > 0;
+  const target = Math.fround(Math.abs(delta));
+  /** @param {number} v */
+  const adjacent = (v) => adjacentF32(v, up);
+  let y = Math.fround(x + delta);
+  if (up ? y <= x : y >= x) y = adjacent(x);
+  while (Number.isFinite(y) && Math.abs(Math.fround(y - x)) < target) y = adjacent(y);
+  if (!Number.isFinite(y)) {
+    throw new Error(`guard key for ${x} is out of range\nFix: check the model's parameter keys`);
+  }
+  return y;
+}
 const GENERATOR = 'echan-cubism-converter';
 const GENERATOR_VERSION = '1.0.0';
 
@@ -19,12 +51,89 @@ export const LIMITS = {
 };
 /** Dense grid cell cap, matching the P2L runtime's `Keyform grid too large` limit. */
 export const MAX_GRID_CELLS = 1 << 24;
+/** Total gated-grid cells over the whole model (ancestor part bands can multiply a grid). */
+export const MAX_MODEL_GRID_CELLS = 1 << 23;
 /** Keyform geometry caps (warp points, mesh vertices): per object and for the whole model. */
 export const MAX_KEYFORM_POINTS = 1 << 22;
 export const MAX_MODEL_POINTS = 1 << 25;
+/** Model-wide record caps for copied keyforms, blend-shape targets/constraints, masks and glue. */
+export const MAX_MODEL_RECORDS = 1 << 22;
+/** Model-wide triangle index cap (pool reuse across meshes copies indices). */
+export const MAX_MODEL_TRIANGLES = 1 << 25;
+/** Color table cap: base multiply/screen colors are copied into JS arrays. */
+export const MAX_COLOR_ENTRIES = 1 << 20;
+/** Model-wide gated-grid ancestor walk cap (parts × objects). */
+export const MAX_MODEL_GATED_STEPS = 1 << 20;
+/** Companion JSON caps: number of reads and cumulative bytes read for one model. */
+export const MAX_COMPANION_FILES = 256;
+export const MAX_COMPANION_BYTES = 64 * 1024 * 1024;
 /** Texture page caps: entry count and total bytes of distinct page files kept in memory. */
 export const MAX_TEXTURES = 64;
 export const MAX_TEXTURE_BYTES = 192 * 1024 * 1024;
+
+/**
+ * A budget for the whole model's gated grid cells; throws a Fix-bearing error past [perObject]
+ * for one grid or [total] overall.
+ * @param {number} [perObject] @param {number} [total]
+ * @returns {(cells: number, what: string) => void}
+ */
+export function gridCellBudget(perObject = MAX_GRID_CELLS, total = MAX_MODEL_GRID_CELLS) {
+  let used = 0;
+  return (cells, what) => {
+    used += cells;
+    if (cells > perObject || used > total) {
+      throw new Error(
+        `${what} keyform grid is too large (${cells} cells, ${used} total; limits ${perObject} per object, ${total} total)\nFix: use a smaller model`
+      );
+    }
+  };
+}
+
+/**
+ * A budget for copied model records (keyforms, targets, constraints, masks, glue pairs); throws a
+ * Fix-bearing error past [limit].
+ * @param {number} [limit]
+ * @returns {(n: number, what: string) => void}
+ */
+export function recordBudget(limit = MAX_MODEL_RECORDS) {
+  let used = 0;
+  return (n, what) => {
+    used += n;
+    if (used > limit) {
+      throw new Error(
+        `${what} is too large for the model (${used} entries; limit ${limit})\nFix: use a smaller model`
+      );
+    }
+  };
+}
+
+/**
+ * A budget for optional companion JSON reads; throws a Fix-bearing error past [maxFiles] reads
+ * or [maxBytes] cumulative bytes.
+ * @param {number} [maxFiles] @param {number} [maxBytes]
+ * @returns {(bytes: number) => void}
+ */
+export function companionJsonBudget(
+  maxFiles = MAX_COMPANION_FILES,
+  maxBytes = MAX_COMPANION_BYTES
+) {
+  let files = 0;
+  let bytes = 0;
+  return (size) => {
+    files += 1;
+    bytes += size;
+    if (files > maxFiles) {
+      throw new Error(
+        `too many companion JSON files (limit ${maxFiles})\nFix: use a smaller model`
+      );
+    }
+    if (bytes > maxBytes) {
+      throw new Error(
+        `companion JSON files are too large (${bytes} bytes; limit ${maxBytes})\nFix: use a smaller model`
+      );
+    }
+  };
+}
 
 /**
  * A budget for distinct texture page bytes; throws a Fix-bearing error past [limit].
@@ -75,8 +184,10 @@ const arr = (v) => (Array.isArray(v) ? v : []);
 /** @param {unknown} v @returns {Record<string, any>} */
 const asObject = (v) =>
   v && typeof v === 'object' && !Array.isArray(v) ? /** @type {any} */ (v) : {};
+/** True when [v] is a number that fits in a finite float32. @param {unknown} v @returns {v is number} */
+const isF32 = (v) => typeof v === 'number' && Number.isFinite(Math.fround(v));
 /** @param {unknown} v @param {number} fallback @returns {number} */
-const num = (v, fallback) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+const num = (v, fallback) => (isF32(v) ? v : fallback);
 /** @param {unknown} v @returns {string} */
 const text = (v) => (v == null ? '' : String(v));
 /** @param {unknown} v @returns {string} */
@@ -273,7 +384,7 @@ export function normalizeParam(p, value) {
 export function parseCurveList(segments) {
   const startTime = segments[0];
   const startValue = segments[1];
-  if (!Number.isFinite(startTime) || !Number.isFinite(startValue)) return null;
+  if (!isF32(startTime) || !isF32(startValue)) return null;
   /** @type {any[]} */
   const out = [];
   let i = 2;
@@ -283,7 +394,7 @@ export function parseCurveList(segments) {
     const need = code === 1 ? 6 : 2;
     if (i + need >= segments.length) break;
     const nums = Array.from({ length: need }, (_, k) => segments[i + 1 + k]);
-    if (!nums.every(Number.isFinite)) return null;
+    if (!nums.every(isF32)) return null;
     /** @type {any} */
     const seg = { type: code };
     if (code === 1) {
@@ -324,10 +435,12 @@ const pickColor = (table, idx, fallback) => (idx >= 0 && table[idx] ? table[idx]
  * @param {number} V moc3 version
  */
 function colorDelta(F, colors, kind, kf, firstKf, firstColor, V) {
+  // Per-keyform color tables (warpKeyform/meshKeyform.multiplyColor/screenColor) are v5+; on v4 a
+  // blend-shape keyform has no color delta, so falling back to base color rows would double them.
+  if (!colors || V < 5) return { mul: BLACK, scr: BLACK };
   const mulField = `${kind}Keyform.multiplyColor`;
-  const hasTables = V >= 5;
-  const mi = hasTables ? F[mulField][kf] : firstColor + (kf - firstKf);
-  const si = hasTables ? F[`${kind}Keyform.screenColor`][kf] : mi;
+  const mi = F[mulField][kf];
+  const si = F[`${kind}Keyform.screenColor`][kf];
   return { mul: pickColor(colors.mul, mi, BLACK), scr: pickColor(colors.scr, si, BLACK) };
 }
 
@@ -360,19 +473,32 @@ function applyChannelBases(base, channels, defaults) {
  */
 
 /**
+ * `realpathSync.native` (actual on-disk casing) with a fallback to the portable resolver.
+ * @param {string} p
+ */
+function realPath(p) {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return realpathSync(p);
+  }
+}
+
+/**
  * Converts the Cubism package in [modelDir] (using [model3Name] inside it) to P2LRT v2 bytes.
  * Referenced files must resolve inside [modelDir]; malformed optional companions are skipped
  * with a warning in `report.warnings`.
  * @param {string} modelDir
  * @param {string} [model3Name]
+ * @param {{ textureByteLimit?: number }} [options]
  * @returns {{ bytes: Buffer, report: ConvertReport, data: any }}
  */
-export function convertModel(modelDir, model3Name = 'layout.model3.json') {
-  const root = realpathSync(modelDir);
-  const prefix = root + path.sep;
-  /** @type {ConvertReport} */
+export function convertModel(modelDir, model3Name = 'layout.model3.json', options = {}) {
+  const root = realPath(modelDir);
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
   /** @type {ConvertReport} */
   const report = { version: 0, warnings: [], counts: {} };
+  const useCompanionJson = companionJsonBudget();
 
   /**
    * Resolves a model3-referenced path, refusing absolute paths, `..` escapes, symlink escapes,
@@ -407,7 +533,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       }
       return null;
     }
-    const real = realpathSync(full);
+    const real = realPath(full);
     if (!real.startsWith(prefix)) {
       throw new Error(
         `${what} "${rel}" resolves outside the model folder\nFix: replace the link with a file inside ${root}`
@@ -449,6 +575,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   function readOptionalJson(rel, what) {
     const ref = resolveRef(rel, what, false);
     if (!ref) return null;
+    useCompanionJson(ref.size);
     try {
       return parseJson(readBuf(ref, what, LIMITS.json), String(rel), what);
     } catch (err) {
@@ -473,7 +600,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     );
   }
   const mocRef = /** @type {{ full: string, size: number }} */ (resolveRef(refs.Moc, 'moc3', true));
-  const moc = parseMoc(readBuf(mocRef, 'moc3', LIMITS.moc));
+  const moc = parseMoc(readBuf(mocRef, 'moc3', LIMITS.moc), { maxAlloc: LIMITS.moc * 2 });
   const F = /** @type {Record<string, any>} */ (moc.fields);
   const V = moc.version;
   const counts = moc.counts;
@@ -483,6 +610,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
    * @param {number} start @param {number} count @param {number} len @param {string} what
    */
   const checkRange = (start, count, len, what) => {
+    // Cubism uses -1 as the first index of an empty range (e.g. firstBinding with count 0).
+    if (start === -1 && count === 0) return;
     if (start < 0 || count < 0 || !(start + count <= len)) {
       throw new Error(
         `${what} is out of range (${start}+${count} of ${len})\nFix: re-export the model in Cubism Editor`
@@ -490,6 +619,11 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     }
   };
   const usePoints = pointBudget();
+  const useGridCells = gridCellBudget();
+  const useRecords = recordBudget();
+  const useTriangles = recordBudget(MAX_MODEL_TRIANGLES);
+  const useColors = recordBudget(MAX_COLOR_ENTRIES);
+  const useGatedSteps = recordBudget(MAX_MODEL_GATED_STEPS);
   const canvas = moc.canvas;
   const ppu = canvas.pixelsPerUnit;
   const p2lCanvas = {
@@ -519,9 +653,10 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     });
   }
   const cdi = asObject(readOptionalJson(refs.DisplayInfo, 'DisplayInfo'));
-  for (const p of arr(cdi.Parameters)) {
+  for (const rawParam of arr(cdi.Parameters)) {
+    const p = asObject(rawParam);
     const i = pMap.get(p.Id);
-    if (i !== undefined && p.Name) params[i].name = p.Name;
+    if (i !== undefined && typeof p.Name === 'string' && p.Name) params[i].name = p.Name;
   }
   const fullParams = params.map((p) => ({ ...p, blend: p.type === 1 }));
   const defaults = params.map((p) => normalizeParam(p, p.def));
@@ -537,6 +672,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   }
   /** @param {number} bandIdx */
   const bandAxes = (bandIdx) => {
+    checkRange(bandIdx, 1, F['band.firstEntry'].length, `band ${bandIdx}`);
     const first = F['band.firstEntry'][bandIdx];
     const n = F['band.entryCount'][bandIdx];
     checkRange(first, n, F['bindingIndex'].length, `band ${bandIdx} entries`);
@@ -575,15 +711,20 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   /** @param {number} pIdx @returns {number} */
   const keyTolerance = (pIdx) => {
     const d = F['parameter.decimals'][pIdx];
-    return d >= 0 ? Math.fround(Number('1e-' + d)) : Math.fround(10 ** -d);
+    const eps = d >= 0 ? Number('1e-' + d) : 10 ** -d;
+    return Number.isFinite(eps) ? Math.fround(eps) : 0;
   };
   /**
    * Extends an axis with guard keys so the object is inactive outside the Cubism range: active
-   * for f32(first - 10^-d) <= v < f32(last + 10^-d). A lower guard adds two keys (form 0 one
-   * KEY_SNAP before the cutoff, the active form on the cutoff); an upper guard adds the active
-   * form one KEY_SNAP before the cutoff when there is room, then the form-0 key on the cutoff.
-   * That keeps the transition within the runtime's 0.001 key snap instead of ramping over
-   * 10^-decimals.
+   * for f32(first - 10^-d) <= v < f32(last + 10^-d). Guard keys are placed in float32 ULP space
+   * so each guard pair (and guard to authored key) is at least KEY_SNAP apart in float32; the
+   * runtime checks the lower key first with a strict < KEY_SNAP snap, so closer keys steal the
+   * snap. A lower guard adds two keys (form 0 below the cutoff, the active form on the cutoff), or
+   * one key when the cutoff rounds to the first key. An upper guard adds the active form just
+   * before the cutoff when it fits, then the form-0 key on the cutoff; when the cutoff lands
+   * within KEY_SNAP of the last key, the trailing authored keys move down a few ULPs instead so
+   * the cutoff stays reachable, and a cutoff that rounds to the last key gets a guard just above
+   * it.
    * @param {{ param: number, keys: number[] }} axis
    * @returns {{ param: number, keys: number[], origLen: number, lower: number, upper: number }}
    */
@@ -601,15 +742,72 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const pr = params[axis.param];
     const lowerCut = Math.fround(first - eps);
     const upperCut = Math.fround(last + eps);
-    const lower = lowerCut > pr.min ? 2 : 0;
-    const upper = upperCut <= pr.max ? (Math.fround(upperCut - KEY_SNAP) > last ? 2 : 1) : 0;
+    /** @type {number[]} */
+    const before = [];
+    let lower = lowerCut > pr.min ? (lowerCut < first ? 2 : 1) : 0;
+    if (lower === 2) before.push(stepF32(lowerCut, -KEY_SNAP), lowerCut);
+    else if (lower === 1) before.push(stepF32(first, -KEY_SNAP));
+    let originals = axis.keys.slice();
+    /** @type {number[]} */
+    const after = [];
+    let upper = 0;
+    if (upperCut <= pr.max) {
+      if (upperCut > last) {
+        const pre = stepF32(upperCut, -KEY_SNAP);
+        const smallShift = Math.max(1e-6 * Math.abs(last), 1e-9);
+        if (pre > last) {
+          upper = 2;
+          after.push(pre, upperCut);
+        } else if (originals.length === 1 && last - pre > smallShift) {
+          // A tolerance finer than the runtime's snap (decimals >= 4) leaves no room between the
+          // authored key and a cutoff guard; centre the single active key so the upper cutoff is
+          // reachable, with one zero guard below it when the lower cutoff is inside the range.
+          originals = [pre];
+          if (lower) before.length = 0;
+          const off = stepF32(pre, -KEY_SNAP);
+          lower = off > pr.min ? 1 : 0;
+          if (lower) before.push(off);
+          upper = 1;
+          after.push(upperCut);
+        } else if (last - pre <= smallShift) {
+          // The cutoff lies within KEY_SNAP of the last key: move the trailing authored keys down
+          // (keeping them strictly ordered) so the cutoff key is at least KEY_SNAP from its lower
+          // neighbour.
+          const shifted = originals.slice();
+          const floorKey = before.length ? before[before.length - 1] : -Infinity;
+          let limit = pre;
+          let i = shifted.length - 1;
+          let fitted = true;
+          while (i >= 0 && shifted[i] >= limit) {
+            if (!(limit > floorKey)) {
+              fitted = false;
+              break;
+            }
+            shifted[i] = limit;
+            limit = adjacentF32(limit, false);
+            i -= 1;
+          }
+          upper = 1;
+          if (fitted) {
+            originals = shifted;
+            after.push(upperCut);
+          } else {
+            after.push(stepF32(last, KEY_SNAP));
+          }
+        } else {
+          // Multiple authored keys sit closer than the runtime's snap; keep them unchanged and
+          // hide at the nearest reachable key above the last one.
+          upper = 1;
+          after.push(stepF32(last, KEY_SNAP));
+        }
+      } else if (pr.max > last) {
+        // The cutoff rounded to the last key: keep the authored key active and hide just past it.
+        upper = 1;
+        after.push(stepF32(last, KEY_SNAP));
+      }
+    }
     if (!lower && !upper) return base;
-    const keys = [];
-    if (lower) keys.push(Math.fround(lowerCut - KEY_SNAP), lowerCut);
-    keys.push(...axis.keys);
-    if (upper === 2) keys.push(Math.fround(upperCut - KEY_SNAP), upperCut);
-    else if (upper === 1) keys.push(upperCut);
-    return { ...base, keys, lower, upper };
+    return { ...base, keys: [...before, ...originals, ...after], lower, upper };
   };
   /**
    * Original key index for an extended axis index, or -1 for a form-0 guard key.
@@ -617,52 +815,115 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
    */
   const origIndexAt = (ax, idx) => {
     if (ax.lower > 0) {
-      if (idx < ax.lower) return idx === ax.lower - 1 ? 0 : -1;
+      if (idx < ax.lower) return ax.lower === 2 && idx === 1 ? 0 : -1;
       idx -= ax.lower;
     }
     if (idx < ax.origLen) return idx;
     return ax.upper === 2 && idx - ax.origLen === 0 ? ax.origLen - 1 : -1;
   };
   const nPart = counts[0];
+  /** Maximum parent chain depth for parts and deformers. */
+  const MAX_CHAIN_DEPTH = 1024;
+  // Validate the part forest once (range, cycle, depth) and precompute ancestor enablement so
+  // repeated mesh/deformer checks are O(1).
+  const partEnabled = new Uint8Array(nPart);
+  const partDepth = new Int32Array(nPart);
+  {
+    const state = new Uint8Array(nPart);
+    for (let start = 0; start < nPart; start++) {
+      if (state[start] === 2) continue;
+      let cur = start;
+      /** @type {number[]} */
+      const stack = [];
+      while (cur >= 0 && cur < nPart && state[cur] === 0) {
+        if (stack.length >= MAX_CHAIN_DEPTH) {
+          throw new Error(
+            `part parent chain is too deep (limit ${MAX_CHAIN_DEPTH})\nFix: re-export the model in Cubism Editor`
+          );
+        }
+        state[cur] = 1;
+        stack.push(cur);
+        cur = F['part.parent'][cur];
+      }
+      if (cur >= nPart) checkRange(cur, 1, nPart, 'part reference');
+      else if (cur >= 0 && state[cur] === 1) throw new Error('part parent cycle');
+      while (stack.length) {
+        const i = /** @type {number} */ (stack.pop());
+        const parent = F['part.parent'][i];
+        const depth = parent >= 0 ? partDepth[parent] + 1 : 1;
+        if (depth > MAX_CHAIN_DEPTH) {
+          throw new Error(
+            `part parent chain is too deep (limit ${MAX_CHAIN_DEPTH})\nFix: re-export the model in Cubism Editor`
+          );
+        }
+        partDepth[i] = depth;
+        partEnabled[i] =
+          F['part.enabled'][i] !== 0 && (parent < 0 || partEnabled[parent] !== 0) ? 1 : 0;
+        state[i] = 2;
+      }
+    }
+  }
   /** @param {number} p @returns {number[]} part indices from [p] up to the root. */
   const partChain = (p) => {
     /** @type {number[]} */
     const chain = [];
-    for (let cur = p; cur >= 0; cur = F['part.parent'][cur]) {
-      checkRange(cur, 1, nPart, 'part reference');
-      if (chain.includes(cur)) throw new Error('part parent cycle');
-      chain.push(cur);
-    }
+    for (let cur = p; cur >= 0; cur = F['part.parent'][cur]) chain.push(cur);
     return chain;
   };
+  /** @param {number} p @returns {boolean} */
+  const partChainEnabled = (p) => p < 0 || partEnabled[p] !== 0;
   /**
    * Gated opacity/intensity grid for axes + the part chain's partial band axes, or null when no
    * binding axis can leave its key range. Guard keys carry 0 (or the edge form) so the runtime
    * hides the object outside the Cubism range (the runtime clamps instead of deactivating).
+   * Identical (param, keys) axes are combined because both evaluate at the same value.
    * @param {{ param: number, keys: number[] }[]} axes
    * @param {number} partIdx
    * @param {number[]} forms
    * @returns {{ axes: { param: number, keys: number[] }[], cells: { coord: number[], form: number }[] } | null}
    */
-  const gatedGridFor = (axes, partIdx, forms) => {
-    const own = axes.map(extendToleranceAxis);
-    /** @type {{ param: number, keys: number[], origLen: number, lower: number, upper: number }[]} */
-    const extra = [];
-    for (const cur of partChain(partIdx)) {
-      for (const a of bandAxes(F['part.band'][cur])) {
+  /** @type {Map<number, any[]>} */
+  const bandGuardAxes = new Map();
+  /** @param {number} bandIdx */
+  const guardsForBand = (bandIdx) => {
+    let axes = bandGuardAxes.get(bandIdx);
+    if (!axes) {
+      axes = [];
+      for (const a of bandAxes(bandIdx)) {
         const e = extendToleranceAxis(a);
-        if (e.lower || e.upper) extra.push(e);
+        if (e.lower || e.upper) axes.push(e);
+      }
+      bandGuardAxes.set(bandIdx, axes);
+    }
+    return axes;
+  };
+  const gatedGridFor = (axes, partIdx, forms) => {
+    /** @type {({ param: number, keys: number[], origLen: number, lower: number, upper: number, ownIndex?: number })[]} */
+    const candidates = axes.map((a, i) => ({ ...extendToleranceAxis(a), ownIndex: i }));
+    for (const cur of partChain(partIdx)) {
+      useGatedSteps(1, `part ${partIdx} gated grid ancestors`);
+      const guardAxes = guardsForBand(F['part.band'][cur]);
+      if (guardAxes.length) {
+        useGatedSteps(guardAxes.length, `part ${partIdx} gated grid axes`);
+        candidates.push(...guardAxes);
       }
     }
-    if (!own.some((a) => a.lower || a.upper) && extra.length === 0) return null;
-    const all = [...own, ...extra];
-    const lens = all.map((a) => a.keys.length);
-    const total = lens.reduce((n, l) => n * l, 1);
-    if (!(total <= MAX_GRID_CELLS)) {
-      throw new Error(
-        `gated keyform grid is too large (${total} cells; limit ${MAX_GRID_CELLS})\nFix: use a smaller model`
-      );
+    if (candidates.length === 0 || !candidates.some((a) => a.lower || a.upper)) return null;
+    /** @type {Set<string>} */
+    const seenAxes = new Set();
+    const all = [];
+    for (const a of candidates) {
+      const key = `${a.param}:${a.keys.join(',')}`;
+      // Own axes index the object's keyform table, so identical own axes stay; ancestor (gate
+      // only) axes that repeat an own axis or another ancestor axis can be folded into one.
+      if (a.ownIndex === undefined && seenAxes.has(key)) continue;
+      seenAxes.add(key);
+      all.push(a);
     }
+    const lens = all.map((a) => a.keys.length);
+    let total = 1;
+    for (const l of lens) total *= l;
+    useGridCells(total, 'gated');
     const ownStrides = [];
     let stride = 1;
     for (const a of axes) {
@@ -681,7 +942,9 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
         coord.push(idx);
         const oi = origIndexAt(all[j], idx);
         if (oi < 0) ok = false;
-        else if (j < own.length) kf += oi * ownStrides[j];
+        else if (all[j].ownIndex !== undefined) {
+          kf += oi * ownStrides[/** @type {number} */ (all[j].ownIndex)];
+        }
       }
       cells.push({ coord, form: ok ? forms[kf] : 0 });
     }
@@ -706,9 +969,21 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     for (let b = 0; b < counts[25]; b++) {
       const fk = F['bsBinding.firstKey'][b];
       const kc = F['bsBinding.keyCount'][b];
+      if (kc === 0) {
+        throw new Error(
+          `blend shape binding ${b} has no keys\nFix: re-export the model in Cubism Editor`
+        );
+      }
       checkRange(fk, kc, F['keys'].length, `blend shape binding ${b} keys`);
+      const baseKey = F['bsBinding.baseKey'][b];
+      if (!(baseKey >= 0 && baseKey < kc)) {
+        throw new Error(
+          `blend shape binding ${b} base key ${baseKey} is out of range (0..${kc - 1})\nFix: re-export the model in Cubism Editor`
+        );
+      }
+      useRecords(kc, `blend shape binding ${b} keys`);
       bsKeys.push(Array.from(F['keys'].slice(fk, fk + kc)));
-      bsBaseKey.push(F['bsBinding.baseKey'][b]);
+      bsBaseKey.push(baseKey);
     }
   }
   /** @type {{ param: any, points: any[] }[]} */
@@ -716,9 +991,11 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const constraintCount = V >= 4 ? counts[30] : 0;
   for (let k = 0; k < constraintCount; k++) {
     const param = F['constraint.parameter'][k];
+    checkRange(param, 1, nP, `constraint ${k} parameter`);
     const fv = F['constraint.firstValue'][k];
     const nv = F['constraint.valueCount'][k];
     checkRange(fv, nv, F['constraintValue.key'].length, `constraint ${k} values`);
+    useRecords(nv, `constraint ${k} values`);
     const points = [];
     for (let i = 0; i < nv; i++) {
       points.push([F['constraintValue.key'][fv + i], F['constraintValue.weight'][fv + i]]);
@@ -737,6 +1014,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       const first = F[`${tag}.firstBinding`][t];
       const cnt = F[`${tag}.bindingCount`][t];
       checkRange(first, cnt, kfBindings, `${tag}.${field} bindings`);
+      useRecords(cnt, `${tag} bindings`);
       for (let i = first; i < first + cnt; i++) map[obj].push(i);
     }
     return map;
@@ -758,9 +1036,17 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
         `blend shape binding ${b} has no owning parameter\nFix: re-export the model in Cubism Editor`
       );
     }
+    const keys = bsKeys[b];
+    const kfCount = kb.keyformCount[kbIdx];
+    if (kfCount !== keys.length) {
+      throw new Error(
+        `blend shape ${kbIdx}: keyform count ${kfCount} != band ${keys.length}\nFix: re-export the model in Cubism Editor`
+      );
+    }
     const first = kb.firstConstraintEntry[kbIdx];
     const n = kb.constraintEntryCount[kbIdx];
     checkRange(first, n, F['constraintIndex'].length, `blend shape ${kbIdx} constraints`);
+    useRecords(n, `blend shape ${kbIdx} constraints`);
     const limits = [];
     for (let e = first; e < first + n; e++) {
       const c = constraints[F['constraintIndex'][e]];
@@ -773,10 +1059,10 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     }
     return {
       param,
-      keys: bsKeys[b],
+      keys,
       neutral: bsBaseKey[b],
       firstKf: kb.firstKeyform[kbIdx],
-      kfCount: kb.keyformCount[kbIdx],
+      kfCount,
       limits,
     };
   };
@@ -785,6 +1071,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   /** @type {{ mul: number[][], scr: number[][] } | null} */
   const colors = V >= 4 ? { mul: [], scr: [] } : null;
   if (colors) {
+    useColors(counts[23], 'multiply colors');
+    useColors(counts[24], 'screen colors');
     for (let i = 0; i < counts[23]; i++) {
       colors.mul.push([F['multiplyColor.r'][i], F['multiplyColor.g'][i], F['multiplyColor.b'][i]]);
     }
@@ -811,17 +1099,6 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   };
 
   // ---- ancestor activity (Cubism hides meshes under a disabled part or deformer) ----
-  /** @param {number} p @returns {boolean} */
-  const partChainEnabled = (p) => partChain(p).every((cur) => F['part.enabled'][cur] !== 0);
-  /** @param {number} d @returns {boolean} */
-  const deformerChainActive = (d) => {
-    if (d < 0) return true;
-    if (F['deformer.enabled'][d] === 0) return false;
-    const part = F['deformer.part'][d];
-    if (part >= 0 && !partChainEnabled(part)) return false;
-    const parent = F['deformer.parent'][d];
-    return parent < 0 || deformerChainActive(parent);
-  };
 
   // ---- deformers (topologically ordered, parents first) ----
   const nD = counts[1];
@@ -834,18 +1111,52 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   /** @type {number[]} */
   const dOrder = [];
   const dSeen = new Uint8Array(nD);
-  /** @param {number} i */
-  const visitD = (i) => {
-    if (dSeen[i] === 2) return;
-    if (dSeen[i] === 1) throw new Error('deformer parent cycle');
-    dSeen[i] = 1;
-    if (dParents[i] >= 0) visitD(dParents[i]);
-    dSeen[i] = 2;
-    dOrder.push(i);
-  };
-  for (let i = 0; i < nD; i++) visitD(i);
+  for (let start = 0; start < nD; start++) {
+    if (dSeen[start] === 2) continue;
+    /** @type {number[]} */
+    const stack = [];
+    let cur = start;
+    while (cur >= 0 && dSeen[cur] !== 2) {
+      if (dSeen[cur] === 1) throw new Error('deformer parent cycle');
+      if (stack.length >= MAX_CHAIN_DEPTH) {
+        throw new Error(
+          `deformer parent chain is too deep (limit ${MAX_CHAIN_DEPTH})\nFix: re-export the model in Cubism Editor`
+        );
+      }
+      dSeen[cur] = 1;
+      stack.push(cur);
+      cur = dParents[cur];
+    }
+    while (stack.length) {
+      const i = /** @type {number} */ (stack.pop());
+      dSeen[i] = 2;
+      dOrder.push(i);
+    }
+  }
   const dRemap = new Int32Array(nD).fill(-1);
   dOrder.forEach((orig, idx) => (dRemap[orig] = idx));
+  // Enabled state of each deformer chain in topological order (parents first), O(nD) overall.
+  const dActive = new Uint8Array(nD);
+  const dDepth = new Int32Array(nD);
+  for (const orig of dOrder) {
+    const part = F['deformer.part'][orig];
+    const parent = dParents[orig];
+    const depth = parent >= 0 ? dDepth[parent] + 1 : 1;
+    if (depth > MAX_CHAIN_DEPTH) {
+      throw new Error(
+        `deformer parent chain is too deep (limit ${MAX_CHAIN_DEPTH})\nFix: re-export the model in Cubism Editor`
+      );
+    }
+    dDepth[orig] = depth;
+    dActive[orig] =
+      F['deformer.enabled'][orig] !== 0 &&
+      (part < 0 || partEnabled[part] !== 0) &&
+      (parent < 0 || dActive[parent] !== 0)
+        ? 1
+        : 0;
+  }
+  /** @param {number} d @returns {boolean} */
+  const deformerChainActive = (d) => d < 0 || dActive[d] === 1;
 
   const warpTargets = hasBs ? targetBindings('warpTarget', 'warp', counts[2]) : [];
   const rotTargets = hasBs && V >= 5 ? targetBindings('rotationTarget', 'rotation', counts[3]) : [];
@@ -856,7 +1167,13 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const deformers = [];
   for (const orig of dOrder) {
     const kind = deformerKind(orig);
+    if (kind !== 0 && kind !== 1) {
+      throw new Error(
+        `deformer ${orig} has unknown kind ${kind}\nFix: re-export the model in Cubism Editor`
+      );
+    }
     const ki = F['deformer.kindIndex'][orig];
+    checkRange(ki, 1, kind === 0 ? counts[2] : counts[3], `deformer ${orig} kindIndex`);
     const parent = dParents[orig] >= 0 ? dRemap[dParents[orig]] : -1;
     const part = F['deformer.part'][orig];
     const visible = F['deformer.visible'][orig] !== 0;
@@ -990,6 +1307,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       }
       const rotKfs = F['rotationKeyform.opacity'].length;
       checkRange(firstKf, nKf, rotKfs, `rotation ${orig} keyforms`);
+      useRecords(nKf, `rotation ${orig} keyforms`);
       const rPar = F['deformer.parent'][orig];
       const scaleFactor = rotScaleFactor(orig);
       const pivotForms = [];
@@ -1039,6 +1357,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       for (const kbIdx of rotTargets[ki] ?? []) {
         const meta = readBsMeta(kbIdx);
         checkRange(meta.firstKf, meta.keys.length, rotKfs, `rotation ${orig} blend shape keyforms`);
+        useRecords(meta.keys.length, `rotation ${orig} blend shape keyforms`);
         const shapeArr = [];
         for (let k = 0; k < meta.keys.length; k++) {
           if (k === meta.neutral) {
@@ -1123,7 +1442,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     checkRange(firstKf, nKf, meshKfs, `mesh ${i} keyforms`);
     checkRange(firstUv, 2 * Vcount, F['uvs'].length, `mesh ${i} uvs`);
     checkRange(idxStart, idxCount, F['triangleIndices'].length, `mesh ${i} indices`);
-    usePoints(nKf * Vcount, `mesh ${i} keyforms`);
+    useTriangles(idxCount, `mesh ${i} indices`);
+    usePoints(nKf * Math.max(1, Vcount), `mesh ${i} keyforms`);
     const fp0 = F['meshKeyform.firstPosition'][firstKf];
     checkRange(fp0, 2 * Vcount, positionsLen, `mesh ${i} positions`);
     const restRaw = F['positions'].slice(fp0, fp0 + 2 * Vcount);
@@ -1181,7 +1501,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     for (const kbIdx of meshTargets[i] ?? []) {
       const meta = readBsMeta(kbIdx);
       checkRange(meta.firstKf, meta.keys.length, meshKfs, `mesh ${i} blend shape keyforms`);
-      usePoints(meta.keys.length * Vcount, `mesh ${i} blend shape`);
+      usePoints(meta.keys.length * Math.max(1, Vcount), `mesh ${i} blend shape`);
       const shapeArr = [];
       for (let k = 0; k < meta.keys.length; k++) {
         if (k === meta.neutral) {
@@ -1230,6 +1550,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const firstMask = F['mesh.firstMask'][i];
     const maskCount = F['mesh.maskCount'][i];
     checkRange(firstMask, maskCount, F['maskEntries'].length, `mesh ${i} masks`);
+    useRecords(maskCount, `mesh ${i} masks`);
     const maskedBy = [];
     for (let k = 0; k < maskCount; k++) {
       const m = F['maskEntries'][firstMask + k];
@@ -1259,7 +1580,15 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const uvs = new Float32Array(2 * Vcount);
     for (let j = 0; j < 2 * Vcount; j++) uvs[j] = F['uvs'][firstUv + j];
     const indices = new Uint32Array(idxCount);
-    for (let j = 0; j < idxCount; j++) indices[j] = F['triangleIndices'][idxStart + j];
+    for (let j = 0; j < idxCount; j++) {
+      const vi = F['triangleIndices'][idxStart + j];
+      if (!(vi >= 0 && vi < Vcount)) {
+        throw new Error(
+          `mesh ${i} index ${vi} is out of range (${Vcount} vertices)\nFix: re-export the model in Cubism Editor`
+        );
+      }
+      indices[j] = vi;
+    }
     meshes.push({
       id: F['mesh.id'][i],
       name: F['mesh.id'][i],
@@ -1287,6 +1616,16 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   // ---- parts ----
   const partIds = /** @type {string[]} */ ([...F['part.id']]);
   const partIndex = new Map(partIds.map((id, i) => [id, i]));
+  /** @type {{ kind: number, target: number }[][]} */
+  const partChildren = Array.from({ length: nPart }, () => []);
+  for (let p = 0; p < nPart; p++) {
+    const parent = F['part.parent'][p];
+    if (parent >= 0 && parent < nPart) partChildren[parent].push({ kind: 0, target: p });
+  }
+  for (let m = 0; m < nM; m++) {
+    const parent = F['mesh.part'][m];
+    if (parent >= 0 && parent < nPart) partChildren[parent].push({ kind: 1, target: m });
+  }
   /** @type {any[]} */
   const parts = [];
   for (let i = 0; i < nPart; i++) {
@@ -1297,6 +1636,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const firstKf = F['part.firstKeyform'][i];
     const partKfs = F['partKeyform.drawOrder'].length;
     checkRange(firstKf, nKf, partKfs, `part ${i} keyforms`);
+    useRecords(nKf, `part ${i} keyforms`);
     const doForms = [];
     for (let c = 0; c < nKf; c++) doForms.push(F['partKeyform.drawOrder'][firstKf + c]);
     const channels = [];
@@ -1304,14 +1644,12 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     if (doGrid) channels.push({ channel: 0, kind: 0, grid: doGrid });
     const drawOrder0 = Math.round(doForms[0]);
     const baseDrawOrder = doGrid ? evalScalar(doGrid, defaults) : drawOrder0;
-    const children = [];
-    for (let p = 0; p < nPart; p++)
-      if (F['part.parent'][p] === i) children.push({ kind: 0, target: p });
-    for (let m = 0; m < nM; m++) if (F['mesh.part'][m] === i) children.push({ kind: 1, target: m });
+    const children = partChildren[i];
     const shapes = [];
     for (const kbIdx of partTargets[i] ?? []) {
       const meta = readBsMeta(kbIdx);
       checkRange(meta.firstKf, meta.keys.length, partKfs, `part ${i} blend shape keyforms`);
+      useRecords(meta.keys.length, `part ${i} blend shape keyforms`);
       const shapeArr = [];
       for (let k = 0; k < meta.keys.length; k++) {
         if (k === meta.neutral) {
@@ -1363,19 +1701,45 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const gObjNested = F['groupObject.nestedGroup'];
   const gFirst = F['group.firstObject'];
   const gCount = F['group.objectCount'];
+  const MAX_DRAW_DEPTH = 256;
+  const MAX_DRAW_NODES = 1 << 18;
+  /** @type {Set<number>} */
+  const seenGroups = new Set();
+  let drawNodes = 0;
   /**
    * @param {number} gi @param {number} part @param {number} drawOrder
-   * @param {Set<number>} [visiting]
+   * @param {Set<number>} [visiting] @param {number} [depth]
    * @returns {any}
    */
-  const buildGroup = (gi, part, drawOrder, visiting = new Set()) => {
+  const buildGroup = (gi, part, drawOrder, visiting = new Set(), depth = 0) => {
     if (visiting.has(gi)) throw new Error('draw group cycle');
-    const path = new Set(visiting).add(gi);
+    if (depth > MAX_DRAW_DEPTH) {
+      throw new Error(
+        `draw group nesting is too deep (limit ${MAX_DRAW_DEPTH})\nFix: re-export the model in Cubism Editor`
+      );
+    }
+    if (seenGroups.has(gi)) {
+      throw new Error(
+        `draw group ${gi} is referenced more than once\nFix: re-export the model in Cubism Editor`
+      );
+    }
+    seenGroups.add(gi);
+    visiting.add(gi);
+    if (++drawNodes > MAX_DRAW_NODES) {
+      throw new Error(
+        `draw tree is too large (limit ${MAX_DRAW_NODES} nodes)\nFix: use a smaller model`
+      );
+    }
     const children = [];
     const first = gFirst[gi];
     const cnt = gCount[gi];
     checkRange(first, cnt, gObjKind.length, `group ${gi} objects`);
     for (let k = 0; k < cnt; k++) {
+      if (++drawNodes > MAX_DRAW_NODES) {
+        throw new Error(
+          `draw tree is too large (limit ${MAX_DRAW_NODES} nodes)\nFix: use a smaller model`
+        );
+      }
       const kind = gObjKind[first + k];
       const idx = gObjIndex[first + k];
       if (kind === 0) {
@@ -1392,11 +1756,12 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
             drawOrder: Math.round(F['partKeyform.drawOrder'][partDo]),
             channels: [],
             composite: null,
-            children: buildGroup(nested, idx, 0, path).children,
+            children: buildGroup(nested, idx, 0, visiting, depth + 1).children,
           },
         });
       }
     }
+    visiting.delete(gi);
     return { part, drawOrder, channels: [], composite: null, children };
   };
   const drawTree =
@@ -1420,6 +1785,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     if (kfCount !== nKf) throw new Error(`glue ${g}: keyform count ${kfCount} != band ${nKf}`);
     const firstKf = F['glue.firstKeyform'][g];
     checkRange(firstKf, nKf, F['glueKeyform.intensity'].length, `glue ${g} keyforms`);
+    useRecords(nKf, `glue ${g} keyforms`);
     const intForms = [];
     for (let c = 0; c < nKf; c++) intForms.push(F['glueKeyform.intensity'][firstKf + c]);
     const channels = [];
@@ -1430,6 +1796,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const infoCount = F['glue.infoCount'][g];
     const pairCount = Math.floor(infoCount / 2);
     checkRange(firstInfo, pairCount * 2, F['glueInfo.vertex'].length, `glue ${g} info`);
+    useRecords(pairCount, `glue ${g} pairs`);
     for (let p = 0; p < pairCount; p++) {
       const e = firstInfo + 2 * p;
       pairs.push({
@@ -1469,7 +1836,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const textures = [];
   /** @type {Map<string, any>} */
   const texturePages = new Map();
-  const useTextureBytes = textureByteBudget();
+  const useTextureBytes = textureByteBudget(options.textureByteLimit);
   for (const rel of arr(refs.Textures)) {
     if (textures.length >= MAX_TEXTURES) {
       throw new Error(`too many textures (limit ${MAX_TEXTURES})\nFix: use fewer texture pages`);
@@ -1498,13 +1865,23 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const physics = { fps: 0, groups: [], usesY: false };
   const pj = asObject(readOptionalJson(refs.Physics, 'Physics'));
   const pjMeta = asObject(pj.Meta);
-  const dict = new Map(arr(pjMeta.PhysicsDictionary).map((d) => [d.Id, d.Name]));
+  const dict = new Map(
+    arr(pjMeta.PhysicsDictionary)
+      .filter((raw) => raw && typeof raw === 'object' && !Array.isArray(raw))
+      .map((raw) => {
+        const d = asObject(raw);
+        return [text(d.Id), text(d.Name)];
+      })
+  );
   /** @param {unknown} t */
   const srcType = (t) => (t === 'X' ? 0 : t === 'Angle' ? 1 : t === 'Y' ? 2 : 0);
   physics.fps = num(pjMeta.Fps, 0);
-  for (const s of arr(pj.PhysicsSettings)) {
+  for (const rawSetting of arr(pj.PhysicsSettings)) {
+    if (!rawSetting || typeof rawSetting !== 'object' || Array.isArray(rawSetting)) continue;
+    const s = asObject(rawSetting);
     const inputs = [];
-    for (const inp of arr(s.Input)) {
+    for (const rawInput of arr(s.Input)) {
+      const inp = asObject(rawInput);
       const pid = pMap.get(asObject(inp.Source).Id);
       if (pid === undefined) continue;
       inputs.push({
@@ -1514,37 +1891,51 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
         reflect: !!inp.Reflect,
       });
     }
+    const verts = arr(s.Vertices);
     const outputs = [];
-    for (const out of arr(s.Output)) {
+    let skippedOutputs = 0;
+    for (const rawOutput of arr(s.Output)) {
+      const out = asObject(rawOutput);
       const pid = pMap.get(asObject(out.Destination).Id);
       if (pid === undefined) continue;
+      const vertex = out.VertexIndex;
+      if (!Number.isInteger(vertex) || vertex < 0 || vertex >= verts.length) {
+        skippedOutputs += 1;
+        continue;
+      }
       outputs.push({
         param: pid,
-        vertex: out.VertexIndex,
+        vertex,
         scale: num(out.Scale, 1),
         weight: num(out.Weight, 1),
         source: srcType(out.Type),
         reflect: !!out.Reflect,
       });
     }
-    const verts = arr(s.Vertices);
+    const settingId = text(s.Id);
+    if (skippedOutputs > 0) {
+      report.warnings.push(
+        `physics "${settingId}" has ${skippedOutputs} output(s) with an invalid vertex index; skipped`
+      );
+    }
     const segments = [];
     for (let i = 1; i < verts.length; i++) {
       const a = asObject(asObject(verts[i - 1]).Position);
       const b = asObject(asObject(verts[i]).Position);
+      const v = asObject(verts[i]);
       segments.push({
         length: Math.hypot(num(b.X, 0) - num(a.X, 0), num(b.Y, 0) - num(a.Y, 0)),
-        mobility: num(verts[i].Mobility, 1),
-        delay: num(verts[i].Delay, 1),
-        acceleration: num(verts[i].Acceleration, 1),
+        mobility: num(v.Mobility, 1),
+        delay: num(v.Delay, 1),
+        acceleration: num(v.Acceleration, 1),
       });
     }
     const norm = asObject(s.Normalization);
     const pn = asObject(norm.Position);
     const an = asObject(norm.Angle);
     const group = {
-      id: s.Id,
-      name: dict.get(s.Id) ?? s.Id,
+      id: settingId,
+      name: text(dict.get(settingId) ?? settingId),
       inputs,
       outputs,
       segments,
@@ -1564,7 +1955,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   }
 
   // ---- expressions ----
-  const mocBase = refs.Moc.replace(/\.moc3$/i, '');
+  const mocBase = path.posix.basename(refs.Moc.replace(/\\/g, '/')).replace(/\.moc3$/i, '');
   /** @type {any[]} */
   const expressions = [];
   for (const e of arr(refs.Expressions)) {
@@ -1574,7 +1965,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     let id = path.basename(text(entry.File)).replace(/\.exp3\.json$/i, '');
     if (id.startsWith(mocBase + '.')) id = id.slice(mocBase.length + 1);
     const params = [];
-    for (const p of arr(ej.Parameters)) {
+    for (const rawParam of arr(ej.Parameters)) {
+      const p = asObject(rawParam);
       const pid = pMap.get(p.Id);
       if (pid === undefined) continue;
       const blend = p.Blend === 'Multiply' ? 1 : p.Blend === 'Overwrite' ? 2 : 0;
@@ -1583,7 +1975,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     if (params.length === 0) continue;
     expressions.push({
       id,
-      name: entry.Name ?? id,
+      name: typeof entry.Name === 'string' && entry.Name ? entry.Name : id,
       fadeIn: num(ej.FadeInTime, 0.5),
       fadeOut: num(ej.FadeOutTime, 0.5),
       params,
@@ -1597,7 +1989,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const cext = [];
   /** @param {any} meta @param {any} entry @param {string} key */
   const clipFade = (meta, entry, key) => {
-    const v = num(meta[key], num(entry[key], 1));
+    // Cubism SDK: the model3.json motion entry's FadeInTime/FadeOutTime overrides motion3 Meta.
+    const v = num(entry[key], num(meta[key], 1));
     return v < 0 ? -1 : v;
   };
   const motions = asObject(refs.Motions);
@@ -1644,7 +2037,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
           if (pid === undefined) continue;
           const ci = curves.length;
           curves.push({ param: pid, ...parsed });
-          if (Number.isFinite(c.FadeInTime) || Number.isFinite(c.FadeOutTime)) {
+          if (isF32(c.FadeInTime) || isF32(c.FadeOutTime)) {
             curveFades.push({
               curve: ci,
               fadeIn: num(c.FadeInTime, -1),
@@ -1672,7 +2065,11 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
         }
       }
       const events = arr(mj.UserData)
-        .map((ev) => ({ time: num(ev.Time, 0), value: text(ev.Value) }))
+        .filter((rawEvent) => rawEvent && typeof rawEvent === 'object')
+        .map((rawEvent) => {
+          const ev = asObject(rawEvent);
+          return { time: num(ev.Time, 0), value: text(ev.Value) };
+        })
         .sort((a, b) => a.time - b.time);
       const clipIndex = clips.length;
       clips.push({
@@ -1712,7 +2109,9 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   ];
   for (const g of pGroups) {
     const name = asObject(g).Name;
-    if (name !== 'EyeBlink' && name !== 'LipSync') standard.push([name, arr(asObject(g).Ids)]);
+    if (typeof name === 'string' && name && name !== 'EyeBlink' && name !== 'LipSync') {
+      standard.push([name, arr(asObject(g).Ids)]);
+    }
   }
   /** @type {any[]} */
   const roles = [];
@@ -1737,7 +2136,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       const entry = asObject(h);
       const mi = meshIndex.get(entry.Id);
       if (mi === undefined) continue;
-      const name = entry.Name ?? entry.Id;
+      const name = typeof entry.Name === 'string' && entry.Name ? entry.Name : text(entry.Id);
       if (!byName.has(name)) byName.set(name, []);
       /** @type {number[]} */ (byName.get(name)).push(mi);
     }

@@ -869,3 +869,43 @@ export function buildUnownedBandMoc() {
     },
   });
 }
+
+/**
+ * A one-mesh model whose opacity channel is gated by one parameter with the given keys, decimals
+ * and parameter range; used to probe guard keys at exact Cubism thresholds.
+ * @param {{ keys: number[], decimals?: number, min?: number, max?: number, def?: number }} options
+ */
+export function buildAxisMoc({ keys, decimals = 3, min = -1, max = 1, def = 0 }) {
+  const nKf = keys.length;
+  return buildTinyMoc({
+    paramNames: ['ParamX'],
+    paramDefs: [{ min, max, def }],
+    meshNames: ['M'],
+    mutate(fields, counts) {
+      counts[13] = 1;
+      counts[11] = 1;
+      counts[14] = keys.length;
+      counts[12] = 2;
+      counts[9] = nKf;
+      fields['parameter.firstBinding'] = [0];
+      fields['parameter.bindingCount'] = [1];
+      fields['parameter.decimals'] = [decimals];
+      fields['binding.firstKey'] = [0];
+      fields['binding.keyCount'] = [keys.length];
+      fields['keys'] = keys;
+      fields['bindingIndex'] = [0];
+      fields['band.firstEntry'] = [0, 0];
+      fields['band.entryCount'] = [1, 0];
+      fields['part.band'] = [1];
+      fields['mesh.band'] = [0];
+      fields['mesh.keyformCount'] = [nKf];
+      fields['meshKeyform.opacity'] = new Array(nKf).fill(1);
+      fields['meshKeyform.drawOrder'] = new Array(nKf).fill(100);
+      fields['meshKeyform.firstPosition'] = Array.from({ length: nKf }, (_, i) => i * 6);
+      const pos = [];
+      for (let i = 0; i < nKf; i++) pos.push(0, 0, 1, 0, 0, 1);
+      fields['positions'] = pos;
+      counts[10] = pos.length;
+    },
+  });
+}

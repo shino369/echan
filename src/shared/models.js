@@ -9,6 +9,7 @@ export const BUILTIN_MODEL = 'echan';
 /** Files a folder needs to be listed and loaded as a model (web_ui.json is optional). */
 export const MODEL_RIG_FILES = ['p2l.js', 'p2l_runtime.wasm', 'rig.json', 'rig.p2lrt'];
 const BAD_NAME_CHARS = /[\\/<>:"|?*]/;
+const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 const MAX_NAME = 80;
 
 /** Path-forbidden or control character (never allowed in a model folder name). @param {string} ch */
@@ -25,7 +26,8 @@ export function validModelName(name) {
     name !== '..' &&
     !name.startsWith('.') &&
     !name.endsWith('.') &&
-    !Array.from(name).some(isBadNameChar)
+    !Array.from(name).some(isBadNameChar) &&
+    !RESERVED_NAME.test(name)
   );
 }
 
@@ -51,7 +53,9 @@ export function deriveModelName(target) {
     .join('')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/\.+$/, '');
+    .replace(/[\s.]+$/g, '')
+    .slice(0, MAX_NAME)
+    .replace(/[\s.]+$/g, '');
   return validModelName(cleaned) ? cleaned : 'model';
 }
 

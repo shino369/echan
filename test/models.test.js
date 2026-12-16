@@ -46,6 +46,10 @@ describe('model names', () => {
       'a*b',
       'a?b',
       'a\u0000b',
+      'CON',
+      'nul.txt',
+      'com1',
+      'LPT9.backup',
       'x'.repeat(81),
       null,
       7,
@@ -61,6 +65,9 @@ describe('model names', () => {
     expect(deriveModelName('bad:name?.model3.json')).toBe('bad-name-');
     expect(deriveModelName('...')).toBe('model');
     expect(deriveModelName('')).toBe('model');
+    expect(deriveModelName('name . . ')).toBe('name');
+    expect(deriveModelName('con.html')).toBe('model');
+    expect(deriveModelName(`${'x'.repeat(100)}.html`)).toBe('x'.repeat(80));
   });
 });
 

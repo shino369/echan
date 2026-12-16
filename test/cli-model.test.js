@@ -63,6 +63,18 @@ describe('echan model', () => {
     expect(t2.out).toContain('  mine  models/avatars/mine');
   });
 
+  it.skipIf(process.platform !== 'win32')(
+    'marks an ECHAN_MODEL override active regardless of path case',
+    async () => {
+      const dir = fresh();
+      makeModel(path.join(dir, 'models', 'avatars', 'mine'));
+      const override = path.join(dir, 'models', 'avatars', 'mine').toUpperCase();
+      const t = io({ env: { ECHAN_HOME: dir, ECHAN_MODEL: override } });
+      expect(await main(['model'], t.deps)).toBe(0);
+      expect(t.out).toContain('* mine  models/avatars/mine');
+    }
+  );
+
   it('asks a running app to reload and leaves config.json to it', async () => {
     const t = io();
     makeModel(path.join(t.models, 'kaguya'));
@@ -70,7 +82,12 @@ describe('echan model', () => {
     expect(await main(['model', 'kaguya'], t.deps)).toBe(0);
     expect(t.json()).toEqual({ avatar: true, tts: { voice: 'echan' } });
     expect(t.request).toHaveBeenCalledWith(
-      expect.objectContaining({ path: '/v1/model', method: 'POST', json: { name: 'kaguya' } })
+      expect.objectContaining({
+        path: '/v1/model',
+        method: 'POST',
+        json: { name: 'kaguya' },
+        timeoutMs: 45_000,
+      })
     );
     expect(t.out).toEqual([`model: kaguya (${path.join(t.models, 'kaguya')})`]);
   });

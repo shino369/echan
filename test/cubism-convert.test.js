@@ -12,18 +12,23 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   LIMITS,
+  MAX_COLOR_ENTRIES,
   channelGrid,
+  companionJsonBudget,
   convertModel,
   evalGridAdd,
   formGrid,
+  gridCellBudget,
   normalizeParam,
   parseCurveList,
   pointBudget,
+  recordBudget,
   reduceGrid,
   textureByteBudget,
 } from '../src/tools/cubism/convert.js';
 import { fresh } from './support.js';
 import {
+  buildAxisMoc,
   buildMoc,
   buildOobMoc,
   buildRichMoc,
@@ -74,6 +79,52 @@ async function evalMeshOpacities(rigBytes, states) {
   });
   rt.p2l_rig_free(rig);
   return out;
+}
+
+/**
+ * Evaluates mesh multiply/screen colors of [rigBytes] in the bundled runtime at parameter [values].
+ * @param {Uint8Array} rigBytes
+ * @param {Record<string, number>} values
+ * @returns {Promise<Record<string, { multiply: number[], screen: number[] }>>}
+ */
+async function evalMeshColors(rigBytes, values) {
+  const { instance } = await WebAssembly.instantiate(readFileSync(WASM), {});
+  const rt = /** @type {any} */ (instance.exports);
+  const at = rt.p2l_alloc(rigBytes.length);
+  new Uint8Array(rt.memory.buffer, at, rigBytes.length).set(rigBytes);
+  const err = rt.p2l_alloc(512);
+  const rig = rt.p2l_rig_load(at, rigBytes.length, err, 512);
+  rt.p2l_dealloc(at, rigBytes.length);
+  rt.p2l_dealloc(err, 512);
+  expect(rig).toBeGreaterThan(0);
+  rt.p2l_behaviors(rig, 0);
+  /** @param {number} pointer */
+  const str = (pointer) => {
+    const view = new Uint8Array(rt.memory.buffer, pointer);
+    return new TextDecoder().decode(view.subarray(0, view.indexOf(0)));
+  };
+  const params = Array.from({ length: rt.p2l_parameter_count(rig) }, (_, i) =>
+    str(rt.p2l_parameter_id(rig, i))
+  );
+  const meshes = Array.from({ length: rt.p2l_mesh_count(rig) }, (_, i) =>
+    str(rt.p2l_mesh_id(rig, i))
+  );
+  params.forEach((id, i) => rt.p2l_set_parameter(rig, i, values[id] ?? 0));
+  rt.p2l_update(rig, 0);
+  const out = rt.p2l_alloc(24);
+  const result = Object.fromEntries(
+    meshes.map((id, m) => {
+      rt.p2l_mesh_colors(rig, m, out, out + 12);
+      const f = Array.from(
+        new Float32Array(rt.memory.buffer, out, 6),
+        (x) => Math.round(x * 1000) / 1000
+      );
+      return [id, { multiply: f.slice(0, 3), screen: f.slice(3) }];
+    })
+  );
+  rt.p2l_dealloc(out, 24);
+  rt.p2l_rig_free(rig);
+  return result;
 }
 
 /** @param {{ axes: { keys: number[] }[] }} grid */
@@ -367,6 +418,24 @@ describe('convert helpers', () => {
     expect(() => budget(6, 'third')).toThrow(/third is too large .* 15 total/);
     expect(() => pointBudget(10, 15)(11, 'big')).toThrow(/big is too large .* 10 per object/);
   });
+
+  it('budgets gated grid cells, records and companion JSON reads', () => {
+    const grids = gridCellBudget(10, 15);
+    grids(5, 'first');
+    grids(10, 'second');
+    expect(() => grids(1, 'third')).toThrow(/third keyform grid is too large .* 15 total/);
+    expect(() => gridCellBudget(10, 15)(11, 'big')).toThrow(/big keyform grid is too large/);
+    const records = recordBudget(10);
+    records(4, 'a');
+    expect(() => records(7, 'b')).toThrow(/b is too large for the model \(11 entries/);
+    const json = companionJsonBudget(2, 10);
+    json(6);
+    json(4);
+    expect(() => json(0)).toThrow(/too many companion JSON files \(limit 2\)/);
+    const bytes = companionJsonBudget(5, 10);
+    bytes(6);
+    expect(() => bytes(5)).toThrow(/companion JSON files are too large \(11 bytes; limit 10\)/);
+  });
 });
 
 describe('convertModel', () => {
@@ -491,9 +560,15 @@ describe('convertModel', () => {
 
   it('omits constant warp and glue channels', () => {
     const dir = writeRich({ moc: buildRichMoc({ constantChannels: true }) });
-    const { report } = convertModel(dir, 'model.model3.json');
+    const { report, data } = convertModel(dir, 'model.model3.json');
     expect(report.counts.deformers).toBe(3);
+    expect(
+      data.deformers
+        .find((/** @type {any} */ d) => d.kind === 'warp')
+        .channels.map((/** @type {any} */ c) => c.channel)
+    ).toEqual([2, 3]);
     expect(report.counts.glues).toBe(1);
+    expect(data.glues[0].channels).toEqual([]);
   });
 
   it('accepts a default model3 name and an empty model', () => {
@@ -877,7 +952,7 @@ describe('convertModel', () => {
               ],
               Output: [
                 { Destination: { Id: 'ParamA' }, VertexIndex: 1, Type: 'X' },
-                { Destination: { Id: 'ParamAngleX' }, Type: 'Unknown' },
+                { Destination: { Id: 'ParamAngleX' }, VertexIndex: 0, Type: 'Unknown' },
                 { Destination: {} },
               ],
               Vertices: [{}, {}, {}],
@@ -1384,9 +1459,20 @@ describe('convertModel', () => {
 
   it('caps and deduplicates texture pages', () => {
     const repeated = writeRich({
-      model3: richModel3({ FileReferences: { Textures: ['tex.png', 'tex.png'] } }),
+      model3: richModel3({ FileReferences: { Textures: ['tex.png', './tex.png'] } }),
     });
-    expect(convertModel(repeated, 'model.model3.json').report.counts.textures).toBe(2);
+    // The same page referenced twice is read once: the one-page byte limit passes for both refs.
+    expect(
+      convertModel(repeated, 'model.model3.json', { textureByteLimit: png(4, 4).length }).report
+        .counts.textures
+    ).toBe(2);
+    const distinct = writeRich({
+      model3: richModel3({ FileReferences: { Textures: ['tex.png', 'other.png'] } }),
+      files: { 'other.png': png(4, 4) },
+    });
+    expect(() =>
+      convertModel(distinct, 'model.model3.json', { textureByteLimit: png(4, 4).length })
+    ).toThrow(/textures are too large/);
     const many = writeRich({
       model3: richModel3({ FileReferences: { Textures: new Array(65).fill('tex.png') } }),
     });
@@ -1394,6 +1480,15 @@ describe('convertModel', () => {
     const budget = textureByteBudget(10);
     budget(6);
     expect(() => budget(5)).toThrow(/textures are too large .* 10/);
+  });
+
+  it('accepts Cubism empty ranges that start at -1', () => {
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildTinyMoc({ mutate: (f) => (f['parameter.firstBinding'][0] = -1) }),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    expect(convertModel(dir, 'model.model3.json').report.counts.parameters).toBe(3);
   });
 
   it('treats a mesh without a part as unparented', () => {
@@ -1625,7 +1720,7 @@ describe('convertModel', () => {
         { paramNames: ['ParamX'], partNames: ['P0', 'P1'], paramDefs: [{ min: -2, max: 2 }] }
       );
     };
-    expect(hugeGrid(where)).toThrow(/gated keyform grid is too large/);
+    expect(hugeGrid(where)).toThrow(/part 1 keyform grid is too large/);
     expect(hugeGrid('mesh')).toThrow(/mesh 0 keyform grid is too large/);
     expect(
       tiny((f, c) => {
@@ -1661,5 +1756,462 @@ describe('convertModel', () => {
         c[16] = 0;
       })
     ).toThrow(/mesh 0 keyforms is too large/);
+  });
+
+  it('keeps blend-shape colors unchanged on moc3 v4', async () => {
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildRichMoc({
+        version: 4,
+        mutate: (fields, counts) => {
+          counts[23] = 16;
+          counts[24] = 16;
+          fields['multiplyColor.r'] = new Array(16).fill(1);
+          fields['multiplyColor.g'] = new Array(16).fill(1);
+          fields['multiplyColor.b'] = new Array(16).fill(1);
+          fields['screenColor.r'] = new Array(16).fill(0);
+          fields['screenColor.g'] = new Array(16).fill(0);
+          fields['screenColor.b'] = new Array(16).fill(0);
+          fields['part.initiallyVisible'][1] = 1;
+          fields['mesh.visible'][1] = 1;
+          fields['mesh.enabled'][2] = 1;
+        },
+      }),
+      model3: richModel3({ FileReferences: { Pose: undefined } }),
+      model3Name: 'model.model3.json',
+      files: richFiles(),
+    });
+    const { bytes, data } = convertModel(dir, 'model.model3.json');
+    expect(
+      data.deformers[0].shapes[0].shapes.filter(Boolean).map((/** @type {any} */ s) => s.multiply)
+    ).toEqual([
+      [1, 1, 1],
+      [1, 1, 1],
+    ]);
+    const colors = await evalMeshColors(new Uint8Array(bytes), {
+      ParamA: 0.5,
+      ParamB: 1.25,
+      ParamC: 0.25,
+      ParamD: 0,
+      ParamAngleX: -5,
+      ParamEyeLOpen: 1,
+    });
+    expect(colors.face.multiply).toEqual([1, 1, 1]);
+    expect(colors.face.screen).toEqual([0, 0, 0]);
+  });
+
+  it('switches guard keys at exact Cubism cutoffs in the runtime', async () => {
+    /** @param {Parameters<typeof buildAxisMoc>[0]} opts @param {number[]} probes */
+    const run = async (opts, probes) => {
+      const dir = fresh();
+      writePackage(dir, {
+        moc: buildAxisMoc(opts),
+        model3: { FileReferences: { Moc: 'model.moc3' } },
+      });
+      const { bytes } = convertModel(dir, 'model.model3.json');
+      return (
+        await evalMeshOpacities(
+          new Uint8Array(bytes),
+          probes.map((ParamX) => ({ ParamX }))
+        )
+      ).map((o) => o.M);
+    };
+    expect(
+      await run(
+        { keys: [0.25, 0.75], decimals: 2, min: 0, max: 1 },
+        [0.239, 0.24, 0.75, 0.7599, 0.76, 0.7601]
+      )
+    ).toEqual([0, 1, 1, 1, 0, 0]);
+    expect(
+      await run(
+        { keys: [0.25, 0.75], decimals: 3, min: 0, max: 1 },
+        [0.248, 0.249, 0.25, 0.7509, 0.751, 0.7511]
+      )
+    ).toEqual([0, 1, 1, 1, 0, 0]);
+    expect(
+      await run({ keys: [0.5], decimals: 3, min: 0, max: 1 }, [0.498, 0.499, 0.5, 0.501, 0.502])
+    ).toEqual([0, 1, 1, 0, 0]);
+    expect(
+      await run({ keys: [0.25, 0.75], decimals: 8, min: 0, max: 1 }, [0.25, 0.75, 0.7511, 0.76])
+    ).toEqual([1, 1, 0, 0]);
+    expect(
+      await run(
+        { keys: [100000, 100001], decimals: 0, min: 99999, max: 100002, def: 100000 },
+        [99999, 100000, 100001, 100002, 100002.5]
+      )
+    ).toEqual([1, 1, 1, 0, 0]);
+    expect(
+      await run(
+        { keys: [100000, 100001], decimals: 3, min: 99999, max: 100002, def: 100000 },
+        [99999.5, 100000, 100001, 100001.5, 100002]
+      )
+    ).toEqual([0, 1, 1, 0, 0]);
+    const denseLast = 0.7500000596046448;
+    const denseUpper = Math.fround(denseLast + Math.fround(0.001));
+    expect(
+      await run({ keys: [0.75, denseLast], decimals: 3, min: 0, max: 1 }, [
+        0.75,
+        denseLast,
+        denseUpper,
+      ])
+    ).toEqual([1, 1, 0]);
+    const dec4Upper = Math.fround(0.75 + Math.fround(0.0001));
+    expect(
+      await run({ keys: [0.75], decimals: 4, min: 0, max: 1 }, [0.75, dec4Upper, 0.76])
+    ).toEqual([1, 0, 0]);
+    const multi4 = fresh();
+    writePackage(multi4, {
+      moc: buildAxisMoc({ keys: [0.25, 0.75, 0.7505], decimals: 4, min: 0, max: 1 }),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    const grid4 = convertModel(multi4, 'model.model3.json').data.meshes[0].channels.find(
+      (/** @type {any} */ c) => c.channel === 1
+    )?.grid;
+    expect(grid4.axes[0].keys).toContain(Math.fround(0.75));
+    expect(grid4.axes[0].keys).toContain(Math.fround(0.7505));
+  });
+
+  it('caps gated-grid ancestor walks and color tables', () => {
+    const nParts = 1024;
+    const nMeshes = 600;
+    const many = fresh();
+    writePackage(many, {
+      moc: buildTinyMoc({
+        meshNames: Array.from({ length: nMeshes }, (_, i) => `M${i}`),
+        partNames: Array.from({ length: nParts }, (_, i) => `P${i}`),
+        mutate(f, c) {
+          f['part.parent'] = Array.from({ length: nParts }, (_, i) => (i === 0 ? -1 : i - 1));
+          f['part.band'] = new Array(nParts).fill(1);
+          f['mesh.part'] = new Array(nMeshes).fill(nParts - 1);
+          f['parameter.firstBinding'] = [0, 0, 0];
+          f['parameter.bindingCount'] = [1, 0, 0];
+          f['binding.firstKey'] = [0];
+          f['binding.keyCount'] = [2];
+          f['keys'] = [0.25, 0.75];
+          f['band.firstEntry'] = [0, 0];
+          f['band.entryCount'] = [0, 1];
+          f['bindingIndex'] = [0];
+          c[11] = 1;
+          c[12] = 2;
+          c[13] = 1;
+          c[14] = 2;
+        },
+      }),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    expect(() => convertModel(many, 'model.model3.json')).toThrow(/is too large for the model/);
+
+    const colors = fresh();
+    const n = MAX_COLOR_ENTRIES + 1;
+    const bad = Buffer.alloc(n * 4);
+    buildTinyMoc({ version: 5 }).copy(bad);
+    const countsOff = 64 + 480 * 4;
+    bad.writeInt32LE(n, countsOff + 23 * 4);
+    for (const slot of [108, 109, 110]) bad.writeUInt32LE(0, 64 + slot * 4);
+    writePackage(colors, {
+      moc: bad,
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    expect(() => convertModel(colors, 'model.model3.json')).toThrow(
+      /multiply colors is too large for the model/
+    );
+  });
+
+  it('caps part and deformer parent chain depth in both directions', () => {
+    const n = 1025;
+    for (const up of [true, false]) {
+      const parts = fresh();
+      writePackage(parts, {
+        moc: buildTinyMoc({
+          partNames: Array.from({ length: n }, (_, i) => `P${i}`),
+          mutate: (f) => {
+            f['part.parent'] = Array.from({ length: n }, (_, i) =>
+              up ? (i + 1 < n ? i + 1 : -1) : i - 1
+            );
+          },
+        }),
+        model3: { FileReferences: { Moc: 'model.moc3' } },
+      });
+      expect(() => convertModel(parts, 'model.model3.json')).toThrow(
+        /part parent chain is too deep/
+      );
+      const defs = fresh();
+      writePackage(defs, {
+        moc: buildTinyMoc({
+          mutate: (f, c) => {
+            c[1] = n;
+            f['deformer.parent'] = Array.from({ length: n }, (_, i) =>
+              up ? (i + 1 < n ? i + 1 : -1) : i - 1
+            );
+          },
+        }),
+        model3: { FileReferences: { Moc: 'model.moc3' } },
+      });
+      expect(() => convertModel(defs, 'model.model3.json')).toThrow(
+        /deformer parent chain is too deep/
+      );
+    }
+  });
+
+  it('folds duplicate gate axes and caps model-wide gated grids', () => {
+    const dup = fresh();
+    writePackage(dup, {
+      moc: buildTinyMoc({
+        paramNames: ['ParamX'],
+        paramDefs: [{ min: -1, max: 1 }],
+        mutate(f, c) {
+          c[6] = 4;
+          c[11] = 2;
+          c[12] = 2;
+          c[13] = 2;
+          c[14] = 4;
+          f['parameter.decimals'] = [3];
+          f['parameter.firstBinding'] = [0];
+          f['parameter.bindingCount'] = [2];
+          f['binding.firstKey'] = [0, 2];
+          f['binding.keyCount'] = [2, 2];
+          f['keys'] = [0.25, 0.75, 0.25, 0.75];
+          f['band.firstEntry'] = [0, 0];
+          f['band.entryCount'] = [0, 2];
+          f['bindingIndex'] = [0, 1];
+          f['part.band'] = [1];
+          f['part.keyformCount'] = [4];
+          f['partKeyform.drawOrder'] = [1, 1, 1, 1];
+        },
+      }),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    const grid = convertModel(dup, 'model.model3.json').data.meshes[0].channels.find(
+      (/** @type {any} */ c) => c.channel === 1
+    )?.grid;
+    expect(grid.axes).toHaveLength(1);
+    expect(grid.axes[0].keys).toHaveLength(5);
+    expect(grid.cells.map((/** @type {any} */ c) => c.form)).toEqual([0, 1, 1, 1, 0]);
+
+    const wide = fresh();
+    writePackage(wide, {
+      moc: buildTinyMoc({
+        paramNames: ['ParamX'],
+        paramDefs: [{ min: 0, max: 2 }],
+        mutate(f, c) {
+          const bindings = 12;
+          f['parameter.decimals'] = [2];
+          f['parameter.firstBinding'] = [0];
+          f['parameter.bindingCount'] = [bindings];
+          const firstKey = [];
+          const keys = [];
+          for (let b = 0; b < bindings; b++) {
+            firstKey.push(b * 2);
+            keys.push(0, 0.5 + 0.01 * b);
+          }
+          f['binding.firstKey'] = firstKey;
+          f['binding.keyCount'] = new Array(bindings).fill(2);
+          f['keys'] = keys;
+          f['band.firstEntry'] = [0, 0];
+          f['band.entryCount'] = [0, bindings];
+          f['bindingIndex'] = Array.from({ length: bindings }, (_, i) => i);
+          f['part.band'] = [1];
+          f['part.keyformCount'] = [1 << bindings];
+          f['partKeyform.drawOrder'] = new Array(1 << bindings).fill(1);
+          c[6] = 1 << bindings;
+          c[11] = bindings;
+          c[12] = 2;
+          c[13] = bindings;
+          c[14] = bindings * 2;
+        },
+      }),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    expect(() => convertModel(wide, 'model.model3.json')).toThrow(
+      /gated keyform grid is too large/
+    );
+
+    const many = writeRich({
+      model3: richModel3({
+        FileReferences: {
+          Motions: { Idle: Array.from({ length: 257 }, () => ({ File: 'm.motion3.json' })) },
+        },
+      }),
+      files: { 'm.motion3.json': JSON.stringify({ Meta: { Duration: 1 }, Curves: [] }) },
+    });
+    expect(() => convertModel(many, 'model.model3.json')).toThrow(/too many companion JSON files/);
+  });
+
+  it('skips null and non-string companion entries without crashing', () => {
+    const dir = writeRich({
+      model3: richModel3({
+        FileReferences: {
+          Expressions: [
+            { File: 'e.exp3.json', Name: 123 },
+            { File: 'layout.smile.exp3.json', Name: { x: 1 } },
+          ],
+        },
+      }),
+      files: {
+        'cdi.json': JSON.stringify({
+          Parameters: [null, { Id: 'ParamA', Name: 123 }, { Id: 'ParamA', Name: {} }],
+        }),
+        'phys.json': JSON.stringify({
+          Meta: {
+            Fps: 30,
+            PhysicsDictionary: [null, { Id: 'G1', Name: {} }, { Id: 2, Name: 3 }],
+          },
+          PhysicsSettings: [
+            null,
+            {
+              Id: 'G1',
+              Input: [null, { Source: { Id: 'ParamA' }, Type: 'X' }, { Source: { Id: 'ParamA' } }],
+              Output: [
+                null,
+                { Destination: { Id: 'ParamA' }, VertexIndex: -1 },
+                { Destination: { Id: 'ParamA' }, VertexIndex: 5 },
+                { Destination: { Id: 'ParamA' } },
+              ],
+              Vertices: [null, null, { Mobility: 1 }],
+              Normalization: null,
+            },
+            { Id: 2 },
+          ],
+        }),
+        'e.exp3.json': JSON.stringify({
+          Parameters: [null, { Id: 'ParamA' }, { Id: {}, Value: 1 }],
+        }),
+        'm.motion3.json': JSON.stringify({
+          Meta: { Duration: 1 },
+          Curves: [],
+          UserData: [null, { Time: 'x', Value: {} }],
+        }),
+        'ud.json': JSON.stringify({
+          UserData: [null, { Target: 'ArtMesh', Id: 'face', Value: {} }],
+        }),
+      },
+    });
+    const { report, data } = convertModel(dir, 'model.model3.json');
+    expect(report.warnings).toContain(
+      'physics "G1" has 3 output(s) with an invalid vertex index; skipped'
+    );
+    expect(data.params[0].name).toBe('ParamA');
+    expect(data.expressions.map((/** @type {any} */ e) => [e.id, e.name])).toEqual([
+      ['e', 'e'],
+      ['layout.smile', 'layout.smile'],
+    ]);
+    expect(report.counts.physics).toBe(2);
+  });
+
+  it('rejects malformed moc3 semantics', () => {
+    /** @param {(f: Record<string, any>) => void} mutate */
+    const bad = (mutate) => {
+      const dir = fresh();
+      writePackage(dir, {
+        moc: buildRichMoc({ mutate: (f) => mutate(f) }),
+        model3: richModel3(),
+        model3Name: 'model.model3.json',
+        files: richFiles(),
+      });
+      return () => convertModel(dir, 'model.model3.json');
+    };
+    expect(bad((f) => (f['constraint.parameter'][0] = 99))).toThrow(
+      /constraint 0 parameter is out of range/
+    );
+    expect(bad((f) => (f['bsBinding.keyCount'][0] = 0))).toThrow(
+      /blend shape binding 0 has no keys/
+    );
+    expect(bad((f) => (f['bsBinding.baseKey'][0] = 3))).toThrow(/base key 3 is out of range/);
+    expect(bad((f) => (f['bsKeyformBinding.keyformCount'][0] = 2))).toThrow(
+      /blend shape 0: keyform count 2 != band 3/
+    );
+    expect(bad((f) => (f['deformer.kind'][0] = 2))).toThrow(/deformer 0 has unknown kind 2/);
+    expect(bad((f) => (f['deformer.kindIndex'][0] = 9))).toThrow(
+      /deformer 0 kindIndex is out of range/
+    );
+    expect(bad((f) => (f['mesh.band'][0] = 9))).toThrow(/band 9 is out of range/);
+    expect(bad((f) => (f['triangleIndices'][0] = 3))).toThrow(/mesh 0 index 3 is out of range/);
+  });
+
+  it('resolves expression ids from a subdirectory moc and prefers entry fades', () => {
+    const dir = writeRich({
+      model3: richModel3({
+        FileReferences: {
+          Moc: 'sub/hero.moc3',
+          Expressions: [{ File: 'hero.smile.exp3.json' }],
+          Motions: {
+            A: [{ File: 'a.motion3.json', FadeInTime: 0.15, FadeOutTime: 0.25 }],
+            B: [{ File: 'a.motion3.json' }],
+            C: [{ File: 'a.motion3.json', FadeInTime: -2 }],
+          },
+        },
+      }),
+      files: {
+        'sub/hero.moc3': buildRichMoc(),
+        'hero.smile.exp3.json': JSON.stringify({ Parameters: [{ Id: 'ParamA', Value: 0.4 }] }),
+        'a.motion3.json': JSON.stringify({
+          Meta: { FadeInTime: 0.9, FadeOutTime: 0.8 },
+          Curves: [],
+        }),
+      },
+    });
+    const { data } = convertModel(dir, 'model.model3.json');
+    expect(data.expressions.map((/** @type {any} */ e) => e.id)).toEqual(['smile']);
+    expect(data.clips.map((/** @type {any} */ c) => [c.fadeIn, c.fadeOut])).toEqual([
+      [0.15, 0.25],
+      [0.9, 0.8],
+      [-1, 0.8],
+    ]);
+  });
+
+  it('rejects a draw group referenced twice, deep chains and an oversized draw tree', () => {
+    const base = (
+      /** @type {(f: Record<string, any>, c: Record<number, number>) => void} */ mutate
+    ) => {
+      const dir = fresh();
+      writePackage(dir, {
+        moc: buildTinyMoc({ mutate }),
+        model3: { FileReferences: { Moc: 'model.moc3' } },
+      });
+      return () => convertModel(dir, 'model.model3.json');
+    };
+    const repeated = base((f, c) => {
+      c[18] = 2;
+      c[19] = 2;
+      f['group.firstObject'] = [0, 0];
+      f['group.objectCount'] = [2, 0];
+      f['group.entryCount'] = [0, 0];
+      f['group.maxDrawOrder'] = [0, 0];
+      f['group.minDrawOrder'] = [0, 0];
+      f['groupObject.kind'] = [1, 1];
+      f['groupObject.index'] = [0, 0];
+      f['groupObject.nestedGroup'] = [1, 1];
+    });
+    expect(repeated).toThrow(/draw group 1 is referenced more than once/);
+
+    const deep = base((f, c) => {
+      const n = 260;
+      c[18] = n;
+      c[19] = n - 1;
+      f['group.firstObject'] = Array.from({ length: n }, (_, i) => i);
+      f['group.objectCount'] = [...new Array(n - 1).fill(1), 0];
+      f['group.entryCount'] = new Array(n).fill(0);
+      f['group.maxDrawOrder'] = new Array(n).fill(0);
+      f['group.minDrawOrder'] = new Array(n).fill(0);
+      f['groupObject.kind'] = new Array(n - 1).fill(1);
+      f['groupObject.index'] = new Array(n - 1).fill(0);
+      f['groupObject.nestedGroup'] = Array.from({ length: n - 1 }, (_, i) => i + 1);
+    });
+    expect(deep).toThrow(/draw group nesting is too deep/);
+
+    const wide = base((f, c) => {
+      const n = (1 << 18) + 2;
+      c[18] = 1;
+      c[19] = n;
+      f['group.firstObject'] = [0];
+      f['group.objectCount'] = [n];
+      f['group.entryCount'] = [0];
+      f['group.maxDrawOrder'] = [0];
+      f['group.minDrawOrder'] = [0];
+      f['groupObject.kind'] = new Array(n).fill(0);
+      f['groupObject.index'] = new Array(n).fill(0);
+      f['groupObject.nestedGroup'] = new Array(n).fill(0);
+    });
+    expect(wide).toThrow(/draw tree is too large/);
   });
 });

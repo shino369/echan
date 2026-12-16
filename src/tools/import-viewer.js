@@ -1,13 +1,17 @@
 // Turns a single-file live2d-from-image viewer (such as Echan.html) into a model folder the app
-// loads: the PSD2Live web player (p2l.js), its WebAssembly runtime, the rig, WEB_UI, and rig.json
-// (an inventory of clips, expressions, hit areas, and parameter ranges).
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// loads: the bundled PSD2Live web player (p2l.js) and WASM runtime, the rig, WEB_UI, and rig.json
+// (an inventory of clips, expressions, hit areas, and parameter ranges). Only the rig bytes and
+// WEB_UI JSON are taken from the viewer; its scripts and WASM are never executed or copied.
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { publishModelDir } from './import-files.js';
 
 const MODULE_TAG = '<script type="module">';
 const WEB_UI_MARK = /\r?\nconst WEB_UI = /;
-const WASM_MARK = 'WebAssembly.instantiate(decode("';
 const RIG_MARK = /P2LPlayer\.fromBytes\([^,]+,[^,]+,decode\("/;
+const RUNTIME_DIR = fileURLToPath(new URL('./cubism/runtime/', import.meta.url));
+const MAX_HTML_BYTES = 256 * 1024 * 1024;
 
 /**
  * @typedef {{ id: string, min: number, max: number, default: number }} ParameterRange
@@ -24,13 +28,15 @@ const RIG_MARK = /P2LPlayer\.fromBytes\([^,]+,[^,]+,decode\("/;
  */
 function payloadAt(html, start) {
   const end = html.indexOf('"', start);
+  if (end < 0) throw new Error('The embedded rig payload is not terminated');
   return Buffer.from(html.slice(start, end), 'base64');
 }
 
 /**
- * Splits a single-file viewer into its parts. Throws with the missing piece named.
+ * Splits a single-file viewer into its WEB_UI JSON and P2LRT rig bytes. The viewer's player script
+ * and WASM are ignored (the bundled runtime is used instead).
  * @param {string} html
- * @returns {{ p2lSource: string, webUi: any, wasm: Buffer, rig: Buffer }}
+ * @returns {{ webUi: any, rig: Buffer }}
  */
 export function extractViewer(html) {
   const moduleStart = html.indexOf(MODULE_TAG);
@@ -39,10 +45,6 @@ export function extractViewer(html) {
   const webUiMatch = WEB_UI_MARK.exec(html.slice(bodyStart));
   if (!webUiMatch) throw new Error('No WEB_UI in the viewer module');
   const webUiAt = bodyStart + webUiMatch.index;
-  const p2lSource = html.slice(bodyStart, webUiAt).replace(/^\r?\n/, '') + '\n';
-  if (!p2lSource.includes('export class P2LPlayer')) {
-    throw new Error('No P2LPlayer class before WEB_UI');
-  }
   const jsonStart = webUiAt + webUiMatch[0].length;
   const endMatch = /;\r?\n/.exec(html.slice(jsonStart));
   if (!endMatch) throw new Error('WEB_UI is not JSON');
@@ -54,18 +56,11 @@ export function extractViewer(html) {
     throw new Error('WEB_UI is not JSON');
   }
 
-  const wasmAt = html.indexOf(WASM_MARK, jsonEnd);
-  if (wasmAt < 0) throw new Error('No embedded runtime (WebAssembly.instantiate(decode(…)))');
-  const wasm = payloadAt(html, wasmAt + WASM_MARK.length);
-  const rigMatch = RIG_MARK.exec(html.slice(wasmAt, wasmAt + 2_000_000));
+  const rigMatch = RIG_MARK.exec(html.slice(jsonEnd));
   if (!rigMatch) throw new Error('No embedded rig (P2LPlayer.fromBytes(…, decode(…)))');
-  const rig = payloadAt(html, wasmAt + rigMatch.index + rigMatch[0].length);
-
-  if (!wasm.subarray(0, 4).equals(Buffer.from([0, 0x61, 0x73, 0x6d]))) {
-    throw new Error('The runtime is not WebAssembly');
-  }
+  const rig = payloadAt(html, jsonEnd + rigMatch.index + rigMatch[0].length);
   if (rig.subarray(0, 5).toString('latin1') !== 'P2LRT') throw new Error('The rig is not P2LRT');
-  return { p2lSource, webUi, wasm, rig };
+  return { webUi, rig };
 }
 
 /**
@@ -127,25 +122,26 @@ export function inventoryRig(rt, rigBytes) {
  * @returns {Record<string, string>}
  */
 export function clipAliases(model3, clipIds) {
-  /** @type {Record<string, string>} */
-  const aliases = {};
+  /** @type {[string, string][]} */
+  const entries = [];
   const groups = model3?.FileReferences?.Motions ?? {};
-  for (const [name, entries] of Object.entries(groups)) {
-    const file = /** @type {{ File?: string }[]} */ (entries)[0]?.File ?? '';
+  for (const [name, list] of Object.entries(groups)) {
+    const first = Array.isArray(list) ? list[0] : undefined;
+    const file = typeof first?.File === 'string' ? first.File : '';
     const hex = /modifier_([0-9a-f]+)\.motion3\.json$/.exec(file)?.[1];
     if (!hex) continue;
     const key = Buffer.from(hex, 'hex').toString('latin1');
     const id = clipIds.find((c) => c.startsWith(`modifier:${key}:`));
-    if (id) aliases[name] = id;
+    if (id) entries.push([name, id]);
   }
-  return aliases;
+  return Object.fromEntries(entries);
 }
 
 /**
  * Writes the model folder for viewer [htmlPath] into [outDir].
  * @param {{
  *   htmlPath: string, outDir: string, model3Path?: string, force?: boolean,
- *   instantiate?: (wasm: Buffer) => Promise<any>
+ *   maxHtmlBytes?: number, instantiate?: (wasm: Buffer) => Promise<any>
  * }} options
  */
 export async function importViewer({
@@ -153,25 +149,33 @@ export async function importViewer({
   outDir,
   model3Path,
   force = false,
+  maxHtmlBytes = MAX_HTML_BYTES,
   instantiate = async (wasm) =>
     (await /** @type {any} */ (globalThis).WebAssembly.instantiate(wasm, {})).instance.exports,
 }) {
   if (existsSync(path.join(outDir, 'rig.p2lrt')) && !force) {
     throw new Error(`${outDir} already holds a model; pass --force to replace it`);
   }
+  const size = statSync(htmlPath).size;
+  if (size > maxHtmlBytes) {
+    throw new Error(
+      `viewer HTML is too large (${size} bytes; limit ${maxHtmlBytes})\nFix: use a smaller viewer`
+    );
+  }
   const parts = extractViewer(readFileSync(htmlPath, 'utf8'));
-  const inventory = inventoryRig(await instantiate(parts.wasm), parts.rig);
+  const wasm = readFileSync(path.join(RUNTIME_DIR, 'p2l_runtime.wasm'));
+  const p2lSource = readFileSync(path.join(RUNTIME_DIR, 'p2l.js'));
+  const inventory = inventoryRig(await instantiate(wasm), parts.rig);
   const model3 = model3Path ? JSON.parse(readFileSync(model3Path, 'utf8')) : {};
   const rigJson = { ...inventory, clipAliases: clipAliases(model3, inventory.clips) };
-  mkdirSync(outDir, { recursive: true });
   /** @type {[string, string | Buffer][]} */
   const files = [
-    ['p2l.js', parts.p2lSource],
-    ['p2l_runtime.wasm', parts.wasm],
+    ['p2l.js', p2lSource],
+    ['p2l_runtime.wasm', wasm],
     ['rig.p2lrt', parts.rig],
     ['web_ui.json', JSON.stringify(parts.webUi, null, 2) + '\n'],
     ['rig.json', JSON.stringify(rigJson, null, 2) + '\n'],
   ];
-  for (const [name, data] of files) writeFileSync(path.join(outDir, name), data);
+  publishModelDir(outDir, files);
   return { outDir, files: files.map(([name]) => name), inventory: rigJson };
 }
