@@ -108,10 +108,16 @@ level of `<data>/config.json`, mirrored in the avatar menu (`Voice`, `Speech bub
   listing only presets already downloaded (`speech models --json`) and voices with a file for
   the current model's codec, so a click never starts a large download.
 - `echan avatar on` starts the app; quitting the app from the tray sets `avatar` off, so the
-  next reply falls back to ffplay with no setting to change.
-- `echan off` stops both halves at once: it quits the app, clears `avatar` and `voice`, stops
-  the engine, and stops the daemon. Every step is attempted even if an earlier one fails, and
-  the command exits non-zero if any failed. `bubble` and `progress` are left as they are.
+  next reply falls back to ffplay with no setting to change. Launches from the CLI and the
+  daemon carry `ECHAN_LAUNCHED=1`: once the control socket is bound, the app re-reads `avatar`
+  and quits if it was switched off while Electron was still starting. A direct `pnpm start` has
+  no marker and stays open.
+- `echan off` stops both halves at once: it clears `avatar` and `voice` in one config update,
+  quits the app, stops playback, stops the engine, and stops the daemon. Every step is
+  attempted even if an earlier one fails (a held config lock does not skip the quit and stop
+  requests), and the command exits non-zero if any failed. Stopping the engine waits up to
+  15 s for its port to stop answering and exits non-zero with a Fix line if it still answers.
+  `bubble` and `progress` are left as they are.
 - Mute in the tray keeps lip sync and the bubble; it only silences output.
 - One low-tier model call per long reply at most: the writer (`spoken.writer`: Haiku, Luna,
   Hydrogen, or a local model) returns tagged lines, spoken with voice on and shown as one or two

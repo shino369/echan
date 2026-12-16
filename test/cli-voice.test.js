@@ -349,6 +349,22 @@ describe('echan off', () => {
     expect(stop.out).toEqual(['avatar off', 'daemon stopped']);
   });
 
+  it('still asks the app and daemon to stop when the config update fails', async () => {
+    const t = io({ lockOptions: { lockTimeoutMs: 30, staleMs: 60_000 } });
+    writeFileSync(t.deps.settingsFile, JSON.stringify({ avatar: true, voice: true, bubble: true }));
+    writeFileSync(`${t.deps.settingsFile}.lock`, 'held');
+    expect(await main(['off'], t.deps)).toBe(1);
+    expect(t.err[0]).toMatch(/^Error: timed out waiting for config lock/);
+    expect(t.deps.request.mock.calls.map((/** @type {any[]} */ c) => c[0].path)).toEqual([
+      '/v1/quit',
+      '/v1/stop',
+      '/v1/exit',
+    ]);
+    expect(t.spawned).toHaveLength(1);
+    expect(t.out).toEqual(['avatar off', 'voice off', 'daemon stopped']);
+    expect(json(t.deps.settingsFile)).toEqual({ avatar: true, voice: true, bubble: true });
+  });
+
   it('reports a daemon refusal after stopping everything else, and other errors', async () => {
     const refused = io({
       request: vi.fn(async (/** @type {any} */ opts) =>
