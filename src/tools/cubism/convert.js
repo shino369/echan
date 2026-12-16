@@ -694,7 +694,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
       }
       axes.push({ param: pid, keys: Array.from(F['keys'].slice(fk, fk + kc)) });
     }
-    useRecords(axes.length, `band ${bandIdx} axes`);
+    useRecords(n, `band ${bandIdx} entries`);
     bandAxesCache.set(bandIdx, axes);
     return axes;
   };
@@ -1612,6 +1612,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
   const parts = [];
   for (let i = 0; i < nPart; i++) {
     const axes = bandAxes(F['part.band'][i]);
+    useRecords(axes.length, `part ${i} axes`);
     const nKf = formCount(axes, `part ${i}`);
     const kfCount = F['part.keyformCount'][i];
     if (kfCount !== nKf) throw new Error(`part ${i}: keyform count ${kfCount} != band ${nKf}`);

@@ -1964,6 +1964,77 @@ describe('convertModel', () => {
     );
   });
 
+  it('caps unowned band entry scans', () => {
+    const nBands = 100;
+    const perBand = 50000;
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildTinyMoc({
+        meshNames: ['M'],
+        paramNames: [],
+        partNames: Array.from({ length: nBands }, (_, i) => `P${i}`),
+        mutate(fields, counts) {
+          counts[11] = perBand;
+          counts[12] = nBands;
+          counts[13] = 1;
+          fields['binding.firstKey'] = [0];
+          fields['binding.keyCount'] = [1];
+          fields['keys'] = [0.5];
+          fields['bindingIndex'] = new Array(perBand).fill(0);
+          fields['band.firstEntry'] = new Array(nBands).fill(0);
+          fields['band.entryCount'] = new Array(nBands).fill(perBand);
+          fields['part.band'] = Array.from({ length: nBands }, (_, i) => i);
+          fields['part.parent'] = new Array(nBands).fill(-1);
+          fields['part.firstKeyform'] = Array.from({ length: nBands }, (_, i) => i);
+          fields['part.keyformCount'] = new Array(nBands).fill(1);
+          fields['partKeyform.drawOrder'] = new Array(nBands).fill(10);
+        },
+      }),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    expect(() => convertModel(dir, 'model.model3.json')).toThrow(
+      /band \d+ entries is too large for the model/
+    );
+  });
+
+  it('charges part axis expansion for shared bands', () => {
+    const entries = 9000;
+    const nParts = 500;
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildTinyMoc({
+        meshNames: ['M'],
+        paramNames: ['ParamX'],
+        paramDefs: [{ min: 0, max: 1, def: 0.5 }],
+        partNames: Array.from({ length: nParts }, (_, i) => `P${i}`),
+        mutate(fields, counts) {
+          counts[11] = entries;
+          counts[12] = 1;
+          counts[13] = entries;
+          counts[14] = entries;
+          fields['parameter.firstBinding'] = [0];
+          fields['parameter.bindingCount'] = [entries];
+          fields['parameter.decimals'] = [0];
+          fields['binding.firstKey'] = new Array(entries).fill(0);
+          fields['binding.keyCount'] = new Array(entries).fill(1);
+          fields['keys'] = new Array(entries).fill(0.5);
+          fields['bindingIndex'] = Array.from({ length: entries }, (_, i) => i);
+          fields['band.firstEntry'] = [0];
+          fields['band.entryCount'] = [entries];
+          fields['part.band'] = new Array(nParts).fill(0);
+          fields['part.parent'] = new Array(nParts).fill(-1);
+          fields['part.firstKeyform'] = Array.from({ length: nParts }, (_, i) => i);
+          fields['part.keyformCount'] = new Array(nParts).fill(1);
+          fields['partKeyform.drawOrder'] = new Array(nParts).fill(10);
+        },
+      }),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    expect(() => convertModel(dir, 'model.model3.json')).toThrow(
+      /part \d+ axes is too large for the model/
+    );
+  });
+
   it('caps shared band axis expansion across objects', () => {
     const entries = 9000;
     const dir = fresh();
