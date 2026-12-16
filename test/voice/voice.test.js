@@ -1,6 +1,9 @@
+import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, utimesSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, test, vi } from 'vitest';
 import { DEFAULTS, loadConfig } from '../../src/voice/config.js';
 import {
@@ -237,12 +240,28 @@ describe('stopEngine', () => {
 });
 
 describe('stopEngineAndWait', () => {
+  /** A fake clock: sleep advances time at once, so the polling loop is deterministic. */
+  const clock = () => {
+    let t = 0;
+    return {
+      now: () => t,
+      sleep: async (/** @type {number} */ ms) => {
+        t += ms;
+      },
+    };
+  };
+
   test('should stop the engine and return true once the port stops answering', async () => {
     const stop = vi.fn();
-    let polls = 0;
-    const up = vi.fn(async () => ++polls < 3);
+    const up = vi.fn(async () => up.mock.calls.length < 3);
     expect(
-      await stopEngineAndWait(irodoriConfig, '/state', { stop, up, pollMs: 1, deadlineMs: 500 })
+      await stopEngineAndWait(irodoriConfig, '/state', {
+        stop,
+        up,
+        pollMs: 2,
+        deadlineMs: 10,
+        ...clock(),
+      })
     ).toBe(true);
     expect(stop).toHaveBeenCalledWith('/state');
     expect(up).toHaveBeenCalledTimes(3);
@@ -269,14 +288,94 @@ describe('stopEngineAndWait', () => {
         up,
         pollMs: 2,
         deadlineMs: 10,
+        ...clock(),
       })
     ).toBe(false);
-    expect(up.mock.calls.length).toBeGreaterThan(1);
+    // Polls at t = 0, 2, 4, 6, 8, 10; the next check sees the deadline reached.
+    expect(up).toHaveBeenCalledTimes(6);
   });
 
-  test('should default to the real stopEngine and polling settings', async () => {
+  test('should default to stopEngine and engineUp on config.port', async () => {
     const state = fresh();
-    expect(await stopEngineAndWait(irodoriConfig, state, { up: async () => false })).toBe(true);
+    const server = http.createServer((req, res) => {
+      res.writeHead(req.url === '/v1/models' ? 200 : 404);
+      res.end('{"data":[]}');
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+    const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
+    const stopServer = () => {
+      server.close();
+      server.closeAllConnections();
+    };
+    setTimeout(stopServer, 30);
+    try {
+      expect(
+        await stopEngineAndWait({ ...irodoriConfig, port }, state, { pollMs: 5, deadlineMs: 3000 })
+      ).toBe(true);
+      // The default stopEngine claimed a playback generation in the state folder.
+      expect(existsSync(path.join(state, 'generation'))).toBe(true);
+    } finally {
+      if (server.listening) stopServer();
+    }
+  });
+});
+
+describe('voice.js off (CLI)', () => {
+  const VOICE = fileURLToPath(new URL('../../src/voice/voice.js', import.meta.url));
+
+  /** A fake engine that answers /v1/models on an ephemeral loopback port. */
+  async function fakeEngine() {
+    const server = http.createServer((req, res) => {
+      res.writeHead(req.url === '/v1/models' ? 200 : 404, { 'content-type': 'application/json' });
+      res.end('{"data":[]}');
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+    return { server, port: /** @type {import('node:net').AddressInfo} */ (server.address()).port };
+  }
+
+  /**
+   * Spawns `voice.js off` against an isolated data folder.
+   * @param {number} port @param {number} stopTimeoutMs
+   */
+  function startOff(port, stopTimeoutMs) {
+    const home = fresh();
+    const voiceDir = fresh();
+    writeFileSync(path.join(home, 'config.json'), JSON.stringify({ tts: { port, stopTimeoutMs } }));
+    const child = spawn(process.execPath, [VOICE, 'off'], {
+      env: { ...process.env, ECHAN_HOME: home, ECHAN_VOICE_DIR: voiceDir },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    return new Promise((resolve) => {
+      child.on('close', (code) => resolve({ code, out: out.trim(), err: err.trim() }));
+    });
+  }
+
+  test('should exit 0 once the engine stops answering', async () => {
+    const { server, port } = await fakeEngine();
+    const done = startOff(port, 3000);
+    setTimeout(() => {
+      server.close();
+      server.closeAllConnections();
+    }, 50);
+    expect(await done).toEqual({ code: 0, out: 'engine and playback stopped', err: '' });
+  });
+
+  test('should exit 1 with a Fix line while the engine still answers', async () => {
+    const { server, port } = await fakeEngine();
+    try {
+      const result = await startOff(port, 150);
+      expect(result.code).toBe(1);
+      expect(result.out).toBe('');
+      expect(result.err).toContain(`still answers on port ${port}`);
+      expect(result.err).toContain('Fix: ');
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
   });
 });
 

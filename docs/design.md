@@ -116,8 +116,8 @@ level of `<data>/config.json`, mirrored in the avatar menu (`Voice`, `Speech bub
   quits the app, stops playback, stops the engine, and stops the daemon. Every step is
   attempted even if an earlier one fails (a held config lock does not skip the quit and stop
   requests), and the command exits non-zero if any failed. Stopping the engine waits up to
-  15 s for its port to stop answering and exits non-zero with a Fix line if it still answers.
-  `bubble` and `progress` are left as they are.
+  `tts.stopTimeoutMs` (15 s) for its port to stop answering and exits non-zero with a Fix line
+  if it still answers. `bubble` and `progress` are left as they are.
 - Mute in the tray keeps lip sync and the bubble; it only silences output.
 - One low-tier model call per long reply at most: the writer (`spoken.writer`: Haiku, Luna,
   Hydrogen, or a local model) returns tagged lines, spoken with voice on and shown as one or two

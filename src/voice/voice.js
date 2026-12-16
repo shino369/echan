@@ -272,6 +272,8 @@ export function stopEngine(stateDir, deps = {}) {
  *   up?: () => Promise<boolean>,
  *   pollMs?: number,
  *   deadlineMs?: number,
+ *   now?: () => number,
+ *   sleep?: (ms: number) => Promise<void>,
  * }} [deps]
  * @returns {Promise<boolean>} true when the engine stopped answering (or was already down)
  */
@@ -279,11 +281,13 @@ export async function stopEngineAndWait(config, stateDir, deps = {}) {
   (deps.stop ?? stopEngine)(stateDir);
   const up = deps.up ?? (() => engineUp(config.port));
   const pollMs = deps.pollMs ?? 200;
-  const deadline = Date.now() + (deps.deadlineMs ?? 15_000);
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+  const deadline = now() + (deps.deadlineMs ?? config.stopTimeoutMs);
   for (;;) {
     if (!(await up())) return true;
-    if (Date.now() >= deadline) return false;
-    await new Promise((resolve) => setTimeout(resolve, pollMs));
+    if (now() >= deadline) return false;
+    await sleep(pollMs);
   }
 }
 

@@ -233,6 +233,8 @@ export const DEFAULTS = {
   fadeMs: 12,
   /** Per-request timeout for `/v1/audio/speech` so a stalled engine never leaves say.js wedged. */
   synthTimeoutMs: 45000,
+  /** How long `echan voice off` / `echan off` wait for the engine port to stop answering. */
+  stopTimeoutMs: 15000,
   verifyTakes: true,
   /**
    * ASR model the engine also loads to check each take for lost words (docs/voice.md §6.3):
