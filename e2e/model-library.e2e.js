@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
+import { writeMinimalPackage } from '../test/cubism-fixtures.js';
 import { MODEL, launch } from './helpers.js';
 
 test.describe.configure({ mode: 'serial' });
@@ -23,6 +24,8 @@ test.describe.configure({ mode: 'serial' });
 /** @type {Awaited<ReturnType<typeof launch>>} */
 let ctx;
 let home = '';
+let sources = '';
+let mainStderr = '';
 
 const MODEL_FILES = ['p2l.js', 'p2l_runtime.wasm', 'rig.json', 'rig.p2lrt', 'web_ui.json'];
 
@@ -31,7 +34,7 @@ const MODEL_FILES = ['p2l.js', 'p2l_runtime.wasm', 'rig.json', 'rig.p2lrt', 'web
  * library folder, tagging rig.json with its name so the reloaded page proves which folder it read.
  */
 function addModel(/** @type {string} */ name) {
-  const dir = path.join(home, 'models', name);
+  const dir = path.join(home, 'models', 'avatars', name);
   mkdirSync(dir, { recursive: true });
   for (const file of MODEL_FILES) {
     const src = path.join(MODEL, file);
@@ -82,6 +85,50 @@ const trayLabels = async () =>
     )
   ).map((/** @type {any} */ i) => i.label);
 
+/** The tray Import submenu as {enabled, labels}, or null when missing. */
+const importMenu = async () => {
+  const items = await ctx.app.evaluate(
+    () => /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray())
+  );
+  const item = items.find((i) => i.label === 'Import');
+  return item
+    ? { enabled: item.enabled, labels: item.submenu.map((/** @type {any} */ s) => s.label) }
+    : null;
+};
+
+/**
+ * Replaces the native open dialog in the main process with a stub returning [picked], or a
+ * cancelled dialog when null; every call's options are recorded in __pickerOptions.
+ * @param {string | null} picked
+ */
+const setPicker = (picked) =>
+  ctx.app.evaluate(({ dialog }, value) => {
+    const g = /** @type {any} */ (globalThis);
+    g.__pickerOptions = [];
+    /** @type {any} */ (dialog).showOpenDialog = async (
+      /** @type {any} */ _win,
+      /** @type {any} */ options
+    ) => {
+      g.__pickerOptions.push(options);
+      return value === null
+        ? { canceled: true, filePaths: [] }
+        : { canceled: false, filePaths: [value] };
+    };
+  }, picked);
+
+const pickerOptions = () =>
+  ctx.app.evaluate(() => /** @type {any} */ (globalThis).__pickerOptions ?? []);
+
+/** Clicks a tray item under Import. @param {string} label */
+const clickImport = (label) =>
+  ctx.app.evaluate((_e, text) => {
+    const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+    items
+      .find((i) => i.label === 'Import')
+      ?.submenu.find((/** @type {any} */ s) => s.label === text)
+      ?.click();
+  }, label);
+
 const clickModel = (/** @type {string} */ name) =>
   ctx.app.evaluate((_e, label) => {
     const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
@@ -109,21 +156,26 @@ function cli(args) {
 
 test.beforeAll(async () => {
   home = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-lib-')));
+  sources = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-lib-src-')));
   mkdirSync(path.join(home, 'models'), { recursive: true });
   addModel('alpha');
   addModel('beta');
   writeFileSync(path.join(home, 'config.json'), JSON.stringify({ model: 'alpha' }));
   ctx = await launch({ ECHAN_HOME: home, ECHAN_MODEL: '' });
+  ctx.app.process().stderr?.on('data', (chunk) => {
+    mainStderr += chunk;
+  });
 });
 test.afterAll(async () => {
   await ctx?.app.close();
   rmSync(home, { recursive: true, force: true });
+  rmSync(sources, { recursive: true, force: true });
 });
 
 test('starts on config.json model and lists installed models in the tray', async () => {
   await loadedModel('alpha');
   expect(await health()).toMatchObject({
-    model: path.join(home, 'models', 'alpha'),
+    model: path.join(home, 'models', 'avatars', 'alpha'),
     modelName: 'alpha',
   });
   expect(await modelItems()).toEqual([
@@ -138,7 +190,7 @@ test('switches model from the tray menu and reloads the avatar', async () => {
   await loadedModel('beta');
   await expect.poll(() => config().model).toBe('beta');
   await expect.poll(async () => (await health()).modelName).toBe('beta');
-  expect((await health()).model).toBe(path.join(home, 'models', 'beta'));
+  expect((await health()).model).toBe(path.join(home, 'models', 'avatars', 'beta'));
   await expect.poll(modelItems).toEqual([
     ['alpha', false],
     ['beta', true],
@@ -168,8 +220,8 @@ test('switches, lists, and refuses models from the CLI', async () => {
   expect(listed.code).toBe(0);
   const lines = listed.out.trim().split(/\r?\n/);
   expect(lines[0]).toMatch(/^active: alpha /);
-  expect(lines).toContain('* alpha  models/alpha');
-  expect(lines).toContain('  beta  models/beta');
+  expect(lines).toContain('* alpha  models/avatars/alpha');
+  expect(lines).toContain('  beta  models/avatars/beta');
   expect(lines.at(-1)).toBe(`models folder: ${path.join(home, 'models')}`);
 
   const refused = await cli(['model', 'missing']);
@@ -185,7 +237,7 @@ test('picks up a folder added by hand, and a deleted one disappears', async () =
   expect(switched.code).toBe(0);
   await loadedModel('gamma');
   await expect.poll(async () => (await health()).modelName).toBe('gamma');
-  expect((await health()).model).toBe(path.join(home, 'models', 'gamma'));
+  expect((await health()).model).toBe(path.join(home, 'models', 'avatars', 'gamma'));
 
   const bad = await request({
     socketPath: ctx.sock,
@@ -198,9 +250,9 @@ test('picks up a folder added by hand, and a deleted one disappears', async () =
   expect(bad.json.error).toContain('not installed');
   expect(bad.json.fix).toContain('use one of');
 
-  rmSync(path.join(home, 'models', 'beta'), { recursive: true, force: true });
+  rmSync(path.join(home, 'models', 'avatars', 'beta'), { recursive: true, force: true });
   const listed = await cli(['model']);
-  expect(listed.out).toContain('* gamma  models/gamma');
+  expect(listed.out).toContain('* gamma  models/avatars/gamma');
   expect(listed.out).not.toContain('beta');
   const gone = await cli(['model', 'beta']);
   expect(gone.code).toBe(1);
@@ -209,7 +261,7 @@ test('picks up a folder added by hand, and a deleted one disappears', async () =
 
 test('keeps the previous model when a model fails to load', async () => {
   addModel('broken');
-  writeFileSync(path.join(home, 'models', 'broken', 'rig.json'), '{not json');
+  writeFileSync(path.join(home, 'models', 'avatars', 'broken', 'rig.json'), '{not json');
   const res = await cli(['model', 'broken']);
   expect(res.code).toBe(1);
   expect(res.err).toMatch(/did not load/);
@@ -239,4 +291,92 @@ test('keeps the previous model when a model fails to load', async () => {
     path: '/v1/snapshot?scale=0.25',
   });
   expect(shot.status).toBe(200);
+});
+test('lists the Import submenu and imports a Cubism folder picked in the dialog', async () => {
+  expect(await importMenu()).toEqual({
+    enabled: true,
+    labels: ['Avatar model folder…', 'Avatar viewer HTML…', 'Voice sample…'],
+  });
+  const source = path.join(sources, 'cubism');
+  writeMinimalPackage(source);
+  await setPicker(source);
+  await clickImport('Avatar model folder…');
+  await expect.poll(async () => (await pickerOptions()).length).toBe(1);
+  expect((await pickerOptions())[0]).toMatchObject({
+    properties: ['openDirectory'],
+    title: 'Import a Live2D Cubism model folder',
+  });
+  await expect.poll(() => config().model).toBe('model');
+  await expect.poll(async () => (await health()).modelName).toBe('model');
+  expect((await health()).model).toBe(path.join(home, 'models', 'avatars', 'model'));
+  expect(existsSync(path.join(home, 'models', 'avatars', 'model', 'rig.p2lrt'))).toBe(true);
+  // The reloaded window runs the imported rig and the tray Menu is usable again.
+  await ctx.page.waitForFunction(() => {
+    const w = /** @type {any} */ (window);
+    return Boolean(w.__echan) && Array.isArray(w.__echan.rig?.parameters) && !w.__echanError;
+  });
+  await expect.poll(() => importMenu().then((m) => m?.enabled)).toBe(true);
+  const shot = await request({
+    socketPath: ctx.sock,
+    token: ctx.token,
+    path: '/v1/snapshot?scale=0.25',
+  });
+  expect(shot.status).toBe(200);
+});
+
+test('cancels the HTML picker and reports a failed voice import to the log', async () => {
+  const before = config();
+  await setPicker(null);
+  await clickImport('Avatar viewer HTML…');
+  await expect.poll(async () => (await pickerOptions()).length).toBe(1);
+  expect((await pickerOptions())[0]).toMatchObject({
+    properties: ['openFile'],
+    filters: [{ name: 'Live2D viewer HTML', extensions: ['html', 'htm'] }],
+  });
+  expect(config()).toEqual(before);
+
+  const missing = path.join(sources, 'missing.wav');
+  await setPicker(missing);
+  await clickImport('Voice sample…');
+  await expect.poll(async () => (await pickerOptions()).length).toBe(1);
+  expect((await pickerOptions())[0]).toMatchObject({
+    properties: ['openFile'],
+    filters: [{ name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'flac', 'ogg', 'opus', 'aac'] }],
+  });
+  await expect.poll(() => mainStderr).toContain('tray import failed');
+  expect(mainStderr).toContain('audio file not found');
+  expect(config()).toEqual(before);
+  await expect.poll(() => importMenu().then((m) => m?.enabled)).toBe(true);
+});
+
+test('keeps Import and Model menus disabled while the picker is open', async () => {
+  await ctx.app.evaluate(({ dialog }) => {
+    const g = /** @type {any} */ (globalThis);
+    g.__pickerOptions = [];
+    /** @type {any} */ (dialog).showOpenDialog = async (
+      /** @type {any} */ _win,
+      /** @type {any} */ options
+    ) => {
+      g.__pickerOptions.push(options);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return { canceled: true, filePaths: [] };
+    };
+  });
+  const menuStates = async () => {
+    const items = await ctx.app.evaluate(
+      () => /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray())
+    );
+    return Object.fromEntries(
+      items
+        .filter((i) => ['Import', 'Model', 'Voice model', 'Speaking voice'].includes(i.label))
+        .map((i) => [i.label, i.enabled])
+    );
+  };
+  await clickImport('Avatar model folder…');
+  await expect.poll(async () => (await pickerOptions()).length).toBe(1);
+  const during = await menuStates();
+  expect(during.Import).toBe(false);
+  expect(during.Model).toBe(false);
+  expect(Object.values(during).every((enabled) => enabled === false)).toBe(true);
+  await expect.poll(async () => (await menuStates()).Import).toBe(true);
 });

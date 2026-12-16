@@ -3,9 +3,9 @@ import { mkdir } from 'node:fs/promises';
 import { modelsDir } from '../shared/paths.js';
 
 /**
- * Opens <dataDir>/models (imported model folders and `<name>.voice.gguf` files), creating it on
- * first use so files can be dropped or deleted there. Rejects when the folder cannot be created
- * or the OS file manager reports an error string.
+ * Opens <dataDir>/models (holding `avatars/<name>/` model folders and `voices/<name>.voice.gguf`
+ * files), creating it on first use so files can be dropped or deleted there. Rejects when the
+ * folder cannot be created or the OS file manager reports an error string.
  * @param {{ openPath: (dir: string) => Promise<string> }} shell
  * @param {Parameters<typeof modelsDir>[0]} [ctx]
  */

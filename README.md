@@ -87,16 +87,17 @@ node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.js
 node cli/echan.js import <path/to/cubism-model-folder | path/to/model.model3.json>
 ```
 
-`import` writes the runtime, the rig, and `rig.json` into `models/<name>/` in the data folder
-(macOS `~/Library/Application Support/echan/models/`, Windows `%APPDATA%\echan\models\`; the name
-comes from the source unless `--name <name>` is given), selects it in `config.json`, and reloads a
-running app. `--model3` gives a viewer's clips their names; `--out <dir>` writes straight to a
-folder without changing the selection. The built-in E-chan model from `fetch` stays in
-`<data>/model/`.
+`import` writes the runtime, the rig, and `rig.json` into `models/avatars/<name>/` in the data
+folder (macOS `~/Library/Application Support/echan/models/avatars/`, Windows
+`%APPDATA%\echan\models\avatars\`; the name comes from the source unless `--name <name>` is
+given), selects it in `config.json`, and reloads a running app. `--model3` gives a viewer's clips
+their names; `--out <dir>` writes straight to a folder without changing the selection. The
+built-in E-chan model from `fetch` stays in `<data>/model/`.
 
 Switch models from the tray's **Model** menu or `node cli/echan.js model <name>` (`model` alone
-lists installed models and the active one), and open `models/` from **Open models folder** in the
-tray to add or delete folders by hand.
+lists installed models and the active one). The tray's **Import** menu picks a model folder,
+viewer HTML, or voice sample in the OS file dialog and runs the same import; **Open models
+folder** opens `models/` (holding `avatars/` and `voices/`) to add or delete folders by hand.
 
 A standard Live2D Cubism package (`.model3.json` + `.moc3`, v1–v6, with its textures and optional
 motions, expressions, physics, pose, and user data; files must stay inside the model folder) is
@@ -108,10 +109,11 @@ Cubism 5 moc3 v6 offscreen render groups are not mapped yet.
 A model without its own `motions.json` there receives a minimal motion set (idle plus one cue per
 expression).
 
-Bring your own voice sample with `node cli/echan.js voice import <audio>` and select it with
-`node cli/echan.js voice voice <name>`. The voice file is saved as `<name>.voice.gguf` in the same
-`models/` folder next to the model folders (or `--out <file>`), and the tray's **Speaking voice**
-menu lists it too.
+Bring your own voice sample with `node cli/echan.js voice import <audio>` (or **Import → Voice
+sample…** in the tray; Drama-3 needs a transcript unless the engine is running to auto-transcribe)
+and select it with `node cli/echan.js voice voice <name>`. The voice file is saved as
+`models/voices/<name>.voice.gguf` (or `--out <file>`), and the tray's **Speaking voice** menu lists
+it too; `--use` activates it and reloads a running engine.
 
 ## Voice and avatar
 
@@ -140,9 +142,10 @@ live in `src/voice/config.json` (git-ignored); see [docs/voice.md](docs/voice.md
   bottom-right corner.
 - Click her head to pat her, click elsewhere and she turns shy, double-click to surprise her.
 - Right-click her, or use the tray / menu bar icon: voice on or off, Model (switch the avatar
-  model), Open models folder, Voice model and Speaking voice (only models already downloaded, and
-  voices made for the current model), show or hide, dialogue box, hook reactions, mute, follow
-  cursor, outfit, size, lock position, always click through, reset position, quit.
+  model), Import (avatar model folder, viewer HTML, voice sample), Open models folder, Voice model
+  and Speaking voice (only models already downloaded, and voices made for the current model), show
+  or hide, dialogue box, hook reactions, mute, follow cursor, outfit, size, lock position, always
+  click through, reset position, quit.
 - Empty pixels let clicks pass through to the windows behind her.
 - Position, size, outfit, and switches are saved in `state.json` in the data folder.
 

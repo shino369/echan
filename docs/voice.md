@@ -117,14 +117,14 @@ Drama-3 and Irodori-TTS v4.1 run on 0.11.4. The `irodori-tts-v5` presets and the
 
 ### 2.3 Required Models
 
-| Model                                                                                                   | Size        | Purpose                                                                                                                                                  | Default location / loading                                           |
-| ------------------------------------------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| **Drama-3-Japanese `Q4_K` GGUF**                                                                        | ~22.4 GB    | Most expressive Japanese TTS (`Drama-35B-A3B-Japanese-v3-Q4_K.gguf`, default)                                                                            | `~/Models/drama-3-japanese/` (manual download below)                 |
-| _Alternative:_ **Irodori-TTS** (`irodori-tts-mf`, `irodori-tts`, `irodori-tts-large`, `irodori-tts-v5`) | ~1.1–3.9 GB | Lightweight MIT Japanese TTS (~2.5–3 GB VRAM; coexists with local LLMs on 24–32 GB GPUs; v5 needs speech.cpp 0.15.0+)                                    | Auto-downloaded & cached by `speech serve` on first `echan voice on` |
-| **Qwen3-ASR-0.6B** (`qwen3-asr-0.6b`)                                                                   | ~0.84 GB    | Take verification for dropped words / early EOS, and auto-transcription during `echan voice import` (optional: `echan voice asr off` disables it — §6.3) | Auto-downloaded & cached by `speech serve` on first `echan voice on` |
-| _Alternative checker:_ **Cohere Transcribe 2.0** (`cohere-transcribe-2.0`)                              | ~2.29 GB    | Take verification with fewer false alarms (`echan voice asr cohere`, speech.cpp 0.15.0+ — §6.3)                                                          | Auto-downloaded & cached by `speech serve` on first `echan voice on` |
-| **Voice files** (`voices/echan*.voice.gguf`, `voices/echan*-irodori.voice.gguf`)                        | ~9–225 KB   | Built-in voices `echan` (default) and `echan-calm` for Drama-3 and Irodori-TTS (replaceable with your own sample — see §5)                               | Bundled in `src/voice/voices/`; your own go in `<data>/models/`      |
-| _Optional:_ `Qwen3.5-4B-Q4_K_M.gguf`                                                                    | ~3 GB       | Only if using `"tagger": "local"` or `"spoken.writer": "local"` with `llama-server`                                                                      | `~/Models/llm/Qwen3.5-4B-Q4_K_M.gguf`                                |
+| Model                                                                                                   | Size        | Purpose                                                                                                                                                  | Default location / loading                                             |
+| ------------------------------------------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| **Drama-3-Japanese `Q4_K` GGUF**                                                                        | ~22.4 GB    | Most expressive Japanese TTS (`Drama-35B-A3B-Japanese-v3-Q4_K.gguf`, default)                                                                            | `~/Models/drama-3-japanese/` (manual download below)                   |
+| _Alternative:_ **Irodori-TTS** (`irodori-tts-mf`, `irodori-tts`, `irodori-tts-large`, `irodori-tts-v5`) | ~1.1–3.9 GB | Lightweight MIT Japanese TTS (~2.5–3 GB VRAM; coexists with local LLMs on 24–32 GB GPUs; v5 needs speech.cpp 0.15.0+)                                    | Auto-downloaded & cached by `speech serve` on first `echan voice on`   |
+| **Qwen3-ASR-0.6B** (`qwen3-asr-0.6b`)                                                                   | ~0.84 GB    | Take verification for dropped words / early EOS, and auto-transcription during `echan voice import` (optional: `echan voice asr off` disables it — §6.3) | Auto-downloaded & cached by `speech serve` on first `echan voice on`   |
+| _Alternative checker:_ **Cohere Transcribe 2.0** (`cohere-transcribe-2.0`)                              | ~2.29 GB    | Take verification with fewer false alarms (`echan voice asr cohere`, speech.cpp 0.15.0+ — §6.3)                                                          | Auto-downloaded & cached by `speech serve` on first `echan voice on`   |
+| **Voice files** (`voices/echan*.voice.gguf`, `voices/echan*-irodori.voice.gguf`)                        | ~9–225 KB   | Built-in voices `echan` (default) and `echan-calm` for Drama-3 and Irodori-TTS (replaceable with your own sample — see §5)                               | Bundled in `src/voice/voices/`; your own go in `<data>/models/voices/` |
+| _Optional:_ `Qwen3.5-4B-Q4_K_M.gguf`                                                                    | ~3 GB       | Only if using `"tagger": "local"` or `"spoken.writer": "local"` with `llama-server`                                                                      | `~/Models/llm/Qwen3.5-4B-Q4_K_M.gguf`                                  |
 
 > **License note:** Drama-3-Japanese is released under the Fish Audio Community License
 > (personal/non-commercial use). Model weights are never committed to git; download them directly
@@ -295,15 +295,18 @@ run safely even while `speech serve` is active on the GPU.
     --use
   ```
 
-The voice file is saved as `<data>/models/<name>.voice.gguf` (macOS
-`~/Library/Application Support/echan/models/`, Windows `%APPDATA%\echan\models\`), next to
-imported model folders; `--out <file>` writes somewhere else. The tray's **Speaking voice** menu
-and `echan voice voice <name>` list files there too.
+The voice file is saved as `<data>/models/voices/<name>.voice.gguf` (macOS
+`~/Library/Application Support/echan/models/voices/`, Windows `%APPDATA%\echan\models\voices\`),
+next to the imported avatar folders under `<data>/models/avatars/`; `--out <file>` writes somewhere
+else. The tray's **Import → Voice sample…** item opens the file dialog and runs the same import
+with `--use` (the engine auto-transcribes when it is running; otherwise use the CLI with
+`--transcript`). The tray's **Speaking voice** menu and `echan voice voice <name>` list files there
+too.
 
 What `--use` does: merges `"voice": "<name>"` and `"voiceFile"` into `<data>/config.json` (the
-`tts` object) without overwriting your other settings; a file outside `src/voice/` is stored as an
-absolute path with `/` separators. Omit `--use` if you only want to generate the `.voice.gguf`
-file and switch manually later.
+`tts` object) without overwriting your other settings, then reloads a running engine; a file
+outside `src/voice/` is stored as an absolute path with `/` separators. Omit `--use` if you only
+want to generate the `.voice.gguf` file and switch manually later.
 
 #### Step 2 — Reload the engine and test
 
@@ -333,20 +336,20 @@ node cli/echan.js voice test "こんにちは、新しい声でちゃんと聞�
 
 ### 5.4 Using an Existing `.voice.gguf` File
 
-Copy your `.voice.gguf` (~13 KB) into `<data>/models/` (the tray's **Open models folder** opens
-it) and point `config.json` at its absolute path with forward slashes:
+Copy your `.voice.gguf` (~13 KB) into `<data>/models/voices/` (the tray's **Open models folder**
+opens `<data>/models/`) and point `config.json` at its absolute path with forward slashes:
 
 ```json
 {
   "tts": {
     "voice": "myvoice",
-    "voiceFile": "C:/Users/you/AppData/Roaming/echan/models/myvoice.voice.gguf"
+    "voiceFile": "C:/Users/you/AppData/Roaming/echan/models/voices/myvoice.voice.gguf"
   }
 }
 ```
 
-`echan voice voice myvoice` finds `<data>/models/myvoice.voice.gguf` and writes that path for you.
-A file copied into `src/voice/voices/` instead uses the relative `"voiceFile":
+`echan voice voice myvoice` finds `<data>/models/voices/myvoice.voice.gguf` and writes that path
+for you. A file copied into `src/voice/voices/` instead uses the relative `"voiceFile":
 "voices/myvoice.voice.gguf"` (relative paths resolve against `src/voice/`).
 
 Then run `node cli/echan.js voice off` and `on`. Because `.voice.gguf` stores
@@ -517,7 +520,7 @@ fewest.
 
 The tray (menu bar) icon has Voice on/off, **Voice model** (only presets already downloaded), and
 **Speaking voice** (the built-in voices plus your own `.voice.gguf` files in `src/voice/voices/`
-and `<data>/models/` made for the current model's codec). The same from a terminal:
+and `<data>/models/voices/` made for the current model's codec). The same from a terminal:
 
 ```bash
 node cli/echan.js voice on                                     # switch on and start speech serve
@@ -525,11 +528,11 @@ node cli/echan.js voice on --model irodori-tts-v5              # switch model & 
 node cli/echan.js voice model                                  # list presets & active model
 node cli/echan.js voice model irodori-tts-mf:q8_0              # any `speech models` name or a .gguf path
 node cli/echan.js voice voice echan-calm                       # switch voice (lists them without a name)
-node cli/echan.js voice voice myvoice                          # your own myvoice.voice.gguf (models/ or voices/)
+node cli/echan.js voice voice myvoice                          # your own myvoice.voice.gguf (models/voices/ or voices/)
 node cli/echan.js voice asr cohere                             # switch checker: qwen | cohere | off
 node cli/echan.js voice status                                 # engine state, active voice, tagger
 node cli/echan.js voice test "おじさん、聞こえてる？"           # synthesize & play a line
-node cli/echan.js voice import clip.wav --transcript "…" --use # import into models/ and activate
+node cli/echan.js voice import clip.wav --transcript "…" --use # import into models/voices/ and activate
 node cli/echan.js voice make                                   # generate 6 synthetic voice candidates
 node cli/echan.js voice make --pick 4                          # build a voice file from candidate 4
 node cli/echan.js voice stop                                   # stop current playback immediately

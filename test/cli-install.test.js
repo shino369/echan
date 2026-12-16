@@ -272,7 +272,7 @@ describe('echan setup', () => {
   it('checks the active library model folder for the avatar model', async () => {
     const root = fresh();
     const configFile = path.join(root, 'data', 'config.json');
-    const modelPath = path.join(root, 'data', 'models', 'mine');
+    const modelPath = path.join(root, 'data', 'models', 'avatars', 'mine');
     mkdirSync(modelPath, { recursive: true });
     writeFileSync(path.join(modelPath, 'rig.p2lrt'), '');
     writeFileSync(configFile, JSON.stringify({ model: 'mine' }));

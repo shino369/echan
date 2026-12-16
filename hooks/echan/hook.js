@@ -336,7 +336,7 @@ function motionSet(hookDir, dir, env) {
     ? path.resolve(env.ECHAN_MODEL)
     : name === 'echan'
       ? path.join(dir, 'model')
-      : path.join(dir, 'models', name);
+      : path.join(dir, 'models', 'avatars', name);
   for (const file of [
     userFile(path.join(model, 'motions.json')),
     cloneFile(hookDir, dir, 'motions.json'),

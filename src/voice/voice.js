@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrateLegacyConfigSafely, updateTtsConfig } from '../shared/config.js';
 import { isObject } from '../shared/motions.js';
-import { modelsDir, settingsPath, statePath } from '../shared/paths.js';
+import { settingsPath, statePath, userVoicesDir } from '../shared/paths.js';
 import {
   DEFAULTS,
   MODEL_PRESETS,
@@ -541,12 +541,12 @@ export function importArgs(
 
 /**
  * Where `voice import` writes the voice file: `--out`, else `<name>.voice.gguf` in the user's
- * models folder (`<dataDir>/models/`), next to imported models.
+ * voices folder (`<dataDir>/models/voices/`).
  * @param {{ name: string, out?: string }} parsed
- * @param {string} [userVoicesDir]
+ * @param {string} [voices]
  */
-export function importOutPath(parsed, userVoicesDir = modelsDir()) {
-  return path.resolve(parsed.out ?? path.join(userVoicesDir, `${parsed.name}.voice.gguf`));
+export function importOutPath(parsed, voices = userVoicesDir()) {
+  return path.resolve(parsed.out ?? path.join(voices, `${parsed.name}.voice.gguf`));
 }
 
 /**
@@ -700,8 +700,9 @@ function updateVoiceTts(configPath, updater, files) {
 
 /**
  * Write a voice to `tts` in `<dataDir>/config.json` (`voice.js voice <name>`): a preset, or an own
- * voice whose file is `voices/<name>.voice.gguf` or `<name>.voice.gguf` in the models folder
- * (`userVoicesDir`). A preset drops a built-in, voices/, or models-folder `voiceFile` so
+ * voice whose file is `voices/<name>.voice.gguf` or `<name>.voice.gguf` in the voices folder
+ * (`userVoicesDir`, `<dataDir>/models/voices/`). A preset drops a built-in, voices/, or
+ * imported-voices `voiceFile` so
  * loadConfig picks the preset's file for the engine; a custom `voiceFile` elsewhere is kept (it
  * still wins) and reported.
  *
@@ -729,7 +730,7 @@ export function applyVoicePreset(dir, name, deps = {}) {
         );
         return { voice: own, customVoiceFile: null };
       }
-      const library = path.join(deps.userVoicesDir ?? modelsDir(), `${own}.voice.gguf`);
+      const library = path.join(deps.userVoicesDir ?? userVoicesDir(), `${own}.voice.gguf`);
       if (exists(library)) {
         updateVoiceTts(
           configPath,
@@ -740,17 +741,17 @@ export function applyVoicePreset(dir, name, deps = {}) {
       }
     }
     throw new Error(
-      `unknown voice "${name}" (presets: ${Object.keys(VOICE_PRESETS).join(', ')}, or a file in voices/ or the models folder); for a voice of your own, run voice.js import or voice.js make`
+      `unknown voice "${name}" (presets: ${Object.keys(VOICE_PRESETS).join(', ')}, or a file in voices/ or models/voices/); for a voice of your own, run voice.js import or voice.js make`
     );
   }
   /** @type {string | null} */
   let customVoiceFile = null;
-  const userVoicesDir = path.resolve(deps.userVoicesDir ?? modelsDir());
+  const voicesDir = path.resolve(deps.userVoicesDir ?? userVoicesDir());
   /** @param {string} existing @returns {boolean} */
   const ownVoiceFile = (existing) =>
     DEFAULT_VOICE_FILES.has(existing) ||
     /^voices\/[^/]+$/.test(existing) ||
-    path.dirname(path.resolve(dir, existing)) === userVoicesDir;
+    path.dirname(path.resolve(dir, existing)) === voicesDir;
   updateVoiceTts(
     configPath,
     (cur) => {
@@ -1375,8 +1376,11 @@ async function main() {
           { configFile }
         );
         console.log(
-          `config.json updated: voice="${applied.voice}", voiceFile="${applied.voiceFile}"\nreload engine: node voice.js off && node voice.js on`
+          `config.json updated: voice="${applied.voice}", voiceFile="${applied.voiceFile}"`
         );
+        // The file was just (re)written, so reload even when voice and voiceFile are unchanged.
+        const next = loadConfig(configFile, { voiceDir: DIR });
+        await reloadIfUp(next, true);
       } else {
         const rel = path.relative(DIR, outPath);
         const shown =
@@ -1431,7 +1435,7 @@ async function main() {
 }
 
 /** Commands that start, stop, or restart the engine: one at a time (withEngineLock). */
-const ENGINE_COMMANDS = new Set(['on', 'off', 'model', 'voice', 'asr', '--model']);
+const ENGINE_COMMANDS = new Set(['on', 'off', 'model', 'voice', 'asr', 'import', '--model']);
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const command = (process.argv[2] ?? '').split('=')[0];

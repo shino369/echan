@@ -33,11 +33,11 @@ import {
   dataDir,
   ensureAuthToken,
   modelDir,
-  modelsDir,
   settingsPath,
   socketPath,
   statePath,
   userMotionsPath,
+  userVoicesDir,
 } from '../shared/paths.js';
 import { loadFlags, migrateLegacyConfigSafely, setFlag } from '../shared/config.js';
 import {
@@ -424,7 +424,7 @@ function menuTemplate() {
       label: 'Voice',
       type: 'checkbox',
       checked: flags.voice,
-      enabled: !voiceBusy,
+      enabled: !voiceBusy && !importBusy,
       click: () => runVoice([loadFlags(settingsPath()).voice ? 'off' : 'on']),
     },
     {
@@ -530,6 +530,15 @@ function menuTemplate() {
       },
     },
     {
+      label: 'Import',
+      enabled: !importBusy && !modelBusy && !voiceBusy,
+      submenu: [
+        { label: 'Avatar model folder…', click: () => startImportPicker('model-folder') },
+        { label: 'Avatar viewer HTML…', click: () => startImportPicker('viewer-html') },
+        { label: 'Voice sample…', click: () => startImportPicker('voice') },
+      ],
+    },
+    {
       label: 'Open models folder',
       click: () => {
         void openModelsFolder(shell).catch((error) =>
@@ -554,6 +563,96 @@ function menuTemplate() {
 let voiceMenu = { models: [], voices: [] };
 let voiceBusy = false;
 let modelBusy = false;
+let importBusy = false;
+let runningImport = false;
+
+/** Native-picker import actions wired from the tray. @param {'model-folder' | 'viewer-html' | 'voice'} kind */
+function startImportPicker(kind) {
+  void chooseImport(kind).catch((error) =>
+    console.error('import picker:', /** @type {Error} */ (error).message)
+  );
+}
+
+/**
+ * Shows the native picker for a tray import and runs the matching CLI import on the chosen path
+ * (`echan import <path>` for avatars, `echan voice import <audio> --use` for voices).
+ * @param {'model-folder' | 'viewer-html' | 'voice'} kind
+ */
+async function chooseImport(kind) {
+  if (!win || win.isDestroyed() || importBusy) return;
+  importBusy = true;
+  buildMenu();
+  try {
+    await pickAndImport(kind);
+  } finally {
+    if (!runningImport) {
+      importBusy = false;
+      refreshVoices();
+    }
+  }
+}
+
+/** @param {'model-folder' | 'viewer-html' | 'voice'} kind */
+async function pickAndImport(kind) {
+  /** @type {Electron.OpenDialogOptions} */
+  const options =
+    kind === 'model-folder'
+      ? { title: 'Import a Live2D Cubism model folder', properties: ['openDirectory'] }
+      : kind === 'viewer-html'
+        ? {
+            title: 'Import a Live2D viewer HTML',
+            properties: ['openFile'],
+            filters: [{ name: 'Live2D viewer HTML', extensions: ['html', 'htm'] }],
+          }
+        : {
+            title: 'Import a voice sample',
+            properties: ['openFile'],
+            filters: [
+              { name: 'Audio', extensions: ['wav', 'mp3', 'm4a', 'flac', 'ogg', 'opus', 'aac'] },
+            ],
+          };
+  const picked = await dialog.showOpenDialog(/** @type {Electron.BrowserWindow} */ (win), options);
+  const file = picked.filePaths[0];
+  if (picked.canceled || !file) return;
+  runImportCli(kind === 'voice' ? ['voice', 'import', file, '--use'] : ['import', file]);
+}
+
+/**
+ * Runs a tray import CLI (`echan <args>` with Electron as Node), keeping the import, model, and
+ * voice menus disabled until it exits; a failure is logged and shown in an error dialog.
+ * @param {string[]} args
+ */
+function runImportCli(args) {
+  runningImport = true;
+  importBusy = true;
+  buildMenu();
+  const child = spawn(process.execPath, [path.join(REPO_DIR, 'cli', 'echan.js'), ...args], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    stdio: ['ignore', 'ignore', 'pipe'],
+    windowsHide: true,
+  });
+  let stderr = '';
+  let finished = false;
+  child.stderr?.on('data', (chunk) => (stderr += chunk));
+  /** @param {number | null} code */
+  const done = (code) => {
+    if (finished) return;
+    finished = true;
+    runningImport = false;
+    importBusy = false;
+    refreshVoices();
+    if (code !== 0) {
+      const message = stderr.trim() || `echan ${args.join(' ')} failed`;
+      console.error('tray import failed:', message);
+      if (!E2E) dialog.showErrorBox('E-chan could not import', message);
+    }
+  };
+  child.once('error', (error) => {
+    stderr += error.message;
+    done(1);
+  });
+  child.once('close', (code) => done(code));
+}
 
 /**
  * Radio submenu of installed models; a click switches config.json and reloads the window with
@@ -566,7 +665,7 @@ function modelSubmenu() {
   return [
     {
       label: 'Model',
-      enabled: !modelBusy,
+      enabled: !modelBusy && !importBusy,
       submenu: choices.map((c) => ({
         label: c.name,
         type: 'radio',
@@ -646,7 +745,7 @@ async function refreshVoices() {
       catalog,
       voiceDir: VOICE_DIR,
       exists: existsSync,
-      userVoicesDir: modelsDir(),
+      userVoicesDir: userVoicesDir(),
     });
   } catch (error) {
     console.error('voice menu:', /** @type {Error} */ (error).message);
@@ -665,7 +764,7 @@ function voiceSubmenu(label, command, choices) {
   return [
     {
       label,
-      enabled: !voiceBusy,
+      enabled: !voiceBusy && !importBusy,
       submenu: choices.map((c) => ({
         label: c.name,
         type: 'radio',

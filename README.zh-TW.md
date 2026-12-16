@@ -69,13 +69,13 @@ node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.js
 node cli/echan.js import <Cubism 模型資料夾 | path/to/model.model3.json>
 ```
 
-`import` 會將執行階段、綁定模型與 `rig.json` 寫入資料夾 `models/<name>/`（macOS 為 `~/Library/Application Support/echan/models/`，Windows 為 `%APPDATA%\echan\models\`；未指定 `--name <name>` 時名稱由來源決定），在 `config.json` 中選用它並重新載入執行中的應用程式。`--model3` 用於指定預覽器動作片段的名稱；`--out <dir>` 則直接寫入指定資料夾而不變更目前選擇。透過 `fetch` 安裝的內建 E-chan 模型仍位於 `<data>/model/`。
+`import` 會將執行階段、綁定模型與 `rig.json` 寫入資料夾 `models/avatars/<name>/`（macOS 為 `~/Library/Application Support/echan/models/avatars/`，Windows 為 `%APPDATA%\echan\models\avatars\`；未指定 `--name <name>` 時名稱由來源決定），在 `config.json` 中選用它並重新載入執行中的應用程式。`--model3` 用於指定預覽器動作片段的名稱；`--out <dir>` 則直接寫入指定資料夾而不變更目前選擇。透過 `fetch` 安裝的內建 E-chan 模型仍位於 `<data>/model/`。
 
-可從系統匣的 **Model** 選單或 `node cli/echan.js model <name>` 切換模型（只執行 `model` 會列出已安裝模型與目前使用中的模型），並可透過系統匣的 **Open models folder** 開啟 `models/` 資料夾，手動新增或刪除模型資料夾。
+可從系統匣的 **Model** 選單或 `node cli/echan.js model <name>` 切換模型（只執行 `model` 會列出已安裝模型與目前使用中的模型）。系統匣的 **Import** 選單可透過作業系統的檔案選擇對話框匯入模型資料夾、預覽器 HTML 或語音樣本；**Open models folder** 則開啟 `models/`（內含 `avatars/` 與 `voices/`），可手動新增或刪除資料夾。
 
 Cubism 套件（含貼圖與選用的動作、表情、物理、姿勢、使用者資料；參照檔案需位於模型資料夾內）會在匯入時轉換為 PSD2Live 的 P2LRT 格式，支援參數、變形器、混合形狀、繪製順序、遮罩、膠合、物理、片段、表情、姿勢、點擊區域與貼圖，並由 echan 內附的 MIT PSD2Live 執行階段（`src/tools/cubism/runtime/`）播放，因此不需要預覽器 HTML。Cubism 5 的 moc3 v6 離屏繪製群組尚未對應。若該資料夾中沒有模型專屬的 `motions.json`，系統會自動套用最小動作組（待機動作加上每個表情各一組動作提示）。
 
-你也可以透過 `node cli/echan.js voice import <audio>` 匯入自訂語音樣本，並以 `node cli/echan.js voice voice <name>` 選用。語音檔案會以 `<name>.voice.gguf` 儲存在同一個 `models/` 資料夾中（也可用 `--out <file>` 指定），並會一併列在系統匣的 **Speaking voice** 選單中。
+你也可以透過 `node cli/echan.js voice import <audio>`（或系統匣的 **Import → Voice sample…**；Drama-3 需要逐字稿，引擎執行中時會自動轉錄）匯入自訂語音樣本，並以 `node cli/echan.js voice voice <name>` 選用。語音檔案會儲存為 `models/voices/<name>.voice.gguf`（也可用 `--out <file>` 指定），並會一併列在系統匣的 **Speaking voice** 選單中；加上 `--use` 會啟用該語音並重新載入執行中的引擎。
 
 <a id="voice-and-avatar"></a>
 
@@ -100,7 +100,7 @@ Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon�
 
 - 拖曳角色即可移動位置；將滑鼠移到她上方滾動滾輪可縮放大小（50–200%），視窗會固定以右下角為基準縮放。
 - 點擊她的頭可以摸頭，點擊其他部位會讓她害羞，連點兩下則會嚇她一跳。
-- 對她按右鍵，或點選系統匣／選單列圖示，可操作以下項目：開關語音、Model（切換角色模型）、Open models folder、切換「Voice model（語音模型）」與「Speaking voice（說話聲音）」（僅顯示已下載的模型，以及為目前模型建立的聲音）、顯示或隱藏、對話框、hook 反應、靜音、跟隨游標、服裝、大小、鎖定位置、一律點擊穿透、重設位置、結束。
+- 對她按右鍵，或點選系統匣／選單列圖示，可操作以下項目：開關語音、Model（切換角色模型）、Import（角色模型資料夾、預覽器 HTML、語音樣本）、Open models folder、切換「Voice model（語音模型）」與「Speaking voice（說話聲音）」（僅顯示已下載的模型，以及為目前模型建立的聲音）、顯示或隱藏、對話框、hook 反應、靜音、跟隨游標、服裝、大小、鎖定位置、一律點擊穿透、重設位置、結束。
 - 透明區域的點擊會直接穿透至後方的視窗。
 - 位置、大小、服裝與各項開關設定會儲存於資料目錄中的 `state.json`。
 

@@ -13,7 +13,7 @@ import {
   selectModel,
   validModelName,
 } from '../src/shared/models.js';
-import { dataDir, modelDir, modelsDir } from '../src/shared/paths.js';
+import { avatarsDir, dataDir, modelDir, modelsDir } from '../src/shared/paths.js';
 import { fresh } from './support.js';
 
 const ctxFor = (/** @type {string} */ dir) => ({ env: { ECHAN_HOME: dir } });
@@ -65,13 +65,14 @@ describe('model names', () => {
 });
 
 describe('model library folders', () => {
-  it('maps built-in echan to model/ and named models to models/<name>', () => {
+  it('maps built-in echan to model/ and named models to models/avatars/<name>', () => {
     const dir = fresh();
     const ctx = ctxFor(dir);
     expect(dataDir(ctx)).toBe(path.resolve(dir));
     expect(modelsDir(ctx)).toBe(path.join(path.resolve(dir), 'models'));
+    expect(avatarsDir(ctx)).toBe(path.join(path.resolve(dir), 'models', 'avatars'));
     expect(modelDirFor(BUILTIN_MODEL, ctx)).toBe(modelDir(ctx));
-    expect(modelDirFor('kaguya', ctx)).toBe(path.join(modelsDir(ctx), 'kaguya'));
+    expect(modelDirFor('kaguya', ctx)).toBe(path.join(avatarsDir(ctx), 'kaguya'));
   });
 
   it('checks that a folder holds every required rig file', () => {
@@ -94,12 +95,12 @@ describe('model library folders', () => {
     const dir = fresh();
     const ctx = ctxFor(dir);
     makeModel(modelDir(ctx));
-    makeModel(path.join(modelsDir(ctx), 'zeta'));
-    makeModel(path.join(modelsDir(ctx), 'alpha'));
-    makeModel(path.join(modelsDir(ctx), '.hidden'));
-    makeModel(path.join(modelsDir(ctx), BUILTIN_MODEL));
-    mkdirSync(path.join(modelsDir(ctx), 'empty'));
-    writeFileSync(path.join(modelsDir(ctx), 'mine.voice.gguf'), 'x');
+    makeModel(path.join(avatarsDir(ctx), 'zeta'));
+    makeModel(path.join(avatarsDir(ctx), 'alpha'));
+    makeModel(path.join(avatarsDir(ctx), '.hidden'));
+    makeModel(path.join(avatarsDir(ctx), BUILTIN_MODEL));
+    mkdirSync(path.join(avatarsDir(ctx), 'empty'));
+    writeFileSync(path.join(avatarsDir(ctx), 'mine.voice.gguf'), 'x');
     const choices = modelChoices({ ctx, active: 'alpha' });
     expect(choices.map((c) => [c.name, c.active])).toEqual([
       [BUILTIN_MODEL, false],
@@ -111,8 +112,8 @@ describe('model library folders', () => {
       summary: 'built-in E-chan model',
     });
     expect(choices[1]).toMatchObject({
-      dir: path.join(modelsDir(ctx), 'alpha'),
-      summary: 'models/alpha',
+      dir: path.join(avatarsDir(ctx), 'alpha'),
+      summary: 'models/avatars/alpha',
     });
   });
 
@@ -129,15 +130,15 @@ describe('model library folders', () => {
     const ctx = ctxFor(dir);
     const target = path.join(dir, 'elsewhere', 'kaguya');
     makeModel(target);
-    mkdirSync(modelsDir(ctx), { recursive: true });
+    mkdirSync(avatarsDir(ctx), { recursive: true });
     symlinkSync(
       target,
-      path.join(modelsDir(ctx), 'kaguya'),
+      path.join(avatarsDir(ctx), 'kaguya'),
       process.platform === 'win32' ? 'junction' : 'dir'
     );
-    writeFileSync(path.join(modelsDir(ctx), 'plain-file'), 'x');
+    writeFileSync(path.join(avatarsDir(ctx), 'plain-file'), 'x');
     expect(modelChoices({ ctx }).map((c) => [c.name, c.dir])).toEqual([
-      ['kaguya', path.join(modelsDir(ctx), 'kaguya')],
+      ['kaguya', path.join(avatarsDir(ctx), 'kaguya')],
     ]);
   });
 });
@@ -149,10 +150,10 @@ describe('selectModel', () => {
     const configFile = path.join(dir, 'config.json');
     writeFileSync(configFile, JSON.stringify({ avatar: true, tts: { voice: 'echan' } }));
     makeModel(modelDir(ctx));
-    makeModel(path.join(modelsDir(ctx), 'kaguya'));
+    makeModel(path.join(avatarsDir(ctx), 'kaguya'));
     expect(selectModel('kaguya', { ctx, configFile })).toEqual({
       name: 'kaguya',
-      dir: path.join(modelsDir(ctx), 'kaguya'),
+      dir: path.join(avatarsDir(ctx), 'kaguya'),
     });
     expect(loadRawConfig(configFile)).toEqual({
       avatar: true,
@@ -173,15 +174,15 @@ describe('selectModel', () => {
     expect(() => selectModel('nope', { ctx, configFile })).toThrow(
       /not installed[\s\S]*echan import/
     );
-    makeModel(path.join(modelsDir(ctx), 'alpha'));
+    makeModel(path.join(avatarsDir(ctx), 'alpha'));
     expect(() => selectModel('nope', { ctx, configFile })).toThrow(
       /not installed[\s\S]*alpha[\s\S]*echan model/
     );
     expect(modelChoices({ ctx, active: 'alpha' })).toEqual([
       {
         name: 'alpha',
-        dir: path.join(modelsDir(ctx), 'alpha'),
-        summary: 'models/alpha',
+        dir: path.join(avatarsDir(ctx), 'alpha'),
+        summary: 'models/avatars/alpha',
         active: true,
       },
     ]);
@@ -212,11 +213,11 @@ describe('initialModel', () => {
       dir: modelDir(ctx),
       override: false,
     });
-    makeModel(path.join(modelsDir(ctx), 'kaguya'));
+    makeModel(path.join(avatarsDir(ctx), 'kaguya'));
     writeFileSync(configFile, JSON.stringify({ model: 'kaguya' }));
     expect(initialModel({ ctx, env: {}, configFile })).toEqual({
       name: 'kaguya',
-      dir: path.join(modelsDir(ctx), 'kaguya'),
+      dir: path.join(avatarsDir(ctx), 'kaguya'),
       override: false,
     });
     expect(readFileSync(configFile, 'utf8')).toContain('kaguya');

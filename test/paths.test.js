@@ -5,13 +5,16 @@ import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   authTokenPath,
+  avatarsDir,
   dataDir,
   ensureAuthToken,
   modelDir,
+  modelsDir,
   readAuthToken,
   socketPath,
   statePath,
   userMotionsPath,
+  userVoicesDir,
   validAuthToken,
 } from '../src/shared/paths.js';
 import { fresh } from './support.js';
@@ -129,6 +132,9 @@ describe('files in the data folder', () => {
   it('names the model folder, state, and user motions', () => {
     const ctx = { env: { ECHAN_HOME: '/tmp/e' } };
     expect(modelDir(ctx)).toBe(path.join(path.resolve('/tmp/e'), 'model'));
+    expect(modelsDir(ctx)).toBe(path.join(path.resolve('/tmp/e'), 'models'));
+    expect(avatarsDir(ctx)).toBe(path.join(path.resolve('/tmp/e'), 'models', 'avatars'));
+    expect(userVoicesDir(ctx)).toBe(path.join(path.resolve('/tmp/e'), 'models', 'voices'));
     expect(statePath(ctx)).toBe(path.join(path.resolve('/tmp/e'), 'state.json'));
     expect(userMotionsPath(ctx)).toBe(path.join(path.resolve('/tmp/e'), 'motions.user.json'));
   });

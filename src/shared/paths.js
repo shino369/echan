@@ -142,8 +142,12 @@ export function validAuthToken(header, token) {
 
 /** The built-in E-chan model folder (installed by `echan fetch`). @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const modelDir = (ctx) => path.join(dataDir(ctx), 'model');
-/** Imported models (`<name>/`) and imported voice files (`<name>.voice.gguf`). @param {Parameters<typeof dataDir>[0]} [ctx] */
+/** Imported avatars and voices live under this folder (`avatars/<name>/`, `voices/<name>.voice.gguf`). @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const modelsDir = (ctx) => path.join(dataDir(ctx), 'models');
+/** Imported avatar model folders (`<name>/`). @param {Parameters<typeof dataDir>[0]} [ctx] */
+export const avatarsDir = (ctx) => path.join(modelsDir(ctx), 'avatars');
+/** Imported voice files (`<name>.voice.gguf`). @param {Parameters<typeof dataDir>[0]} [ctx] */
+export const userVoicesDir = (ctx) => path.join(modelsDir(ctx), 'voices');
 /** @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const statePath = (ctx) => path.join(dataDir(ctx), 'state.json');
 /** @param {Parameters<typeof dataDir>[0]} [ctx] */

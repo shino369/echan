@@ -171,7 +171,7 @@ export function voiceChoices({
       active: normPath(full) === active,
     });
   }
-  // Imported voices live in the models folder (`<dataDir>/models/<name>.voice.gguf`).
+  // Imported voices live in `<dataDir>/models/voices/<name>.voice.gguf`.
   if (userVoicesDir) {
     for (const file of userVoiceFiles().sort()) {
       if (!file.endsWith('.voice.gguf')) continue;
@@ -181,7 +181,7 @@ export function voiceChoices({
       if (codecOf(full) !== engine) continue;
       voices.push({
         name,
-        summary: `your voice (models/${file})`,
+        summary: `your voice (models/voices/${file})`,
         active: normPath(full) === active,
       });
     }

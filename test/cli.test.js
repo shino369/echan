@@ -70,9 +70,9 @@ describe('echan CLI', () => {
       })
     ).toBe(0);
     expect(importViewer).toHaveBeenCalledWith(
-      expect.objectContaining({ outDir: path.join(home, 'models', 'E') })
+      expect.objectContaining({ outDir: path.join(home, 'models', 'avatars', 'E') })
     );
-    expect(t.out[0]).toMatch(/models[\\/]E: 0 parameters.*pass --model3/);
+    expect(t.out[0]).toMatch(/models[\\/]avatars[\\/]E: 0 parameters.*pass --model3/);
     expect(t.out[1]).toBe('Active model: E');
   });
 
@@ -133,7 +133,7 @@ describe('echan CLI', () => {
     ).toBe(0);
     expect(importModel).toHaveBeenCalledWith({
       modelPath: 'M.json',
-      outDir: path.join(home, 'models', 'M'),
+      outDir: path.join(home, 'models', 'avatars', 'M'),
       force: false,
     });
     expect(t.out[0]).toMatch(/\(no motions\)$/);

@@ -788,8 +788,8 @@ describe('parseImportArgs', () => {
 });
 
 describe('importOutPath', () => {
-  test('defaults to the user models folder, or uses --out', () => {
-    const dir = path.join('/data', 'models');
+  test('defaults to the user voices folder, or uses --out', () => {
+    const dir = path.join('/data', 'models', 'voices');
     expect(importOutPath({ name: 'mine' }, dir)).toBe(
       path.resolve(path.join(dir, 'mine.voice.gguf'))
     );
@@ -1000,13 +1000,13 @@ describe('applyVoicePreset', () => {
 
   test('should drop an imported voice file in the models folder when picking a preset', () => {
     const fake = files({
-      tts: { voice: 'mine', voiceFile: '/data/models/mine.voice.gguf' },
+      tts: { voice: 'mine', voiceFile: '/data/models/voices/mine.voice.gguf' },
     });
     expect(
       applyVoicePreset('/plug', 'echan', {
         fs: fake,
         configFile: '/data/config.json',
-        userVoicesDir: '/data/models',
+        userVoicesDir: '/data/models/voices',
       })
     ).toEqual({ voice: 'echan', customVoiceFile: null });
     expect(JSON.parse(fake.written)).toEqual({ tts: { voice: 'echan' } });
@@ -1071,13 +1071,13 @@ describe('applyVoicePreset', () => {
 
   test('should pick an imported voice from the models folder and store its path', () => {
     const fake = files({ tts: { model: 'irodori-tts-v5' } });
-    const libraryFile = path.join('/data/models', 'Mine.voice.gguf');
+    const libraryFile = path.join('/data/models/voices', 'Mine.voice.gguf');
     fake.existsSync = vi.fn((/** @type {string} */ f) => f === libraryFile);
     expect(
       applyVoicePreset('/plug', ' Mine ', {
         fs: fake,
         configFile: '/data/config.json',
-        userVoicesDir: '/data/models',
+        userVoicesDir: '/data/models/voices',
       })
     ).toEqual({ voice: 'Mine', customVoiceFile: null });
     expect(JSON.parse(fake.written)).toEqual({

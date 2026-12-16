@@ -446,12 +446,12 @@ describe('echan fetch and pack-model', () => {
     const w = world();
     const home = path.join(w.root, 'data');
     for (const name of ['mine', 'other']) {
-      const dir = path.join(home, 'models', name);
+      const dir = path.join(home, 'models', 'avatars', name);
       mkdirSync(dir, { recursive: true });
       for (const f of [...REQUIRED_FILES, 'web_ui.json']) writeFileSync(path.join(dir, f), f);
     }
     // Incompressible padding so the packed sizes show which folder was packed.
-    writeFileSync(path.join(home, 'models', 'other', 'rig.p2lrt'), randomBytes(4096));
+    writeFileSync(path.join(home, 'models', 'avatars', 'other', 'rig.p2lrt'), randomBytes(4096));
     const settingsFile = path.join(home, 'config.json');
     writeFileSync(settingsFile, JSON.stringify({ model: 'mine' }));
     const t = captureIo({ root: w.root, env: { ECHAN_HOME: home }, settingsFile });

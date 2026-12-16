@@ -64,7 +64,7 @@ Setup
                                   Maintainer: pack the active model (or --model <name>) as a release
                                   asset and pin it
   import <viewer.html | folder | model3.json> [--model3 <model3.json>] [--name <name>] [--out <dir>] [--force]
-      Convert into <data>/models/<name> (derived from the source unless --name), select it, and
+      Convert into <data>/models/avatars/<name> (derived from the source unless --name), select it, and
       reload a running app; --out <dir> writes directly to a folder without changing the selection
 
 Exit codes: 0 done, 1 refused or failed (with a Fix line), 2 usage error, 3 app not running.

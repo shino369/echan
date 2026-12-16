@@ -1,9 +1,9 @@
-// Model library: imported models live in <dataDir>/models/<name>/, the built-in E-chan model in
-// <dataDir>/model/, and config.json "model" picks which one the app loads.
+// Model library: imported models live in <dataDir>/models/avatars/<name>/, the built-in E-chan model
+// in <dataDir>/model/, and config.json "model" picks which one the app loads.
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { loadRawConfig, updateConfig } from './config.js';
-import { modelDir, modelsDir, settingsPath } from './paths.js';
+import { avatarsDir, modelDir, settingsPath } from './paths.js';
 
 export const BUILTIN_MODEL = 'echan';
 /** Files a folder needs to be listed and loaded as a model (web_ui.json is optional). */
@@ -58,19 +58,19 @@ export function deriveModelName(target) {
 /**
  * The folder holding model [name]: the built-in `echan` model or a library folder.
  * @param {string} name
- * @param {Parameters<typeof modelsDir>[0]} [ctx]
+ * @param {Parameters<typeof avatarsDir>[0]} [ctx]
  */
 export const modelDirFor = (name, ctx) =>
-  name === BUILTIN_MODEL ? modelDir(ctx) : path.join(modelsDir(ctx), name);
+  name === BUILTIN_MODEL ? modelDir(ctx) : path.join(avatarsDir(ctx), name);
 
 /** @param {string} dir */
 export function isModelDir(dir) {
   return MODEL_RIG_FILES.every((file) => existsSync(path.join(dir, file)));
 }
 
-/** @param {Parameters<typeof modelsDir>[0]} [ctx] @returns {string[]} */
+/** @param {Parameters<typeof avatarsDir>[0]} [ctx] @returns {string[]} */
 function libraryNames(ctx) {
-  const dir = modelsDir(ctx);
+  const dir = avatarsDir(ctx);
   /** @type {import('node:fs').Dirent[]} */
   let entries;
   try {
@@ -97,7 +97,7 @@ function libraryNames(ctx) {
 /**
  * Installed runnable models for the tray submenu and `echan model`: the built-in model first
  * (when present), then library folders sorted by name, each marked active when it is [active].
- * @param {{ ctx?: Parameters<typeof modelsDir>[0], active?: string | null }} [options]
+ * @param {{ ctx?: Parameters<typeof avatarsDir>[0], active?: string | null }} [options]
  * @returns {{ name: string, dir: string, summary: string, active: boolean }[]}
  */
 export function modelChoices({ ctx, active = null } = {}) {
@@ -113,9 +113,9 @@ export function modelChoices({ ctx, active = null } = {}) {
     });
   }
   for (const name of libraryNames(ctx)) {
-    const dir = path.join(modelsDir(ctx), name);
+    const dir = path.join(avatarsDir(ctx), name);
     if (!isModelDir(dir)) continue;
-    choices.push({ name, dir, summary: `models/${name}`, active: active === name });
+    choices.push({ name, dir, summary: `models/avatars/${name}`, active: active === name });
   }
   return choices;
 }
@@ -133,7 +133,7 @@ export function configuredModelName(configFile = settingsPath()) {
  * Validates that [name] is an installed model and saves it as `model` in config.json.
  * @param {string} name
  * @param {{
- *   ctx?: Parameters<typeof modelsDir>[0], configFile?: string,
+ *   ctx?: Parameters<typeof avatarsDir>[0], configFile?: string,
  *   lockOptions?: { lockTimeoutMs?: number, staleMs?: number }
  * }} [options]
  */
@@ -146,7 +146,7 @@ export function selectModel(name, { ctx, configFile = settingsPath(ctx), lockOpt
 /**
  * Validates that [name] is an installed model and returns its folder, without saving anything.
  * @param {string} name
- * @param {{ ctx?: Parameters<typeof modelsDir>[0] }} [options]
+ * @param {{ ctx?: Parameters<typeof avatarsDir>[0] }} [options]
  */
 export function resolveModel(name, { ctx } = {}) {
   if (!validModelName(name)) {
@@ -171,7 +171,7 @@ export function resolveModel(name, { ctx } = {}) {
 /**
  * The model folder the app starts with: ECHAN_MODEL if set, else config.json "model"
  * (default built-in `echan`). Throws a Fix-bearing error when the chosen folder is missing.
- * @param {{ ctx?: Parameters<typeof modelsDir>[0], env?: NodeJS.ProcessEnv, configFile?: string }} [options]
+ * @param {{ ctx?: Parameters<typeof avatarsDir>[0], env?: NodeJS.ProcessEnv, configFile?: string }} [options]
  */
 export function initialModel({ ctx, env = process.env, configFile = settingsPath(ctx) } = {}) {
   if (env.ECHAN_MODEL) {

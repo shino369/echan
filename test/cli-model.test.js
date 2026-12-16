@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { main } from '../cli/echan.js';
 import { NotRunningError } from '../src/shared/client.js';
 import { MODEL_RIG_FILES, modelDirFor } from '../src/shared/models.js';
-import { modelsDir } from '../src/shared/paths.js';
+import { avatarsDir } from '../src/shared/paths.js';
 import { captureIo, fresh } from './support.js';
 
 /** Writes the files of a runnable model folder. */
@@ -32,7 +32,7 @@ function io(over = {}) {
     dir,
     ctx,
     configFile,
-    models: modelsDir(ctx),
+    models: avatarsDir(ctx),
     request,
     json: () => JSON.parse(readFileSync(configFile, 'utf8')),
   };
@@ -49,9 +49,9 @@ describe('echan model', () => {
     expect(t.out).toEqual([
       `active: alpha (${path.join(t.models, 'alpha')})`,
       '  echan  built-in E-chan model',
-      '* alpha  models/alpha',
-      '  kaguya  models/kaguya',
-      `models folder: ${t.models}`,
+      '* alpha  models/avatars/alpha',
+      '  kaguya  models/avatars/kaguya',
+      `models folder: ${path.join(t.dir, 'models')}`,
     ]);
     expect(t.request).not.toHaveBeenCalled();
   });
@@ -61,11 +61,11 @@ describe('echan model', () => {
     expect(await main(['model'], t.deps)).toBe(0);
     expect(t.out[0]).toBe('active: echan (not installed)');
     const dir = fresh();
-    makeModel(path.join(dir, 'models', 'mine'));
+    makeModel(path.join(dir, 'models', 'avatars', 'mine'));
     const t2 = io({ env: { ECHAN_HOME: dir, ECHAN_MODEL: path.join(dir, 'elsewhere') } });
     expect(await main(['model'], t2.deps)).toBe(0);
     expect(t2.out[0]).toBe(`active: ${path.join(dir, 'elsewhere')} (ECHAN_MODEL override)`);
-    expect(t2.out).toContain('  mine  models/mine');
+    expect(t2.out).toContain('  mine  models/avatars/mine');
   });
 
   it('switches the model in config.json and asks a running app to reload', async () => {
@@ -136,7 +136,7 @@ describe('echan import into the models folder', () => {
       };
     });
 
-  it('saves a Cubism import into models/<name>, selects it, and reloads the app', async () => {
+  it('saves a Cubism import into models/avatars/<name>, selects it, and reloads the app', async () => {
     const t = io({ importModel: importer() });
     expect(await main(['import', 'path/to/大肥鱼.model3.json'], t.deps)).toBe(0);
     expect(t.deps.importModel).toHaveBeenCalledWith({
@@ -190,6 +190,13 @@ describe('echan import into the models folder', () => {
     expect(t.json().model).toBe('Echan');
     expect(t.out[0]).toMatch(/clips \(no clip names; pass --model3\)$/);
     expect(t.out[1]).toBe('Active model: Echan');
+
+    const htm = io({ importViewer: viewer() });
+    expect(await main(['import', 'Viewer.HTM'], htm.deps)).toBe(0);
+    expect(htm.deps.importViewer).toHaveBeenCalledWith(
+      expect.objectContaining({ htmlPath: 'Viewer.HTM', outDir: path.join(htm.models, 'Viewer') })
+    );
+    expect(htm.json().model).toBe('Viewer');
   });
 
   it('keeps --out as a direct write without changing the active model', async () => {

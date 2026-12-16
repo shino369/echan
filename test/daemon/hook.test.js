@@ -469,8 +469,8 @@ describe('prompt reminder', () => {
       path.join(dir, 'model', 'motions.json'),
       JSON.stringify({ cues: { builtin: {} } })
     );
-    mkdirSync(path.join(dir, 'models', 'mine'), { recursive: true });
-    const own = path.join(dir, 'models', 'mine', 'motions.json');
+    mkdirSync(path.join(dir, 'models', 'avatars', 'mine'), { recursive: true });
+    const own = path.join(dir, 'models', 'avatars', 'mine', 'motions.json');
     writeFileSync(own, JSON.stringify({ cues: { wave: {} } }));
     // A umask-0002 copy (group-writable) is still the user's model data, not clone code.
     if (process.platform !== 'win32') chmodSync(own, 0o664);
@@ -479,7 +479,7 @@ describe('prompt reminder', () => {
     expect(text).toContain('cue <name> [--for <s>]: wave.');
     expect(text).not.toContain('builtin');
     // A motions.json that is not a file is skipped, falling back to the clone's set.
-    mkdirSync(path.join(dir, 'models', 'dirfile', 'motions.json'), { recursive: true });
+    mkdirSync(path.join(dir, 'models', 'avatars', 'dirfile', 'motions.json'), { recursive: true });
     writeFileSync(path.join(dir, 'config.json'), '{"avatar":true,"model":"dirfile"}');
     const fallback = JSON.parse((await prompt({ dir })).out).hookSpecificOutput.additionalContext;
     expect(fallback).toContain(' wink ');

@@ -180,7 +180,7 @@ describe('own voices', () => {
       engine: 'irodori',
       irodori: { steps: 40 },
       voice: 'lib',
-      voiceFile: path.join(dir, 'models', 'lib.voice.gguf'),
+      voiceFile: path.join(dir, 'models', 'voices', 'lib.voice.gguf'),
     };
     const codecs = /** @type {Record<string, string>} */ ({
       'lib.voice.gguf': 'irodori',
@@ -194,14 +194,14 @@ describe('own voices', () => {
       voiceDir: '/v',
       exists: (f) => f.endsWith('echan-irodori.voice.gguf'),
       voiceFiles: () => ['mine.voice.gguf', 'echan-irodori.voice.gguf'],
-      userVoicesDir: path.join(dir, 'models'),
+      userVoicesDir: path.join(dir, 'models', 'voices'),
       userVoiceFiles: () => ['lib.voice.gguf', 'old.voice.gguf', 'mine.voice.gguf', 'notes.txt'],
       codecOf: (f) => codecs[path.basename(f)] ?? null,
     });
     expect(voices).toEqual([
       { name: 'echan', summary: expect.any(String), active: false },
       { name: 'mine', summary: 'your voice (voices/mine.voice.gguf)', active: false },
-      { name: 'lib', summary: 'your voice (models/lib.voice.gguf)', active: true },
+      { name: 'lib', summary: 'your voice (models/voices/lib.voice.gguf)', active: true },
     ]);
   });
 });
