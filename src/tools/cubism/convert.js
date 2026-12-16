@@ -589,6 +589,28 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     return ppu;
   };
 
+  // ---- ancestor activity (Cubism hides meshes under a disabled part or deformer) ----
+  const nPart = counts[0];
+  /** @param {number} p @returns {boolean} */
+  const partChainEnabled = (p) => {
+    let cur = p;
+    for (let steps = 0; cur >= 0; steps++) {
+      if (steps > nPart) throw new Error('part parent cycle');
+      if (F['part.enabled'][cur] === 0) return false;
+      cur = F['part.parent'][cur];
+    }
+    return true;
+  };
+  /** @param {number} d @returns {boolean} */
+  const deformerChainActive = (d) => {
+    if (d < 0) return true;
+    if (F['deformer.enabled'][d] === 0) return false;
+    const part = F['deformer.part'][d];
+    if (part >= 0 && !partChainEnabled(part)) return false;
+    const parent = F['deformer.parent'][d];
+    return parent < 0 || deformerChainActive(parent);
+  };
+
   // ---- deformers (topologically ordered, parents first) ----
   const nD = counts[1];
   const dParents = Array.from(F['deformer.parent']);
@@ -969,7 +991,11 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const mflags = F['mesh.flags'][i];
     const invertMask = (mflags & 8) !== 0;
     const culling = (mflags & 4) === 0;
-    const visible = F['mesh.visible'][i] !== 0 && F['mesh.enabled'][i] !== 0;
+    const visible =
+      F['mesh.visible'][i] !== 0 &&
+      F['mesh.enabled'][i] !== 0 &&
+      partChainEnabled(F['mesh.part'][i]) &&
+      deformerChainActive(F['mesh.deformer'][i]);
     let blend = 0;
     let alphaBlend = 0;
     if (V >= 6 && F['mesh.blendMode']) {
@@ -1013,7 +1039,6 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   }
 
   // ---- parts ----
-  const nPart = counts[0];
   const partIds = /** @type {string[]} */ ([...F['part.id']]);
   const partIndex = new Map(partIds.map((id, i) => [id, i]));
   /** @type {any[]} */
@@ -1322,7 +1347,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
           });
         } else if (target === 'Model') {
           targetCurves.push({
-            target: 2,
+            target: curve.Id === 'EyeBlink' ? 3 : curve.Id === 'LipSync' ? 4 : 2,
             part: -1,
             fadeIn: num(curve.FadeInTime, -1),
             fadeOut: num(curve.FadeOutTime, -1),
@@ -1792,6 +1817,6 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   return {
     bytes,
     report,
-    data: { clips, expressions, roles, hitAreas, params: fullParams, meshes },
+    data: { clips, expressions, roles, hitAreas, params: fullParams, meshes, cext },
   };
 }

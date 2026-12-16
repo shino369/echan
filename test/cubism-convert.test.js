@@ -12,7 +12,14 @@ import {
   reduceGrid,
 } from '../src/tools/cubism/convert.js';
 import { fresh } from './support.js';
-import { buildMoc, buildRichMoc, buildTinyMoc, png, writePackage } from './cubism-fixtures.js';
+import {
+  buildMoc,
+  buildRichMoc,
+  buildTinyMoc,
+  buildVisibilityMoc,
+  png,
+  writePackage,
+} from './cubism-fixtures.js';
 
 /** @param {Buffer} bytes */
 function chunksOf(bytes) {
@@ -94,7 +101,10 @@ function richFiles() {
         { Target: 'Parameter', Id: 'Missing', Segments: [0, 0] },
         { Target: 'PartOpacity', Id: 'Arm', Segments: [0, 1, 0, 1, 0.5] },
         { Target: 'PartOpacity', Id: 'MissingPart', Segments: [0, 0] },
-        { Target: 'Model', Id: 'x', Segments: [0, 1, 2, 3] },
+        { Target: 'Model', Id: 'EyeBlink', Segments: [0, 1, 0, 1, 0] },
+        { Target: 'Model', Id: 'LipSync', Segments: [0, 1, 0, 1, 0] },
+        { Target: 'Model', Id: 'Opacity', Segments: [0, 1, 0, 1, 0] },
+        { Target: 'Model', Id: 'Other', Segments: [0, 1, 0, 1, 0] },
         { Target: 'Other', Id: 'x', Segments: [0, 1] },
       ],
       UserData: [
@@ -337,6 +347,15 @@ describe('convertModel', () => {
     ]);
     expect(data.clips[0].curves).toHaveLength(2);
     expect(data.clips[0].curves[1].segments[0].c1t).toBe(0);
+    expect(data.cext).toHaveLength(1);
+    expect(data.cext[0].clip).toBe(0);
+    expect(data.cext[0].targetCurves.map((/** @type {any} */ t) => [t.target, t.part])).toEqual([
+      [1, 1],
+      [3, -1],
+      [4, -1],
+      [2, -1],
+      [2, -1],
+    ]);
     expect(
       data.expressions.map((/** @type {any} */ e) => [e.id, e.name, e.fadeIn, e.fadeOut])
     ).toEqual([
@@ -552,6 +571,30 @@ describe('convertModel', () => {
       model3: richModel3({ FileReferences: { Pose: '../pose.json' } }),
     });
     expect(() => convertModel(unsafe, 'model.model3.json')).toThrow(/points outside/);
+  });
+
+  it('folds disabled ancestor parts and deformers into mesh visibility', () => {
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildVisibilityMoc(),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    const { data } = convertModel(dir, 'model.model3.json');
+    expect(data.meshes.map((/** @type {any} */ m) => [m.id, m.visible])).toEqual([
+      ['M0', true],
+      ['M1', false],
+      ['M2', false],
+      ['M3', false],
+      ['M4', false],
+      ['M5', false],
+      ['M6', true],
+    ]);
+    const cycle = fresh();
+    writePackage(cycle, {
+      moc: buildVisibilityMoc({ cycle: true }),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    expect(() => convertModel(cycle, 'model.model3.json')).toThrow(/part parent cycle/);
   });
 
   it('covers hit-area fallbacks', () => {

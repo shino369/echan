@@ -570,3 +570,106 @@ export function writeMinimalPackage(dir) {
     },
   });
 }
+
+/**
+ * A constant model for visibility tests: parts P0(ok)-P1(ok), P2(disabled)-P3(ok child),
+ * P4(ok); deformers D0(ok), D1(disabled), D2(ok but part P2), D3(ok, parent D1), D4(ok, parent D0,
+ * part P4); meshes M0..M6 all visible+enabled. With cycle=true, two enabled parts parent each other.
+ * @param {{ cycle?: boolean }} [o]
+ */
+export function buildVisibilityMoc({ cycle = false } = {}) {
+  /** @type {Record<string, any>} */
+  const fields = {};
+  const nMesh = cycle ? 1 : 7;
+  const positions = [];
+  const uvs = [];
+  for (let i = 0; i < nMesh; i++) {
+    positions.push(0, 0);
+    uvs.push(0, 0);
+  }
+  fields['positions'] = positions;
+  fields['uvs'] = uvs;
+  fields['triangleIndices'] = [];
+  fields['band.firstEntry'] = [0];
+  fields['band.entryCount'] = [0];
+  fields['mesh.id'] = cycle ? ['M0'] : ['M0', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6'];
+  fields['mesh.band'] = new Array(nMesh).fill(0);
+  fields['mesh.firstKeyform'] = Array.from({ length: nMesh }, (_, i) => i);
+  fields['mesh.keyformCount'] = new Array(nMesh).fill(1);
+  fields['mesh.visible'] = new Array(nMesh).fill(1);
+  fields['mesh.enabled'] = new Array(nMesh).fill(1);
+  fields['mesh.part'] = cycle ? [0] : [0, 2, 3, 0, 0, 4, 4];
+  fields['mesh.deformer'] = cycle ? [-1] : [-1, -1, -1, 1, 2, 3, 4];
+  fields['mesh.texture'] = new Array(nMesh).fill(0);
+  fields['mesh.flags'] = new Array(nMesh).fill(0);
+  fields['mesh.vertexCount'] = new Array(nMesh).fill(1);
+  fields['mesh.firstUv'] = Array.from({ length: nMesh }, (_, i) => i * 2);
+  fields['mesh.firstTriangleIndex'] = new Array(nMesh).fill(0);
+  fields['mesh.triangleIndexCount'] = new Array(nMesh).fill(0);
+  fields['mesh.firstMask'] = new Array(nMesh).fill(0);
+  fields['mesh.maskCount'] = new Array(nMesh).fill(0);
+  fields['meshKeyform.firstPosition'] = Array.from({ length: nMesh }, (_, i) => i * 2);
+  fields['meshKeyform.opacity'] = new Array(nMesh).fill(1);
+  fields['meshKeyform.drawOrder'] = Array.from({ length: nMesh }, (_, i) => 100 + i);
+  if (cycle) {
+    fields['part.id'] = ['P0', 'P1'];
+    fields['part.band'] = [0, 0];
+    fields['part.firstKeyform'] = [0, 1];
+    fields['part.keyformCount'] = [1, 1];
+    fields['part.initiallyVisible'] = [1, 1];
+    fields['part.enabled'] = [1, 1];
+    fields['part.parent'] = [1, 0];
+    fields['partKeyform.drawOrder'] = [0, 1];
+    return buildMoc({
+      version: 5,
+      counts: { 0: 2, 4: 1, 5: 0, 6: 2, 9: 1, 10: 2, 12: 1, 15: 2, 16: 0, 18: 0 },
+      fields,
+    });
+  }
+  fields['part.id'] = ['P0', 'P1', 'P2', 'P3', 'P4'];
+  fields['part.band'] = [0, 0, 0, 0, 0];
+  fields['part.firstKeyform'] = [0, 1, 2, 3, 4];
+  fields['part.keyformCount'] = [1, 1, 1, 1, 1];
+  fields['part.initiallyVisible'] = [1, 1, 1, 1, 1];
+  fields['part.enabled'] = [1, 1, 0, 1, 1];
+  fields['part.parent'] = [-1, 0, -1, 2, -1];
+  fields['partKeyform.drawOrder'] = [0, 1, 2, 3, 4];
+  fields['deformer.id'] = ['D0', 'D1', 'D2', 'D3', 'D4'];
+  fields['deformer.band'] = [0, 0, 0, 0, 0];
+  fields['deformer.visible'] = [1, 1, 1, 1, 1];
+  fields['deformer.enabled'] = [1, 0, 1, 1, 1];
+  fields['deformer.part'] = [-1, -1, 2, -1, 4];
+  fields['deformer.parent'] = [-1, -1, -1, 1, 0];
+  fields['deformer.kind'] = [1, 1, 1, 1, 1];
+  fields['deformer.kindIndex'] = [0, 1, 2, 3, 4];
+  fields['rotation.band'] = [0, 0, 0, 0, 0];
+  fields['rotation.firstKeyform'] = [0, 1, 2, 3, 4];
+  fields['rotation.keyformCount'] = [1, 1, 1, 1, 1];
+  fields['rotation.baseAngle'] = [0, 0, 0, 0, 0];
+  fields['rotationKeyform.opacity'] = [1, 1, 1, 1, 1];
+  fields['rotationKeyform.angle'] = [0, 0, 0, 0, 0];
+  fields['rotationKeyform.originX'] = [0, 0, 0, 0, 0];
+  fields['rotationKeyform.originY'] = [0, 0, 0, 0, 0];
+  fields['rotationKeyform.scale'] = [1, 1, 1, 1, 1];
+  fields['rotationKeyform.mirrorX'] = [0, 0, 0, 0, 0];
+  fields['rotationKeyform.mirrorY'] = [0, 0, 0, 0, 0];
+  return buildMoc({
+    version: 5,
+    counts: {
+      0: 5,
+      1: 5,
+      3: 5,
+      4: 7,
+      5: 0,
+      6: 5,
+      8: 5,
+      9: 7,
+      10: 14,
+      12: 1,
+      15: 14,
+      16: 0,
+      18: 0,
+    },
+    fields,
+  });
+}
