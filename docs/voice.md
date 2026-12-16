@@ -562,8 +562,9 @@ engine starts) is in `daemon.log` in the data folder (`node cli/echan.js daemon 
 - **`engine: up` but no sound, and progress notes stay silent:** the engine may answer
   `GET /v1/models` while `/v1/audio/speech` hangs (seen with an engine started before a folder
   move, whose `server.pid` was lost so `echan voice off` could not stop it). Each request now
-  aborts after `synthTimeoutMs`; to recover, stop the old `speech` process, then run
-  `node cli/echan.js voice on` from your own terminal.
+  aborts after `synthTimeoutMs`. `echan voice off` waits up to 15 s for the port to stop
+  answering and exits non-zero with a Fix line if it still answers; to recover, stop the old
+  `speech` process, then run `node cli/echan.js voice on` from your own terminal.
 - **The engine dies right after `echan voice on` from an agent:** some agent tool runners kill child
   processes when the command ends. Start the engine from your own terminal.
 - **Memory still looks used after `echan voice off`:** check that no `speech` process is left. If none

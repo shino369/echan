@@ -23,6 +23,7 @@ import {
   statusLines,
   voicePresetLines,
   stopEngine,
+  stopEngineAndWait,
   stopSpeechEngine,
   wavFile,
   withEngineLock,
@@ -232,6 +233,50 @@ describe('stopEngine', () => {
     ]);
     expect(stop.mock.calls[1][1]).toEqual({ say: ['speech'] });
     expect(stop.mock.calls[2][1]).toEqual({ say: ['llama-server'] });
+  });
+});
+
+describe('stopEngineAndWait', () => {
+  test('should stop the engine and return true once the port stops answering', async () => {
+    const stop = vi.fn();
+    let polls = 0;
+    const up = vi.fn(async () => ++polls < 3);
+    expect(
+      await stopEngineAndWait(irodoriConfig, '/state', { stop, up, pollMs: 1, deadlineMs: 500 })
+    ).toBe(true);
+    expect(stop).toHaveBeenCalledWith('/state');
+    expect(up).toHaveBeenCalledTimes(3);
+  });
+
+  test('should return true at once when the engine is already down', async () => {
+    const up = vi.fn(async () => false);
+    expect(
+      await stopEngineAndWait(irodoriConfig, '/state', {
+        stop: vi.fn(),
+        up,
+        pollMs: 1,
+        deadlineMs: 500,
+      })
+    ).toBe(true);
+    expect(up).toHaveBeenCalledTimes(1);
+  });
+
+  test('should return false when the engine keeps answering past the deadline', async () => {
+    const up = vi.fn(async () => true);
+    expect(
+      await stopEngineAndWait(irodoriConfig, '/state', {
+        stop: vi.fn(),
+        up,
+        pollMs: 2,
+        deadlineMs: 10,
+      })
+    ).toBe(false);
+    expect(up.mock.calls.length).toBeGreaterThan(1);
+  });
+
+  test('should default to the real stopEngine and polling settings', async () => {
+    const state = fresh();
+    expect(await stopEngineAndWait(irodoriConfig, state, { up: async () => false })).toBe(true);
   });
 });
 

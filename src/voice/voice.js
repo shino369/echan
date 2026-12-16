@@ -261,6 +261,33 @@ export function stopEngine(stateDir, deps = {}) {
 }
 
 /**
+ * Stop playback and the engine, then wait until the engine stops answering on `config.port`.
+ * A leftover engine without `server.pid` (for example after moving the voice folder) would
+ * otherwise keep serving, and `off` would report success while it still answers.
+ *
+ * @param {VoiceConfig} config
+ * @param {string} stateDir
+ * @param {{
+ *   stop?: (stateDir: string) => void,
+ *   up?: () => Promise<boolean>,
+ *   pollMs?: number,
+ *   deadlineMs?: number,
+ * }} [deps]
+ * @returns {Promise<boolean>} true when the engine stopped answering (or was already down)
+ */
+export async function stopEngineAndWait(config, stateDir, deps = {}) {
+  (deps.stop ?? stopEngine)(stateDir);
+  const up = deps.up ?? (() => engineUp(config.port));
+  const pollMs = deps.pollMs ?? 200;
+  const deadline = Date.now() + (deps.deadlineMs ?? 15_000);
+  for (;;) {
+    if (!(await up())) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}
+
+/**
  * @param {VoiceConfig} config
  * @param {{ up: boolean, key: string | null, voiceFile: boolean }} facts
  * @returns {string[]}
@@ -1208,9 +1235,15 @@ async function main() {
     return failed ? 1 : 0;
   }
   if (command === 'off') {
-    stopEngine(STATE_DIR);
-    console.log('engine and playback stopped');
-    return 0;
+    if (await stopEngineAndWait(config, STATE_DIR)) {
+      console.log('engine and playback stopped');
+      return 0;
+    }
+    console.error(
+      `the engine still answers on port ${config.port} after stopping it (its server.pid is missing or stale).\n` +
+        'Fix: stop the leftover speech process yourself (Task Manager, Activity Monitor, or pkill), then check: node cli/echan.js voice status'
+    );
+    return 1;
   }
   if (command === 'stop') {
     claimGeneration(STATE_DIR);
