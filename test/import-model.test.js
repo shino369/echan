@@ -1,0 +1,187 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+import { clipAliasesFromClips, importModel, locateModel3 } from '../src/tools/import-model.js';
+import { convertModel } from '../src/tools/cubism/convert.js';
+import { fresh } from './support.js';
+import { fakeRuntime } from './fake-runtime.js';
+import { buildTinyMoc, png, writeMinimalPackage, writePackage } from './cubism-fixtures.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const RUNTIME = path.join(HERE, '..', 'src', 'tools', 'cubism', 'runtime');
+
+describe('locateModel3', () => {
+  it('rejects a missing path', () => {
+    expect(() => locateModel3(path.join(fresh(), 'nope'))).toThrow(/not found[\s\S]*Fix:/);
+  });
+
+  it('accepts a model3.json file path', () => {
+    const dir = fresh();
+    const file = path.join(dir, 'M.model3.json');
+    writeFileSync(file, '{}');
+    const loc = locateModel3(file);
+    expect(loc.modelDir).toBe(path.resolve(dir));
+    expect(loc.model3Name).toBe('M.model3.json');
+  });
+
+  it('finds a single model3.json in a folder, ignoring subdirectories', () => {
+    const dir = fresh();
+    writeFileSync(path.join(dir, 'A.Model3.json'), '{}');
+    mkdirSync(path.join(dir, 'fake.model3.json'));
+    mkdirSync(path.join(dir, 'sub'));
+    writeFileSync(path.join(dir, 'sub', 'nested.model3.json'), '{}');
+    const loc = locateModel3(dir);
+    expect(loc.modelDir).toBe(path.resolve(dir));
+    expect(loc.model3Name).toBe('A.Model3.json');
+  });
+
+  it('rejects folders with no or several model3.json files', () => {
+    const none = fresh();
+    expect(() => locateModel3(none)).toThrow(/no \*\.model3\.json[\s\S]*Fix:/);
+    const many = fresh();
+    writeFileSync(path.join(many, 'a.model3.json'), '{}');
+    writeFileSync(path.join(many, 'b.model3.json'), '{}');
+    expect(() => locateModel3(many)).toThrow(/several model3\.json files[\s\S]*Fix:/);
+  });
+});
+
+describe('clipAliasesFromClips', () => {
+  it('maps each motion group to its first clip id', () => {
+    expect(
+      clipAliasesFromClips([
+        { group: 'Idle', id: 'Idle' },
+        { group: 'Walk', id: 'Walk#0' },
+        { group: 'Walk', id: 'Walk#1' },
+        { group: 'Nod', id: 'Nod' },
+      ])
+    ).toEqual({ Idle: 'Idle', Walk: 'Walk#0', Nod: 'Nod' });
+    expect(clipAliasesFromClips([])).toEqual({});
+  });
+});
+
+describe('importModel', () => {
+  /** @param {string} dir */
+  function simplePackage(dir) {
+    return writePackage(dir, {
+      moc: buildTinyMoc(),
+      model3: {
+        FileReferences: {
+          Moc: 'model.moc3',
+          Textures: ['tex.png'],
+          Motions: {
+            Idle: [{ File: 'idle.motion3.json' }],
+            Walk: [{ File: 'walk.motion3.json' }, { File: 'walk2.motion3.json' }],
+          },
+        },
+      },
+      files: {
+        'tex.png': png(2, 2),
+        'idle.motion3.json': JSON.stringify({ Meta: { Duration: 1 }, Curves: [] }),
+        'walk.motion3.json': JSON.stringify({ Meta: { Duration: 1 }, Curves: [] }),
+        'walk2.motion3.json': JSON.stringify({ Meta: { Duration: 1 }, Curves: [] }),
+      },
+    });
+  }
+
+  it('writes the model folder with rig.json, clip aliases and bundled runtime files', async () => {
+    const src = fresh();
+    simplePackage(src);
+    const out = path.join(fresh(), 'model');
+    const instantiate = async () =>
+      fakeRuntime({
+        clips: ['Idle', 'Walk#0', 'Walk#1'],
+        expressions: [],
+        hitAreas: ['HitAreaBody'],
+        parameters: [{ id: 'ParamAngleX', min: -30, max: 30, default: 0 }],
+        canvas: [10, 20],
+      }).exports;
+    const result = await importModel({ modelPath: src, outDir: out, instantiate });
+    expect(result.files).toEqual([
+      'p2l.js',
+      'p2l_runtime.wasm',
+      'rig.p2lrt',
+      'web_ui.json',
+      'rig.json',
+    ]);
+    expect(
+      readFileSync(path.join(out, 'p2l.js')).equals(readFileSync(path.join(RUNTIME, 'p2l.js')))
+    ).toBe(true);
+    expect(
+      readFileSync(path.join(out, 'p2l_runtime.wasm')).equals(
+        readFileSync(path.join(RUNTIME, 'p2l_runtime.wasm'))
+      )
+    ).toBe(true);
+    const expected = convertModel(src, 'model.model3.json');
+    expect(readFileSync(path.join(out, 'rig.p2lrt')).equals(expected.bytes)).toBe(true);
+    const rig = JSON.parse(readFileSync(path.join(out, 'rig.json'), 'utf8'));
+    expect(rig).toEqual({
+      canvas: { height: 20, width: 10 },
+      clips: ['Idle', 'Walk#0', 'Walk#1'],
+      expressions: [],
+      hitAreas: ['HitAreaBody'],
+      parameters: [{ id: 'ParamAngleX', min: -30, max: 30, default: 0 }],
+      clipAliases: { Idle: 'Idle', Walk: 'Walk#0' },
+    });
+    expect(JSON.parse(readFileSync(path.join(out, 'web_ui.json'), 'utf8'))).toEqual({
+      title: path.basename(src),
+      sliders: {},
+    });
+    expect(result.report.counts.clips).toBe(3);
+  });
+
+  it('accepts a model3.json path and checks the existing folder guard', async () => {
+    const src = fresh();
+    const pkg = simplePackage(src);
+    const out = path.join(fresh(), 'model');
+    const instantiate = async () =>
+      fakeRuntime({ parameters: [], clips: [], expressions: [], hitAreas: [] }).exports;
+    await importModel({ modelPath: pkg.model3Path, outDir: out, instantiate });
+    await expect(
+      importModel({ modelPath: pkg.model3Path, outDir: out, instantiate })
+    ).rejects.toThrow(/already holds a model; pass --force/);
+    await importModel({ modelPath: pkg.model3Path, outDir: out, force: true, instantiate });
+  });
+
+  it('propagates conversion errors before writing anything', async () => {
+    const src = fresh();
+    writePackage(src, { model3: { FileReferences: {} } });
+    const out = path.join(fresh(), 'model');
+    await expect(importModel({ modelPath: src, outDir: out })).rejects.toThrow(
+      /no FileReferences\.Moc/
+    );
+  });
+
+  it('imports the synthetic package with the real bundled runtime', async () => {
+    const src = fresh();
+    const pkg = writeMinimalPackage(src);
+    const out = path.join(fresh(), 'model');
+    const result = await importModel({ modelPath: pkg.model3Path, outDir: out });
+    expect(result.report.version).toBe(5);
+    expect(result.report.warnings).toEqual([]);
+    expect(result.report.counts).toMatchObject({
+      parameters: 4,
+      meshes: 1,
+      textures: 1,
+      clips: 1,
+      expressions: 1,
+      hitAreas: 1,
+    });
+    expect(result.inventory).toMatchObject({
+      canvas: { width: 200, height: 300 },
+      clips: ['Idle'],
+      expressions: ['smile'],
+      hitAreas: ['Head'],
+      clipAliases: { Idle: 'Idle' },
+    });
+    expect(result.inventory.parameters.map((/** @type {any} */ p) => p.id)).toEqual([
+      'ParamEyeLOpen',
+      'ParamEyeROpen',
+      'ParamMouthOpenY',
+      'ParamAngleX',
+    ]);
+    const rig = JSON.parse(readFileSync(path.join(out, 'rig.json'), 'utf8'));
+    expect(rig).toEqual(result.inventory);
+    expect(readFileSync(path.join(out, 'rig.p2lrt')).toString('latin1', 0, 5)).toBe('P2LRT');
+  });
+});

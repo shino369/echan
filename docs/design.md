@@ -158,7 +158,7 @@ echan/
   src/daemon/             event queue, cancel, sinks (ffplay, app), idle exit
   src/main/ src/preload/ src/renderer/   the Electron app
   src/shared/             protocol, mixer, lipsync, chunks, paths, client, store
-  src/tools/              import-viewer (echan import)
+  src/tools/              import-viewer, import-model + cubism/ (echan import)
   hooks/echan/            hook.json (kyoten format), hook.js (thin), cli.js (kyoten plugin CLI)
   skills/echan/           SKILL.md (avatar commands; voice needs no skill)
   install/                claude, codex, agy, dsh targets and writers (§7.1)
@@ -210,7 +210,8 @@ behind them:
   traversal, and oversized archives.
 - **Voices:** the E-chan voice files are Drama-3-Japanese / Irodori-TTS outputs and stay in the
   repo (`src/voice/voices/`).
-- **Bring your own:** `echan import <viewer.html>` for a model; `echan voice import <audio>` for a
+- **Bring your own:** `echan import <viewer.html | model folder | model3.json>` for a model
+  (Cubism packages are converted to P2LRT at import time); `echan voice import <audio>` for a
   voice. A model without `motions.json` gets a minimal set (idle, one cue per expression).
 - **Engine:** the speech.cpp binary and weights, installed and checksummed by hand (voice.md §2).
 

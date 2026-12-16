@@ -3,3 +3,6 @@ coverage
 pnpm-lock.yaml
 test-results
 playwright-report
+
+src/tools/cubism/runtime
+

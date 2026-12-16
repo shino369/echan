@@ -1,4 +1,8 @@
+import { writeFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { fresh } from './support.js';
+import { writeMinimalPackage } from './cubism-fixtures.js';
 import { main, USAGE } from '../cli/echan.js';
 import { captureIo } from './support.js';
 
@@ -59,8 +63,74 @@ describe('echan CLI', () => {
   it('reports usage errors with exit 2', async () => {
     const t = captureIo();
     expect(await main(['import'], t.deps)).toBe(2);
-    expect(t.err[0]).toMatch(/one viewer HTML path\nFix: echan help/);
+    expect(t.err[0]).toMatch(
+      /one viewer HTML, model folder, or model3\.json path\nFix: echan help/
+    );
     expect(await main(['import', 'a', '--nope'], t.deps)).toBe(2);
+  });
+
+  it('imports a Cubism model folder and prints warnings', async () => {
+    const t = captureIo();
+    const importModel = vi.fn(async (/** @type {any} */ o) => ({
+      outDir: o.outDir,
+      files: [],
+      report: { warnings: ['W1'] },
+      inventory: {
+        parameters: [{}],
+        expressions: [],
+        clips: ['Idle#0', 'Idle#1'],
+        clipAliases: { Idle: 'Idle#0' },
+      },
+    }));
+    const code = await main(['import', 'models/anan', '--out', '/m', '--force'], {
+      ...t.deps,
+      importModel: /** @type {any} */ (importModel),
+    });
+    expect(code).toBe(0);
+    expect(importModel).toHaveBeenCalledWith({
+      modelPath: 'models/anan',
+      outDir: '/m',
+      force: true,
+    });
+    expect(t.err).toEqual(['Warning: W1']);
+    expect(t.out[0]).toBe('Imported into /m: 1 parameters, 0 expressions, 2 clips (Idle)');
+  });
+
+  it('routes model3 paths to the Cubism importer and rejects --model3 there', async () => {
+    const t = captureIo();
+    const importModel = vi.fn(async (/** @type {any} */ o) => ({
+      outDir: o.outDir,
+      files: [],
+      inventory: { parameters: [], expressions: [], clips: [], clipAliases: {} },
+    }));
+    await main(['import', 'M.json'], { ...t.deps, importModel: /** @type {any} */ (importModel) });
+    expect(importModel).toHaveBeenCalledWith({
+      modelPath: 'M.json',
+      outDir: expect.any(String),
+      force: false,
+    });
+    expect(t.out[0]).toMatch(/\(no motions\)$/);
+    const t2 = captureIo();
+    expect(await main(['import', 'models/x', '--model3', 'x.json'], t2.deps)).toBe(2);
+    expect(t2.err[0]).toMatch(/--model3 applies to viewer HTML imports only/);
+  });
+
+  it('imports a synthetic Cubism package with the real importer', async () => {
+    const t = captureIo();
+    const out = path.join(fresh(), 'model');
+    const pkg = writeMinimalPackage(fresh());
+    expect(await main(['import', pkg.model3Path, '--out', out], t.deps)).toBe(0);
+    expect(t.err).toEqual([]);
+    expect(t.out[0]).toBe(`Imported into ${out}: 4 parameters, 1 expressions, 1 clips (Idle)`);
+  });
+
+  it('runs the real viewer importer for viewer HTML paths', async () => {
+    const dir = fresh();
+    const html = path.join(dir, 'bad.html');
+    writeFileSync(html, '<html></html>');
+    const t = captureIo();
+    expect(await main(['import', html, '--out', path.join(dir, 'model')], t.deps)).toBe(1);
+    expect(t.err[0]).toMatch(/Error: No module script/);
   });
 
   it('reports failures with exit 1', async () => {

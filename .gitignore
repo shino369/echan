@@ -10,3 +10,6 @@ playwright-report/
 /src/voice/state/
 /src/voice/config.json
 /src/voice/config.json.migrated
+
+# Bundled PSD2Live web runtime (MIT) for Cubism imports
+!src/tools/cubism/runtime/p2l_runtime.wasm

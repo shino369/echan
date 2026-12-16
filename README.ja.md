@@ -62,13 +62,16 @@ node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 
 ## 独自のモデルと音声を使う
 
-`fetch` を実行する代わりに、[live2d-from-image](https://github.com/shino369/live2d-from-image) で作成した任意の単一ファイル WebGL ビューアーをインポートできます。
+`fetch` を実行する代わりに、[live2d-from-image](https://github.com/shino369/live2d-from-image) で作成した任意の単一ファイル WebGL ビューアーや、標準の Live2D Cubism モデルパッケージ（`.model3.json` + `.moc3`、v1〜v6）をインポートできます。
 
 ```bash
 node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.json>
+node cli/echan.js import <Cubism モデルのフォルダー | path/to/model.model3.json>
 ```
 
-`import` はランタイム、リグ、`rig.json` をモデルフォルダー（macOS では `~/Library/Application Support/echan/model/`、Windows では `%APPDATA%\echan\model\`）に書き出します。`--model3` で各クリップに名前を付けられます。モデルフォルダーに独自の `motions.json` がない場合は、最小限のモーションセット（待機モーションと各表情につき 1 つのキュー）が設定されます。
+`import` はランタイム、リグ、`rig.json` をモデルフォルダー（macOS では `~/Library/Application Support/echan/model/`、Windows では `%APPDATA%\echan\model\`）に書き出します。`--model3` はビューアーのクリップに名前を付けるためのものです。
+
+Cubism パッケージ（テクスチャ、任意のモーション・表情・物理・ポーズ・ユーザーデータ付き。参照ファイルはモデルフォルダー内に置いてください）はインポート時に PSD2Live の P2LRT 形式へ変換されます。パラメータ、デフォーマ、ブレンドシェイプ、描画順、マスク、グルー、物理、クリップ、表情、ポーズ、当たり判定、テクスチャに対応し、echan に同梱した MIT の PSD2Live ランタイム（`src/tools/cubism/runtime/`）で再生するため、ビューアー HTML は不要です。Cubism 5 の moc3 v6 オフスクリーン描画グループは未対応です。モデルフォルダーに独自の `motions.json` がない場合は、最小限のモーションセット（待機モーションと各表情につき 1 つのキュー）が設定されます。
 
 独自の音声サンプルは `node cli/echan.js voice import <audio>` で取り込み、`node cli/echan.js voice voice <name>` で選択できます。
 

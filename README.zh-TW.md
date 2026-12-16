@@ -62,13 +62,16 @@ node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 
 ## 匯入自訂模型與語音
 
-你可以不執行 `fetch`，改為匯入任意 [live2d-from-image](https://github.com/shino369/live2d-from-image) 產生的單檔 WebGL 預覽器：
+你可以不執行 `fetch`，改為匯入任意 [live2d-from-image](https://github.com/shino369/live2d-from-image) 產生的單檔 WebGL 預覽器，或標準的 Live2D Cubism 模型套件（`.model3.json` + `.moc3`，v1–v6）：
 
 ```bash
 node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.json>
+node cli/echan.js import <Cubism 模型資料夾 | path/to/model.model3.json>
 ```
 
-`import` 會將執行階段、綁定模型與 `rig.json` 寫入模型資料夾（macOS 為 `~/Library/Application Support/echan/model/`，Windows 為 `%APPDATA%\echan\model\`）。`--model3` 用於指定各個動作片段的名稱。若該資料夾中沒有模型專屬的 `motions.json`，系統會自動套用最小動作組（待機動作加上每個表情各一組動作提示）。
+`import` 會將執行階段、綁定模型與 `rig.json` 寫入模型資料夾（macOS 為 `~/Library/Application Support/echan/model/`，Windows 為 `%APPDATA%\echan\model\`）。`--model3` 用於指定預覽器動作片段的名稱。
+
+Cubism 套件（含貼圖與選用的動作、表情、物理、姿勢、使用者資料；參照檔案需位於模型資料夾內）會在匯入時轉換為 PSD2Live 的 P2LRT 格式，支援參數、變形器、混合形狀、繪製順序、遮罩、膠合、物理、片段、表情、姿勢、點擊區域與貼圖，並由 echan 內附的 MIT PSD2Live 執行階段（`src/tools/cubism/runtime/`）播放，因此不需要預覽器 HTML。Cubism 5 的 moc3 v6 離屏繪製群組尚未對應。若該資料夾中沒有模型專屬的 `motions.json`，系統會自動套用最小動作組（待機動作加上每個表情各一組動作提示）。
 
 你也可以透過 `node cli/echan.js voice import <audio>` 匯入自訂語音樣本，並以 `node cli/echan.js voice voice <name>` 選用。
 

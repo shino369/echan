@@ -84,12 +84,22 @@ viewer instead of running `fetch`:
 
 ```bash
 node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.json>
+node cli/echan.js import <path/to/cubism-model-folder | path/to/model.model3.json>
 ```
 
 `import` writes the runtime, the rig, and `rig.json` into the model folder (macOS
 `~/Library/Application Support/echan/model/`, Windows `%APPDATA%\echan\model\`). `--model3` gives
-the clips their names. A model without its own `motions.json` there receives a minimal motion set
-(idle plus one cue per expression).
+a viewer's clips their names.
+
+A standard Live2D Cubism package (`.model3.json` + `.moc3`, v1–v6, with its textures and optional
+motions, expressions, physics, pose, and user data; files must stay inside the model folder) is
+converted to PSD2Live's P2LRT format at import time: parameters, deformers, blend shapes, draw
+order, masks, glue, physics, clips, expressions, pose, hit areas, and textures. The MIT PSD2Live
+runtime bundled with echan (`src/tools/cubism/runtime/`) plays it, so no viewer HTML is needed.
+Cubism 5 moc3 v6 offscreen render groups are not mapped yet.
+
+A model without its own `motions.json` there receives a minimal motion set (idle plus one cue per
+expression).
 
 Bring your own voice sample with `node cli/echan.js voice import <audio>` and select it with
 `node cli/echan.js voice voice <name>`.

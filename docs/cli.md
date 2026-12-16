@@ -61,8 +61,8 @@ Setup
                                   checked against the SHA-256 pinned in assets.json
   pack-model --version <v> [--out <dir>]
                                   Maintainer: pack the imported model as a release asset and pin it
-  import <viewer.html> [--model3 <model3.json>] [--out <dir>] [--force]
-      Extract a live2d-from-image single-file viewer into the app's model folder
+  import <viewer.html | folder | model3.json> [--model3 <model3.json>] [--out <dir>] [--force]
+      Extract a live2d-from-image viewer or convert a Live2D Cubism model into the model folder
 
 Exit codes: 0 done, 1 refused or failed (with a Fix line), 2 usage error, 3 app not running.
 ```

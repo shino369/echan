@@ -19,5 +19,6 @@
     "install/**/*.js",
     "test/**/*.js",
     "e2e/**/*.js"
-  ]
+  ],
+  "exclude": ["src/tools/cubism/runtime/**"]
 }

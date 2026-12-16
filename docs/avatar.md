@@ -45,11 +45,37 @@ The model folder (macOS `~/Library/Application Support/echan/model/`, Windows
 p2l.js  p2l_runtime.wasm  rig.p2lrt  web_ui.json  rig.json  [motions.json]
 ```
 
-`echan import <viewer.html> [--model3 <model3.json>]` writes it from a live2d-from-image
-single-file viewer and checks the wasm and `P2LRT` magic bytes; `echan fetch` installs the E-chan
-release instead. The app uses the folder's own `motions.json` when there is one, else the clone's
-when the rig can play it, else a minimal set (idle, one cue per expression). The rig is the user's
-artwork and is never committed.
+`echan import` writes the folder from either a live2d-from-image single-file viewer
+(`echan import <viewer.html> [--model3 <model3.json>]`) or a standard Live2D Cubism package
+(`echan import <folder | model3.json>`), and checks the wasm and `P2LRT` magic bytes; `echan fetch`
+installs the E-chan release instead. The app uses the folder's own `motions.json` when there is
+one, else the clone's when the rig can play it, else a minimal set (idle, one cue per expression).
+The rig is the user's artwork and is never committed.
+
+### 2.1 Cubism import (`src/tools/import-model.js`, `src/tools/cubism/`)
+
+A Cubism package is converted to P2LRT v2 at import time; nothing from Mochi2D is bundled or run.
+
+- `moc3.js` reads `.moc3` v1–v6 (little or big endian): canvas, parameters, warp/rotation
+  deformers, meshes, parts, draw groups, glues, blend shapes and constraints, colors.
+- `convert.js` maps the moc3 to the P2L chunks `CANV PARM DEFM PART MESH GLUE DRAW TEXR PHYS CLIP
+CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`CEXT` (curve fades,
+  PartOpacity/Model curves, events), `exp3.json` → `EXPR`, `physics3.json` → `PHYS` (X/Angle/Y
+  sources), `pose3.json` → `POSE`, `userdata3.json` → `UDAT`, `HitAreas` → `HITA` (fallback:
+  face mesh → `HitAreaHead`; topwear, else neck, else bottomwear → `HitAreaBody`), `cdi3.json` names.
+- Referenced files must resolve inside the model folder (absolute paths, `..`, symlinks, and
+  non-files are refused) with size caps (8 MB JSON, 64 MB texture, 256 MB moc3). Malformed optional
+  companions are skipped with a warning on stderr.
+- Clip ids are the motion group name (`Idle`) or `Group#index` (`Idle#0`); `rig.json` `clipAliases`
+  maps each group to its first clip so `echan clip Idle` works. Expressions keep the PSD2Live id
+  convention (file stem, `layout.smile.exp3.json` → `smile`).
+- `importModel` writes `p2l.js` and `p2l_runtime.wasm` from the bundled MIT runtime
+  (`src/tools/cubism/runtime/`, license in `LICENSE.txt`), `rig.p2lrt`, `rig.json` (from
+  `inventoryRig`), and a minimal `web_ui.json`.
+- Known limits: moc3 v6 offscreen render groups/composites are not mapped (drawn as nested part
+  groups); a blend shape with several constraints uses P2L's product of limit weights rather than
+  Cubism's minimum (all tested models have 0–1 constraint); advanced PSD2Live-only chunks (`BONE`,
+  `SKIN`, `COLL`, `SIMS`, `PGUI`) are not generated.
 
 ## 3. The app
 

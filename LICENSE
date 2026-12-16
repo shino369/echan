@@ -53,9 +53,17 @@ E-chan is not an official character of Google. Gemini is a trademark of
 Google LLC. No trademark license is granted or implied.
 
 PSD2Live runtime
-`echan import` copies the PSD2Live WASM runtime and web player (MIT) from your
-viewer file into the app's data folder. They are not in this repository and
-keep their own license.
+The PSD2Live web player (`p2l.js`) and WASM runtime (`p2l_runtime.wasm`) are MIT:
+Copyright (c) 2026 PSD2Live contributors, from tsunehimatoi/psd2live
+(runtime/LICENSE). echan bundles them in `src/tools/cubism/runtime/` for Cubism
+model imports and also copies them from a viewer file on `echan import` of a
+viewer; they keep their own license (`src/tools/cubism/runtime/LICENSE.txt`).
+
+Mochi2D schema documentation
+The `.moc3` section field table in `src/tools/cubism/moc3.js` follows the public
+Mochi2D schema documentation (MIT License, Copyright (c) 2026 Mochi2D
+contributors, waifucave/mochi2d). No Mochi2D code or model data is included in
+or executed by echan.
 
 Yusei Magic font
 src/renderer/fonts/YuseiMagic-Regular.ttf is Yusei Magic by The Yusei Magic

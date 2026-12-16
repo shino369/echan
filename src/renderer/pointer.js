@@ -98,7 +98,7 @@ export function attachPointer({ player, host, run, hasCue }) {
     const area = player.hitTest(e.clientX, e.clientY);
     clickTimer = setTimeout(() => {
       clickTimer = undefined;
-      react(area === 'HitAreaHead' ? 'pat' : 'shy');
+      react(typeof area === 'string' && /head/i.test(area) ? 'pat' : 'shy');
     }, DOUBLE_MS);
   });
   window.addEventListener(

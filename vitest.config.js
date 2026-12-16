@@ -21,6 +21,7 @@ export default defineConfig({
         'src/main/voices.js',
         'cli/**/*.js',
       ],
+      exclude: ['src/tools/cubism/runtime/**'],
       thresholds: { statements: 95, branches: 95, functions: 95, lines: 95 },
     },
   },

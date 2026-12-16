@@ -24,6 +24,7 @@ import { recordClone, setup } from './setup.js';
 import { download, installModel, packModel, pinnedModel } from './assets.js';
 import { loadConfig } from '../src/voice/config.js';
 import { importViewer } from '../src/tools/import-viewer.js';
+import { importModel } from '../src/tools/import-model.js';
 
 export const USAGE = `Usage: echan <command> [options]
 
@@ -75,8 +76,8 @@ Setup
                                   checked against the SHA-256 pinned in assets.json
   pack-model --version <v> [--out <dir>]
                                   Maintainer: pack the imported model as a release asset and pin it
-  import <viewer.html> [--model3 <model3.json>] [--out <dir>] [--force]
-      Extract a live2d-from-image single-file viewer into the app's model folder
+  import <viewer.html | folder | model3.json> [--model3 <model3.json>] [--out <dir>] [--force]
+      Extract a live2d-from-image viewer or convert a Live2D Cubism model into the model folder
 
 Exit codes: 0 done, 1 refused or failed (with a Fix line), 2 usage error, 3 app not running.`;
 
@@ -88,7 +89,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  *   settingsFile?: string, installFile?: string, daemonSocket?: string, root?: string,
  *   startApp?: () => void, home?: string, cwd?: string, env?: NodeJS.ProcessEnv,
  *   ask?: (question: string) => Promise<string>, fetch?: typeof fetch, modelDir?: string, setupOptions?: Partial<import('./setup.js').SetupOptions>,
- *   importViewer?: typeof importViewer, request?: typeof request, socketPath?: string,
+ *   importViewer?: typeof importViewer, importModel?: typeof importModel, request?: typeof request, socketPath?: string,
  *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void,
  *   spawn?: typeof nodeSpawn, lockOptions?: { lockTimeoutMs?: number, staleMs?: number }
  * }} Deps
@@ -653,18 +654,34 @@ async function runImport(args, deps) {
       force: { type: 'boolean', default: false },
     },
   });
-  if (positionals.length !== 1) throw new UsageError('import takes one viewer HTML path');
-  const result = await (deps.importViewer ?? importViewer)({
-    htmlPath: positionals[0],
-    outDir: values.out ?? modelDir(),
-    model3Path: values.model3,
-    force: values.force,
-  });
+  if (positionals.length !== 1) {
+    throw new UsageError('import takes one viewer HTML, model folder, or model3.json path');
+  }
+  const target = positionals[0];
+  const outDir = values.out ?? modelDir();
+  const cubism = !target.toLowerCase().endsWith('.html');
+  if (cubism && values.model3) {
+    throw new UsageError(
+      '--model3 applies to viewer HTML imports only; pass the .model3.json path'
+    );
+  }
+  const result = cubism
+    ? await (deps.importModel ?? importModel)({ modelPath: target, outDir, force: values.force })
+    : await (deps.importViewer ?? importViewer)({
+        htmlPath: target,
+        outDir,
+        model3Path: values.model3,
+        force: values.force,
+      });
   const { inventory } = result;
+  for (const warning of /** @type {any} */ (result).report?.warnings ?? []) {
+    deps.err(`Warning: ${warning}`);
+  }
+  const aliases = Object.keys(inventory.clipAliases).join(', ');
   deps.out(
     `Imported into ${result.outDir}: ${inventory.parameters.length} parameters, ` +
       `${inventory.expressions.length} expressions, ${inventory.clips.length} clips ` +
-      `(${Object.keys(inventory.clipAliases).join(', ') || 'no clip names; pass --model3'})`
+      `(${aliases || (cubism ? 'no motions' : 'no clip names; pass --model3')})`
   );
   return 0;
 }
