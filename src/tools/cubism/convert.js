@@ -442,6 +442,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   const nP = counts[5];
   const pIds = /** @type {string[]} */ ([...F['parameter.id']]);
   const pMap = new Map(pIds.map((id, i) => [id, i]));
+  /** @type {any[]} */
   const params = [];
   for (let i = 0; i < nP; i++) {
     params.push({
@@ -486,6 +487,94 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   };
   /** @param {any[]} axes */
   const formCount = (axes) => axes.reduce((n, a) => n * a.keys.length, 1);
+  // ---- out-of-range inactivity (Cubism hides objects when a binding axis value is outside its keys) ----
+  /** @param {number} pIdx @returns {number} */
+  const keyTolerance = (pIdx) => {
+    const d = F['parameter.decimals'][pIdx];
+    return d >= 0 ? Math.fround(Number('1e-' + d)) : Math.fround(10 ** -d);
+  };
+  /**
+   * @param {{ param: number, keys: number[] }} axis
+   * @returns {{ param: number, keys: number[], lower: number, upper: number }}
+   */
+  const extendToleranceAxis = (axis) => {
+    if (axis.param < 0) return { param: axis.param, keys: axis.keys, lower: 0, upper: 0 };
+    const tol = keyTolerance(axis.param);
+    const first = axis.keys[0];
+    const last = axis.keys[axis.keys.length - 1];
+    const pr = params[axis.param];
+    const lower = Math.fround(first - tol) > pr.min ? 1 : 0;
+    const upper = Math.fround(last + tol) <= pr.max ? 1 : 0;
+    if (!lower && !upper) return { param: axis.param, keys: axis.keys, lower: 0, upper: 0 };
+    const keys = [];
+    if (lower) keys.push(Math.fround(first - tol));
+    keys.push(...axis.keys);
+    if (upper) keys.push(Math.fround(last + tol));
+    return { param: axis.param, keys, lower, upper };
+  };
+  const nPart = counts[0];
+  /** @param {number} p @returns {number[]} part indices from [p] up to the root. */
+  const partChain = (p) => {
+    /** @type {number[]} */
+    const chain = [];
+    for (let cur = p; cur >= 0; cur = F['part.parent'][cur]) {
+      if (chain.includes(cur)) throw new Error('part parent cycle');
+      chain.push(cur);
+    }
+    return chain;
+  };
+  /**
+   * Gated opacity/intensity grid for axes + the part chain's partial band axes, or null when no
+   * binding axis can leave its key range. Guard keys just outside the binding keys carry 0 so the
+   * runtime hides the object there (the runtime clamps instead of deactivating).
+   * @param {{ param: number, keys: number[] }[]} axes
+   * @param {number} partIdx
+   * @param {number[]} forms
+   * @returns {{ axes: { param: number, keys: number[] }[], cells: { coord: number[], form: number }[] } | null}
+   */
+  const gatedGridFor = (axes, partIdx, forms) => {
+    const own = axes.map(extendToleranceAxis);
+    /** @type {{ param: number, keys: number[], lower: number, upper: number }[]} */
+    const extra = [];
+    for (const cur of partChain(partIdx)) {
+      for (const a of bandAxes(F['part.band'][cur])) {
+        const e = extendToleranceAxis(a);
+        if (e.lower || e.upper) extra.push(e);
+      }
+    }
+    if (!own.some((a) => a.lower || a.upper) && extra.length === 0) return null;
+    const all = [...own, ...extra];
+    const lens = all.map((a) => a.keys.length);
+    const total = lens.reduce((n, l) => n * l, 1);
+    const ownStrides = [];
+    let stride = 1;
+    for (const a of axes) {
+      ownStrides.push(stride);
+      stride *= a.keys.length;
+    }
+    const cells = [];
+    for (let at = 0; at < total; at++) {
+      let rem = at;
+      const coord = [];
+      let ok = true;
+      let kf = 0;
+      for (let j = 0; j < all.length; j++) {
+        const idx = rem % lens[j];
+        rem = Math.floor(rem / lens[j]);
+        coord.push(idx);
+        const ax = all[j];
+        if (j < own.length) {
+          const oi = idx - ax.lower;
+          if (oi < 0 || oi >= axes[j].keys.length) ok = false;
+          else kf += oi * ownStrides[j];
+        } else if ((ax.lower && idx === 0) || (ax.upper && idx === lens[j] - 1)) {
+          ok = false;
+        }
+      }
+      cells.push({ coord, form: ok ? forms[kf] : 0 });
+    }
+    return { axes: all.map((a) => ({ param: a.param, keys: a.keys })), cells };
+  };
 
   // ---- blend shape tables ----
   const hasBs = V >= 4 && counts[25] > 0;
@@ -590,17 +679,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   };
 
   // ---- ancestor activity (Cubism hides meshes under a disabled part or deformer) ----
-  const nPart = counts[0];
   /** @param {number} p @returns {boolean} */
-  const partChainEnabled = (p) => {
-    let cur = p;
-    for (let steps = 0; cur >= 0; steps++) {
-      if (steps > nPart) throw new Error('part parent cycle');
-      if (F['part.enabled'][cur] === 0) return false;
-      cur = F['part.parent'][cur];
-    }
-    return true;
-  };
+  const partChainEnabled = (p) => partChain(p).every((cur) => F['part.enabled'][cur] !== 0);
   /** @param {number} d @returns {boolean} */
   const deformerChainActive = (d) => {
     if (d < 0) return true;
@@ -682,7 +762,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       const mulForms = baseColorForms(colors, firstColor, nKf);
       const lattice = formGrid(axes, latticeForms, arrEq);
       const channels = [];
-      const opGrid = channelGrid(axes, opForms, scalarEq);
+      const opGrid = gatedGridFor(axes, part, opForms) ?? channelGrid(axes, opForms, scalarEq);
       if (opGrid) channels.push({ channel: 1, kind: 0, grid: opGrid });
       const mulGrid = channelGrid(axes, mulForms.mul, colorEq);
       if (mulGrid) channels.push({ channel: 2, kind: 1, grid: mulGrid });
@@ -791,7 +871,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       const mulForms = baseColorForms(colors, firstColor, nKf);
       const pivot = formGrid(axes, pivotForms, arrEq);
       const channels = [];
-      const opGrid = channelGrid(axes, opForms, scalarEq);
+      const opGrid = gatedGridFor(axes, part, opForms) ?? channelGrid(axes, opForms, scalarEq);
       if (opGrid) channels.push({ channel: 1, kind: 0, grid: opGrid });
       const mulGrid = channelGrid(axes, mulForms.mul, colorEq);
       if (mulGrid) channels.push({ channel: 2, kind: 1, grid: mulGrid });
@@ -921,7 +1001,8 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const channels = [];
     const doGrid = channelGrid(axes, doForms, scalarEq);
     if (doGrid) channels.push({ channel: 0, kind: 0, grid: doGrid });
-    const opGrid = channelGrid(axes, opForms, scalarEq);
+    const opGrid =
+      gatedGridFor(axes, F['mesh.part'][i], opForms) ?? channelGrid(axes, opForms, scalarEq);
     if (opGrid) channels.push({ channel: 1, kind: 0, grid: opGrid });
     const mulGrid = channelGrid(axes, mulForms.mul, colorEq);
     if (mulGrid) channels.push({ channel: 2, kind: 1, grid: mulGrid });
@@ -1158,7 +1239,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     const intForms = [];
     for (let c = 0; c < nKf; c++) intForms.push(F['glueKeyform.intensity'][firstKf + c]);
     const channels = [];
-    const intGrid = channelGrid(axes, intForms, scalarEq);
+    const intGrid = gatedGridFor(axes, -1, intForms) ?? channelGrid(axes, intForms, scalarEq);
     if (intGrid) channels.push({ channel: 6, kind: 0, grid: intGrid });
     const pairs = [];
     const firstInfo = F['glue.firstInfo'][g];
@@ -1307,6 +1388,9 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
     return v < 0 ? -1 : v;
   };
   const motions = asObject(refs.Motions);
+  /** @param {string} file @returns {string} */
+  const motionStem = (file) =>
+    /** @type {string} */ (file.split(/[\\/]/).pop()).replace(/\.motion3\.json$/i, '') || 'motion';
   for (const [groupName, entries] of Object.entries(motions)) {
     const list = arr(entries);
     list.forEach((rawEntry, idx) => {
@@ -1316,7 +1400,16 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       if (!mjRaw) return;
       const mj = asObject(mjRaw);
       const meta = asObject(mj.Meta);
-      const clipId = list.length === 1 ? groupName : `${groupName}#${idx}`;
+      /** @type {string} */
+      let clipId;
+      if (groupName) {
+        clipId = list.length === 1 ? groupName : `${groupName}#${idx}`;
+      } else {
+        // Unnamed motion groups (common in VTube Studio exports) name clips by file stem.
+        const stem = motionStem(entry.File);
+        clipId = stem;
+        for (let n = 1; clips.some((c) => c.id === clipId); n++) clipId = `${stem}#${n}`;
+      }
       const curves = [];
       const targetCurves = [];
       const curveFades = [];
@@ -1361,7 +1454,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
       const clipIndex = clips.length;
       clips.push({
         id: clipId,
-        name: groupName,
+        name: groupName || clipId,
         group: groupName,
         duration: num(meta.Duration, 0),
         fps: num(meta.Fps, 30),
@@ -1817,6 +1910,16 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json') {
   return {
     bytes,
     report,
-    data: { clips, expressions, roles, hitAreas, params: fullParams, meshes, cext },
+    data: {
+      clips,
+      expressions,
+      roles,
+      hitAreas,
+      params: fullParams,
+      meshes,
+      deformers,
+      glues,
+      cext,
+    },
   };
 }

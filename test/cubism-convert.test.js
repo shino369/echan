@@ -1,5 +1,14 @@
-import { closeSync, mkdirSync, openSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  symlinkSync,
+  truncateSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   LIMITS,
@@ -14,12 +23,74 @@ import {
 import { fresh } from './support.js';
 import {
   buildMoc,
+  buildOobMoc,
   buildRichMoc,
   buildTinyMoc,
+  buildUnownedBandMoc,
   buildVisibilityMoc,
   png,
   writePackage,
 } from './cubism-fixtures.js';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const WASM = path.join(HERE, '..', 'src', 'tools', 'cubism', 'runtime', 'p2l_runtime.wasm');
+
+/**
+ * Evaluates mesh opacities of [rigBytes] in the bundled runtime at each parameter map.
+ * @param {Uint8Array} rigBytes
+ * @param {Record<string, number>[]} states
+ * @returns {Promise<Record<string, number>[]>}
+ */
+async function evalMeshOpacities(rigBytes, states) {
+  const { instance } = await WebAssembly.instantiate(readFileSync(WASM), {});
+  const rt = /** @type {any} */ (instance.exports);
+  const at = rt.p2l_alloc(rigBytes.length);
+  new Uint8Array(rt.memory.buffer, at, rigBytes.length).set(rigBytes);
+  const err = rt.p2l_alloc(512);
+  const rig = rt.p2l_rig_load(at, rigBytes.length, err, 512);
+  rt.p2l_dealloc(at, rigBytes.length);
+  rt.p2l_dealloc(err, 512);
+  expect(rig).toBeGreaterThan(0);
+  rt.p2l_behaviors(rig, 0);
+  /** @param {number} pointer */
+  const str = (pointer) => {
+    const view = new Uint8Array(rt.memory.buffer, pointer);
+    return new TextDecoder().decode(view.subarray(0, view.indexOf(0)));
+  };
+  const params = Array.from({ length: rt.p2l_parameter_count(rig) }, (_, i) =>
+    str(rt.p2l_parameter_id(rig, i))
+  );
+  const meshes = Array.from({ length: rt.p2l_mesh_count(rig) }, (_, i) =>
+    str(rt.p2l_mesh_id(rig, i))
+  );
+  const out = states.map((values) => {
+    params.forEach((id, i) => rt.p2l_set_parameter(rig, i, values[id]));
+    rt.p2l_update(rig, 0);
+    return Object.fromEntries(
+      meshes.map((id, m) => [id, Math.round(rt.p2l_mesh_opacity(rig, m) * 1000) / 1000])
+    );
+  });
+  rt.p2l_rig_free(rig);
+  return out;
+}
+
+/** @param {{ axes: { keys: number[] }[] }} grid */
+const gridKeys = (grid) => grid.axes.map((a) => a.keys.map((k) => Math.round(k * 1000) / 1000));
+
+/** @param {{ cells: { form: number }[] }} grid */
+const gridForms = (grid) => grid.cells.map((c) => c.form);
+
+/**
+ * Scalar value of [grid] at [values] with the runtime's evaluation rules.
+ * @param {any} grid @param {number[]} values
+ */
+function scalarAt(grid, values) {
+  let acc = 0;
+  evalGridAdd(grid, values, (f, w) => {
+    acc += f * w;
+  });
+  return acc;
+}
 
 /** @param {Buffer} bytes */
 function chunksOf(bytes) {
@@ -597,6 +668,76 @@ describe('convertModel', () => {
     expect(() => convertModel(cycle, 'model.model3.json')).toThrow(/part parent cycle/);
   });
 
+  it('gates out-of-range binding axes to zero opacity and glue intensity', async () => {
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildOobMoc(),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    const { bytes, data } = convertModel(dir, 'model.model3.json');
+    /** @param {any} owner @param {number} ch */
+    const channelOf = (owner, ch) =>
+      owner.channels.find((/** @type {any} */ c) => c.channel === ch)?.grid;
+
+    const own = channelOf(data.meshes[0], 1);
+    expect(gridKeys(own)).toEqual([[0.249, 0.25, 0.75, 0.751]]);
+    expect(gridForms(own)).toEqual([0, 1, 1, 0]);
+    // M_def relies on the runtime propagating deformer D0's opacity.
+    expect(data.meshes[1].channels).toEqual([]);
+    const part = channelOf(data.meshes[2], 1);
+    expect(part.axes.map((/** @type {any} */ a) => a.param)).toEqual([0, 1]);
+    expect(gridKeys(part)).toEqual([
+      [0.249, 0.25, 0.75, 0.751],
+      [0, 0.1, 0.101],
+    ]);
+    expect(gridForms(part)).toEqual([0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0]);
+    const deform = channelOf(data.deformers[0], 1);
+    expect(deform.axes.map((/** @type {any} */ a) => a.param)).toEqual([1, 2, 3]);
+    expect(gridKeys(deform)).toEqual([
+      [0, 0.1, 0.101],
+      [0, 0.5],
+      [0.249, 0.25, 1],
+    ]);
+    expect(gridForms(deform)).toEqual([0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0, 1, 1, 0]);
+    const glue = channelOf(data.glues[0], 6);
+    expect(gridKeys(glue)).toEqual([[0.249, 0.25, 0.75, 0.751]]);
+    expect(gridForms(glue)).toEqual([0, 1, 0.5, 0]);
+    expect(scalarAt(glue, [0.1, 0, 0.5, 0])).toBe(0);
+    expect(scalarAt(glue, [0.25, 0, 0.5, 0])).toBe(1);
+    expect(scalarAt(glue, [0.75, 0, 0.5, 0])).toBe(0.5);
+    expect(scalarAt(glue, [0.9, 0, 0.5, 0])).toBe(0);
+
+    const opacities = await evalMeshOpacities(new Uint8Array(bytes), [
+      { ParamX: 0, ParamEye: 1, ParamNeg: 0.5, ParamLo: 0 },
+      { ParamX: 0.5, ParamEye: 0.05, ParamNeg: 0.5, ParamLo: 0.5 },
+      { ParamX: 0.1, ParamEye: 0.05, ParamNeg: 0.5, ParamLo: 0.5 },
+      { ParamX: 0.9, ParamEye: 0.05, ParamNeg: 0.5, ParamLo: 0.5 },
+      { ParamX: 0.5, ParamEye: 0.5, ParamNeg: 0.5, ParamLo: 0.5 },
+      { ParamX: 0.5, ParamEye: 0.05, ParamNeg: 0.5, ParamLo: 0.1 },
+      { ParamX: 0.5, ParamEye: 0.05, ParamNeg: 0.5, ParamLo: 1 },
+    ]);
+    expect(opacities).toEqual([
+      { M_own: 0, M_def: 0, M_part: 0 },
+      { M_own: 1, M_def: 1, M_part: 1 },
+      { M_own: 0, M_def: 1, M_part: 0 },
+      { M_own: 0, M_def: 1, M_part: 0 },
+      { M_own: 1, M_def: 0, M_part: 0 },
+      { M_own: 1, M_def: 0, M_part: 1 },
+      { M_own: 1, M_def: 1, M_part: 1 },
+    ]);
+  });
+
+  it('ignores band axes whose binding has no owning parameter', () => {
+    const dir = fresh();
+    writePackage(dir, {
+      moc: buildUnownedBandMoc(),
+      model3: { FileReferences: { Moc: 'model.moc3' } },
+    });
+    const { report, data } = convertModel(dir, 'model.model3.json');
+    expect(report.counts.meshes).toBe(1);
+    expect(data.meshes[0].channels).toEqual([]);
+  });
+
   it('covers hit-area fallbacks', () => {
     const fallback = (/** @type {string[]} */ meshNames) => {
       const dir = fresh();
@@ -854,6 +995,39 @@ describe('convertModel', () => {
     ]);
     expect(report.counts.cext).toBe(3);
     expect(data.clips[0].fps).toBe(30);
+  });
+
+  it('derives clip ids from motion files when the motion group name is empty', () => {
+    const moc = JSON.stringify({ Meta: { Duration: 1 }, Curves: [] });
+    const dir = writeRich({
+      model3: richModel3({
+        FileReferences: {
+          Motions: {
+            '': [
+              { File: 'motions/mtnBody_angry.motion3.json' },
+              { File: 'a/clip.motion3.json' },
+              { File: 'b/clip.motion3.json' },
+              { File: '.motion3.json' },
+            ],
+            Idle: [{ File: 'm.motion3.json' }],
+          },
+        },
+      }),
+      files: {
+        'motions/mtnBody_angry.motion3.json': moc,
+        'a/clip.motion3.json': moc,
+        'b/clip.motion3.json': moc,
+        '.motion3.json': moc,
+      },
+    });
+    const { data } = convertModel(dir, 'model.model3.json');
+    expect(data.clips.map((/** @type {any} */ c) => [c.id, c.name, c.group])).toEqual([
+      ['mtnBody_angry', 'mtnBody_angry', ''],
+      ['clip', 'clip', ''],
+      ['clip#1', 'clip#1', ''],
+      ['motion', 'motion', ''],
+      ['Idle', 'Idle', 'Idle'],
+    ]);
   });
 
   it('rejects bad keyform counts, point counts and parent cycles', () => {

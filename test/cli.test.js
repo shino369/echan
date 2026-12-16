@@ -115,6 +115,28 @@ describe('echan CLI', () => {
     expect(t2.err[0]).toMatch(/--model3 applies to viewer HTML imports only/);
   });
 
+  it('lists clip ids for Cubism imports without named motion groups', async () => {
+    const run = async (/** @type {string[]} */ clips) => {
+      const t = captureIo();
+      const importModel = vi.fn(async (/** @type {any} */ o) => ({
+        outDir: o.outDir,
+        files: [],
+        inventory: { parameters: [{}], expressions: [], clips, clipAliases: {} },
+      }));
+      await main(['import', 'M.json', '--out', '/m'], {
+        ...t.deps,
+        importModel: /** @type {any} */ (importModel),
+      });
+      return t.out[0];
+    };
+    expect(await run(['a', 'b'])).toBe(
+      'Imported into /m: 1 parameters, 0 expressions, 2 clips (ids: a, b)'
+    );
+    expect(await run(['a', 'b', 'c', 'd'])).toBe(
+      'Imported into /m: 1 parameters, 0 expressions, 4 clips (ids: a, b, c, +1 more)'
+    );
+  });
+
   it('imports a synthetic Cubism package with the real importer', async () => {
     const t = captureIo();
     const out = path.join(fresh(), 'model');

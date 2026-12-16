@@ -66,16 +66,24 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
 - Referenced files must resolve inside the model folder (absolute paths, `..`, symlinks, and
   non-files are refused) with size caps (8 MB JSON, 64 MB texture, 256 MB moc3). Malformed optional
   companions are skipped with a warning on stderr.
-- Clip ids are the motion group name (`Idle`) or `Group#index` (`Idle#0`); `rig.json` `clipAliases`
-  maps each group to its first clip so `echan clip Idle` works. Expressions keep the PSD2Live id
-  convention (file stem, `layout.smile.exp3.json` → `smile`).
+- Clip ids are the motion group name (`Idle`) or `Group#index` (`Idle#0`); an empty motion group
+  (`""`, common in VTube Studio exports) names each clip from its motion file stem
+  (`mtnBody_angry`, duplicate stems suffixed `#1`). `rig.json` `clipAliases` maps each named group
+  to its first clip so `echan clip Idle` works; unnamed groups have no alias and play by id.
+  Expressions keep the PSD2Live id convention (file stem, `layout.smile.exp3.json` → `smile`).
+- Inactivity: when a band binding value leaves its key range, Cubism hides that mesh or deformer
+  (and its descendants). The converter adds guard keys just outside the binding keys with opacity
+  or glue intensity 0, and folds ancestor part bands into mesh opacity, so the runtime hides them
+  too; values inside the tolerance band (`10^-decimals`) ramp instead of switching at the exact
+  threshold.
 - `importModel` writes `p2l.js` and `p2l_runtime.wasm` from the bundled MIT runtime
   (`src/tools/cubism/runtime/`, license in `LICENSE.txt`), `rig.p2lrt`, `rig.json` (from
   `inventoryRig`), and a minimal `web_ui.json`.
 - Known limits: moc3 v6 offscreen render groups/composites are not mapped (drawn as nested part
   groups); a blend shape with several constraints uses P2L's product of limit weights rather than
-  Cubism's minimum (all tested models have 0–1 constraint); advanced PSD2Live-only chunks (`BONE`,
-  `SKIN`, `COLL`, `SIMS`, `PGUI`) are not generated.
+  Cubism's minimum (DeepSeek, Kaguya, Teto and Zundamon have such shapes; differences appear only
+  at intermediate parameter values); advanced PSD2Live-only chunks (`BONE`, `SKIN`, `COLL`,
+  `SIMS`, `PGUI`) are not generated.
 
 ## 3. The app
 

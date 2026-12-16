@@ -42,15 +42,16 @@ export function locateModel3(modelPath) {
 }
 
 /**
- * Names for runtime clip ids from converted clips: each motion group maps to its first clip id
- * (`Idle` for a single entry, `Idle#0` for a multi-entry group).
+ * Names for runtime clip ids from converted clips: each named motion group maps to its first clip
+ * id (`Idle` for a single entry, `Idle#0` for a multi-entry group); clips from an unnamed group
+ * (their ids come from the motion file stems) get no alias.
  * @param {{ group: string, id: string }[]} clips
  * @returns {Record<string, string>}
  */
 export function clipAliasesFromClips(clips) {
   /** @type {Record<string, string>} */
   const aliases = {};
-  for (const clip of clips) if (!aliases[clip.group]) aliases[clip.group] = clip.id;
+  for (const clip of clips) if (clip.group && !aliases[clip.group]) aliases[clip.group] = clip.id;
   return aliases;
 }
 

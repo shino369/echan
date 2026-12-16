@@ -678,10 +678,17 @@ async function runImport(args, deps) {
     deps.err(`Warning: ${warning}`);
   }
   const aliases = Object.keys(inventory.clipAliases).join(', ');
+  let clipSummary = aliases;
+  if (!clipSummary && !cubism) clipSummary = 'no clip names; pass --model3';
+  else if (!clipSummary && inventory.clips.length === 0) clipSummary = 'no motions';
+  else if (!clipSummary) {
+    const shown = inventory.clips.slice(0, 3).join(', ');
+    const rest = inventory.clips.length - 3;
+    clipSummary = `ids: ${shown}${rest > 0 ? `, +${rest} more` : ''}`;
+  }
   deps.out(
     `Imported into ${result.outDir}: ${inventory.parameters.length} parameters, ` +
-      `${inventory.expressions.length} expressions, ${inventory.clips.length} clips ` +
-      `(${aliases || (cubism ? 'no motions' : 'no clip names; pass --model3')})`
+      `${inventory.expressions.length} expressions, ${inventory.clips.length} clips (${clipSummary})`
   );
   return 0;
 }

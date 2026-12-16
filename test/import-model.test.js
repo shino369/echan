@@ -57,6 +57,13 @@ describe('clipAliasesFromClips', () => {
       ])
     ).toEqual({ Idle: 'Idle', Walk: 'Walk#0', Nod: 'Nod' });
     expect(clipAliasesFromClips([])).toEqual({});
+    // Clips from an unnamed motion group get no alias.
+    expect(
+      clipAliasesFromClips([
+        { group: '', id: 'clip' },
+        { group: 'Idle', id: 'Idle' },
+      ])
+    ).toEqual({ Idle: 'Idle' });
   });
 });
 
