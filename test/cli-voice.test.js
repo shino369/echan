@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { main } from '../cli/echan.js';
@@ -210,5 +210,90 @@ describe('echan bubble and progress', () => {
 
     expect(await main(['progress'], t.deps)).toBe(2);
     expect(await main(['progress', 'yes'], t.deps)).toBe(2);
+  });
+});
+
+describe('echan off', () => {
+  it('quits the avatar, turns voice off, stops the engine, and stops the daemon', async () => {
+    const t = io();
+    writeFileSync(
+      t.deps.settingsFile,
+      JSON.stringify({ avatar: true, voice: true, bubble: true, progress: true })
+    );
+    expect(await main(['off'], t.deps)).toBe(0);
+    expect(json(t.deps.settingsFile)).toEqual({
+      avatar: false,
+      voice: false,
+      bubble: true,
+      progress: true,
+    });
+    expect(
+      t.request.mock.calls.map((c) => {
+        const opts = /** @type {any} */ (c)[0];
+        return {
+          path: opts.path,
+          method: opts.method,
+          json: opts.json,
+          daemon: opts.socketPath === t.deps.daemonSocket,
+        };
+      })
+    ).toEqual([
+      { path: '/v1/quit', method: 'POST', json: {}, daemon: false },
+      { path: '/v1/stop', method: 'POST', json: {}, daemon: true },
+      { path: '/v1/exit', method: 'POST', json: {}, daemon: true },
+    ]);
+    expect(t.spawned).toEqual([
+      [process.execPath, path.join('/clone', 'src', 'voice', 'voice.js'), 'off'],
+    ]);
+    expect(t.out).toEqual(['avatar off', 'voice off', 'daemon stopped']);
+  });
+
+  it('still clears both switches when nothing is running', async () => {
+    const t = io({ request: async () => Promise.reject(new NotRunningError('no')) });
+    writeFileSync(t.deps.settingsFile, JSON.stringify({ avatar: true, voice: true }));
+    expect(await main(['off'], t.deps)).toBe(0);
+    expect(json(t.deps.settingsFile)).toEqual({ avatar: false, voice: false });
+    expect(t.spawned).toHaveLength(1);
+    expect(t.out).toEqual([
+      'avatar off',
+      'voice off',
+      'daemon is not running (a hook starts it when voice or avatar is on)',
+    ]);
+  });
+
+  it('stops before the daemon when the engine cannot stop, and reports failures', async () => {
+    const failing = io({
+      spawn: () => {
+        const child = new EventEmitter();
+        setImmediate(() => child.emit('close', 1));
+        return child;
+      },
+    });
+    expect(await main(['off'], failing.deps)).toBe(1);
+    expect(failing.request.mock.calls.map((c) => /** @type {any} */ (c)[0].path)).toEqual([
+      '/v1/quit',
+      '/v1/stop',
+    ]);
+
+    const refused = io({
+      request: vi.fn(async (/** @type {any} */ opts) =>
+        opts.path === '/v1/exit'
+          ? { status: 500, json: { error: 'busy' } }
+          : { status: 200, json: {} }
+      ),
+    });
+    expect(await main(['off'], refused.deps)).toBe(1);
+    expect(refused.err[0]).toBe('Error: busy');
+
+    const broken = io({ request: async () => Promise.reject(new Error('EACCES')) });
+    expect(await main(['off'], broken.deps)).toBe(1);
+    expect(broken.err[0]).toBe('Error: EACCES');
+  });
+
+  it('takes no arguments', async () => {
+    const t = io();
+    expect(await main(['off', 'now'], t.deps)).toBe(2);
+    expect(t.err[0]).toMatch(/off takes no arguments\nFix: echan help/);
+    expect(t.request).not.toHaveBeenCalled();
   });
 });

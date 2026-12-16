@@ -59,6 +59,7 @@ copied out of it, such as the kyoten plugin)
   progress on|off                 Speak or show mid-task progress notes on PostToolUse
   avatar on|off                   Show E-chan on the desktop (starts the app), or quit her
   daemon status|stop              The background process that speaks: show it, or stop it
+  off                             Turn everything off: avatar, voice, engine, and daemon
 
 Setup
   setup [--voice-config <kyoten-voice config.json>]
@@ -578,6 +579,15 @@ async function runDaemon(args, deps) {
 }
 
 /** @param {string[]} args @param {Deps} deps */
+async function runOff(args, deps) {
+  if (args.length > 0) throw new UsageError('off takes no arguments');
+  await runAvatar(['off'], deps);
+  const voice = await runVoice(['off'], deps);
+  if (voice !== 0) return voice;
+  return runDaemon(['stop'], deps);
+}
+
+/** @param {string[]} args @param {Deps} deps */
 async function runImport(args, deps) {
   const { values, positionals } = parseArgs({
     args,
@@ -648,6 +658,7 @@ export async function main(argv, deps = { out: console.log, err: console.error }
     'pack-model': runPackModel,
     voice: runVoice,
     daemon: runDaemon,
+    off: runOff,
     help: async (_args, d) => (d.out(USAGE), 0),
   };
   const run = CONTROL.includes(command)
