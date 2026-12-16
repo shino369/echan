@@ -14,6 +14,7 @@ import {
   asrLines,
   candidateRequests,
   engineArgs,
+  engineErrorDetail,
   importArgs,
   importOutPath,
   localArgs,
@@ -730,6 +731,22 @@ describe('candidateRequests', () => {
       codec_decoder: 'w768-48k',
     });
   });
+
+  test('should withhold options the model refuses', () => {
+    const pddWithSteps = candidateRequests({
+      ...irodoriConfig,
+      model: 'irodori-tts-v5-pdd4',
+      irodori: { ...DEFAULTS.irodori, steps: 16 },
+    });
+    expect(pddWithSteps[0]).not.toHaveProperty('steps');
+    expect(pddWithSteps[0]).not.toHaveProperty('codec_decoder');
+    const v5WithDecoder = candidateRequests({
+      ...irodoriConfig,
+      model: 'irodori-tts-v5',
+      irodori: { ...DEFAULTS.irodori, codecDecoder: 'w384-48k' },
+    });
+    expect(v5WithDecoder[0]).not.toHaveProperty('codec_decoder');
+  });
 });
 
 describe('pickArgs', () => {
@@ -1017,6 +1034,7 @@ describe('parseModelOptions', () => {
     expect(parseModelOptions(['--codec-decoder= w768-48k ']).codecDecoder).toBe('w768-48k');
     expect(parseModelOptions(['--codec-decoder', 'default']).codecDecoder).toBeNull();
     expect(parseModelOptions(['--codec-decoder=null']).codecDecoder).toBeNull();
+    expect(parseModelOptions(['--codec-decoder= default ']).codecDecoder).toBeNull();
   });
 
   test('should reject unknown flags, unexpected args, missing flag values, or bad --steps', () => {
@@ -1800,6 +1818,51 @@ describe('applyModelConfig', () => {
         .irodori.codecDecoder
     ).toBeNull();
   });
+
+  test('should refuse --steps on a PDD model and --codec-decoder outside PDD without writing', () => {
+    const written = JSON.stringify({ tts: { model: 'irodori-tts-v5' } });
+    const files = /** @type {any} */ ({
+      readFileSync: vi.fn(() => written),
+      writeFileSync: vi.fn(),
+    });
+    expect(() =>
+      applyModelConfig(
+        '/plug',
+        { model: 'irodori-tts-v5-pdd4', steps: 16 },
+        { fs: files, configFile: '/data/config.json' }
+      )
+    ).toThrow(/does not take steps[\s\S]*Fix:/);
+    expect(() =>
+      applyModelConfig(
+        '/plug',
+        { model: 'irodori-tts-v5', codecDecoder: 'w384-48k' },
+        { fs: files, configFile: '/data/config.json' }
+      )
+    ).toThrow(/does not take a codec decoder[\s\S]*Fix:/);
+    expect(files.writeFileSync).not.toHaveBeenCalled();
+  });
+
+  test('should drop a stale steps value from a PDD model when switching its decoder', () => {
+    let written = JSON.stringify({
+      tts: { model: 'irodori-tts-v5-pdd4', irodori: { steps: 16 } },
+    });
+    const files = /** @type {any} */ ({
+      readFileSync: vi.fn(() => written),
+      writeFileSync: vi.fn((_p, data) => {
+        written = String(data);
+      }),
+    });
+    const res = applyModelConfig(
+      '/plug',
+      { codecDecoder: 'w384-48k' },
+      { fs: files, configFile: '/data/config.json' }
+    );
+    expect(res.steps).toBeNull();
+    expect(res.codecDecoder).toBe('w384-48k');
+    expect(JSON.parse(written)).toEqual({
+      tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: 'w384-48k' } },
+    });
+  });
 });
 
 describe('modelPresetLines', () => {
@@ -1815,5 +1878,19 @@ describe('modelPresetLines', () => {
     expect(out).toContain('irodori-tts-mf');
     expect(out).toContain('irodori-tts-v5-pdd4');
     expect(out).toContain('irodori-tts-v5-pdd2');
+  });
+});
+
+describe('engineErrorDetail', () => {
+  /** @param {string} text */
+  const body = (text) => /** @type {any} */ ({ text: async () => text });
+  test('should read error.message from a speech.cpp error body and ignore other bodies', async () => {
+    expect(await engineErrorDetail(body(JSON.stringify({ error: { message: 'nope' } })))).toBe(
+      'nope'
+    );
+    expect(await engineErrorDetail(body('not json'))).toBe('');
+    expect(await engineErrorDetail(body(JSON.stringify({ error: 'plain' })))).toBe('');
+    expect(await engineErrorDetail(body(JSON.stringify({ error: { message: 7 } })))).toBe('');
+    expect(await engineErrorDetail(/** @type {any} */ ({}))).toBe('');
   });
 });

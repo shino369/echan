@@ -2,6 +2,7 @@ import path from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 import {
   irodoriVersion,
+  isPddModel,
   loadConfig,
   MODEL_PRESETS,
   resolveModelPreset,
@@ -131,6 +132,19 @@ describe('Irodori-TTS v5 PDD presets', () => {
       tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: null } },
     });
     expect(cleared.irodori.codecDecoder).toBeNull();
+
+    const typo = load({
+      tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: 'w384' } },
+    });
+    expect(typo.irodori.codecDecoder).toBeNull();
+  });
+
+  test('should recognize PDD models by name', () => {
+    expect(isPddModel('irodori-tts-v5-pdd4')).toBe(true);
+    expect(isPddModel('irodori-tts-v5-pdd2:q4_k')).toBe(true);
+    expect(isPddModel('/m/Irodori-TTS-1.3B-PDD-4step-v5-Q8_0.gguf')).toBe(true);
+    expect(isPddModel('irodori-tts-v5')).toBe(false);
+    expect(isPddModel('irodori-tts-v5-mf')).toBe(false);
   });
 });
 

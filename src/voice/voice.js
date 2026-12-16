@@ -18,12 +18,14 @@ import { RESERVED_NAME } from '../shared/models.js';
 import { isObject } from '../shared/motions.js';
 import { normPath, settingsPath, statePath, userVoicesDir } from '../shared/paths.js';
 import {
+  CODEC_DECODERS,
   DEFAULTS,
   MODEL_PRESETS,
   OWN_VOICE_NAME,
   VOICE_PRESETS,
   detectEngine,
   irodoriVersion,
+  isPddModel,
   loadConfig,
   resolveModelPreset,
 } from './config.js';
@@ -371,6 +373,21 @@ export function wavFile(pcm, rate) {
 }
 
 /**
+ * The `error.message` of a failed speech.cpp response body, or '' when the body is not that JSON
+ * (or the response cannot be read).
+ * @param {Response} res
+ * @returns {Promise<string>}
+ */
+export async function engineErrorDetail(res) {
+  try {
+    const body = JSON.parse(await res.text());
+    return typeof body?.error?.message === 'string' ? body.error.message : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
  * The engine requests for the candidate takes: the caption designs the voice
  * (voice "none"), seeds 1 to CANDIDATES. Irodori-TTS v5 reads `instructions`
  * as the way of speaking, so there the caption goes in `voice_caption`.
@@ -379,14 +396,16 @@ export function wavFile(pcm, rate) {
  */
 export function candidateRequests(config) {
   if (config.engine === 'irodori') {
+    const pdd = isPddModel(config.model);
     const steps =
+      !pdd &&
       typeof config.irodori?.steps === 'number' &&
       Number.isFinite(config.irodori.steps) &&
       config.irodori.steps > 0
         ? { steps: config.irodori.steps }
         : {};
     const decoder =
-      typeof config.irodori?.codecDecoder === 'string' && config.irodori.codecDecoder
+      pdd && typeof config.irodori?.codecDecoder === 'string' && config.irodori.codecDecoder
         ? { codec_decoder: config.irodori.codecDecoder }
         : {};
     const caption = irodoriVersion(config.model) === 5 ? 'voice_caption' : 'instructions';
@@ -716,20 +735,15 @@ function parseStepsValue(raw) {
   return n;
 }
 
-/** speech.cpp's `codec_decoder` choices for `irodori-tts-v5-pdd4` / `-pdd2` (speech.cpp 0.19.0). */
-const CODEC_DECODERS = new Set(['original', 'w768-48k', 'w384-48k']);
-
 /**
  * @param {string} raw
  * @returns {string | null}
  */
 function parseCodecDecoderValue(raw) {
-  if (raw === 'default' || raw === 'auto' || raw === 'null') return null;
   const value = raw.trim();
-  if (!CODEC_DECODERS.has(value)) {
-    throw new Error(
-      `--codec-decoder must be one of ${[...CODEC_DECODERS].join(', ')}, or "default"`
-    );
+  if (value === 'default' || value === 'auto' || value === 'null') return null;
+  if (!CODEC_DECODERS.includes(value)) {
+    throw new Error(`--codec-decoder must be one of ${CODEC_DECODERS.join(', ')}, or "default"`);
   }
   return value;
 }
@@ -1088,6 +1102,17 @@ export function applyModelConfig(_dir, update, deps = {}) {
             : next.irodori && Object.hasOwn(next.irodori, 'codecDecoder')
               ? next.irodori.codecDecoder
               : resolved.codecDecoder;
+      const pdd = isPddModel(resolved.model);
+      if (pdd && typeof update.steps === 'number') {
+        throw new Error(
+          `${path.basename(resolved.model)} does not take steps\nFix: leave out --steps (the PDD models run their distilled 4 or 2 steps)`
+        );
+      }
+      if (!pdd && update.codecDecoder) {
+        throw new Error(
+          `model "${path.basename(resolved.model)}" does not take a codec decoder\nFix: --codec-decoder applies to the irodori-tts-v5-pdd4 and irodori-tts-v5-pdd2 presets only`
+        );
+      }
 
       if (
         update.steps !== undefined ||
@@ -1099,10 +1124,11 @@ export function applyModelConfig(_dir, update, deps = {}) {
         const savedModelPreset = Object.hasOwn(MODEL_PRESETS, resolved.model.toLowerCase())
           ? MODEL_PRESETS[/** @type {keyof typeof MODEL_PRESETS} */ (resolved.model.toLowerCase())]
           : null;
-        if (effectiveEngine === 'irodori' && nextSteps !== null) {
+        if (effectiveEngine === 'irodori' && !pdd && nextSteps !== null) {
           nextIrodori.steps = nextSteps;
         } else if (
           effectiveEngine === 'irodori' &&
+          !pdd &&
           nextSteps === null &&
           savedModelPreset?.steps !== null &&
           savedModelPreset?.steps !== undefined
@@ -1111,9 +1137,9 @@ export function applyModelConfig(_dir, update, deps = {}) {
         } else {
           delete nextIrodori.steps;
         }
-        if (effectiveEngine === 'irodori' && nextCodecDecoder) {
+        if (effectiveEngine === 'irodori' && pdd && nextCodecDecoder) {
           nextIrodori.codecDecoder = nextCodecDecoder;
-        } else if (effectiveEngine === 'irodori' && savedModelPreset?.codecDecoder) {
+        } else if (effectiveEngine === 'irodori' && pdd && savedModelPreset?.codecDecoder) {
           // Keep `null` so loadConfig does not re-apply the preset's decoder.
           nextIrodori.codecDecoder = null;
         } else {
@@ -1133,8 +1159,8 @@ export function applyModelConfig(_dir, update, deps = {}) {
         preset: resolved.preset,
         model: resolved.model,
         engine: effectiveEngine,
-        steps: effectiveEngine === 'irodori' ? nextSteps : null,
-        codecDecoder: effectiveEngine === 'irodori' ? nextCodecDecoder : null,
+        steps: effectiveEngine === 'irodori' && !pdd ? nextSteps : null,
+        codecDecoder: effectiveEngine === 'irodori' && pdd ? nextCodecDecoder : null,
         device: typeof next.device === 'string' ? next.device : null,
         customVoiceFile,
       };
@@ -1631,7 +1657,10 @@ async function main() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(body),
       });
-      if (!res.ok) throw new Error(`engine HTTP ${res.status}`);
+      if (!res.ok) {
+        const detail = await engineErrorDetail(res);
+        throw new Error(`engine HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
+      }
       const fallbackRate = config.engine === 'irodori' ? 48000 : 44100;
       const rate = Number(res.headers.get('x-sample-rate')) || fallbackRate;
       const pcm = Buffer.from(await res.arrayBuffer());

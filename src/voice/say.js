@@ -14,11 +14,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { settingsPath, statePath } from '../shared/paths.js';
 import { migrateLegacyConfigSafely } from '../shared/config.js';
-import { IRODORI_DEFAULTS, irodoriVersion, loadConfig } from './config.js';
+import { IRODORI_DEFAULTS, irodoriVersion, isPddModel, loadConfig } from './config.js';
 import { claimGeneration, isCurrentGeneration, stopRecorded } from './proc.js';
 import { needsSpoken, spokenParts } from './spoken.js';
 import { pickTags, rulesTag } from './tag.js';
-import { wavFile } from './voice.js';
+import { engineErrorDetail, wavFile } from './voice.js';
 
 export const MIN_SECONDS = 0.3;
 export const MAX_CHARS_PER_SECOND = 9;
@@ -668,33 +668,24 @@ export function speechRequestBody(voice, input, config, seed) {
     ...(seed === undefined ? {} : { seed }),
   };
   if (isIrodori) {
+    const pdd = isPddModel(config?.model ?? '');
     if (irodori.instructions) body.instructions = irodori.instructions;
-    if (typeof irodori.steps === 'number' && Number.isFinite(irodori.steps) && irodori.steps > 0) {
+    if (
+      !pdd &&
+      typeof irodori.steps === 'number' &&
+      Number.isFinite(irodori.steps) &&
+      irodori.steps > 0
+    ) {
       body.steps = irodori.steps;
     }
     if (typeof irodori.speed === 'number' && Number.isFinite(irodori.speed) && irodori.speed > 0) {
       body.speed = irodori.speed;
     }
-    if (typeof irodori.codecDecoder === 'string' && irodori.codecDecoder) {
+    if (pdd && typeof irodori.codecDecoder === 'string' && irodori.codecDecoder) {
       body.codec_decoder = irodori.codecDecoder;
     }
   }
   return body;
-}
-
-/**
- * The `error.message` of a failed speech.cpp response body, or '' when the body is not that JSON
- * (or the response cannot be read).
- * @param {Response} res
- * @returns {Promise<string>}
- */
-async function engineErrorDetail(res) {
-  try {
-    const body = JSON.parse(await res.text());
-    return typeof body?.error?.message === 'string' ? body.error.message : '';
-  } catch {
-    return '';
-  }
 }
 
 /**

@@ -66,6 +66,11 @@ const SPEECH_DEFAULT = {
 /** Default voice file when running an Irodori-TTS model (distinct codec from Drama-3). */
 export const IRODORI_DEFAULT_VOICE_FILE = 'voices/echan-irodori.voice.gguf';
 
+/** speech.cpp's `codec_decoder` choices for `irodori-tts-v5-pdd4` / `-pdd2` (speech.cpp 0.19.0). */
+export const CODEC_DECODERS = /** @type {readonly string[]} */ (
+  Object.freeze(['original', 'w768-48k', 'w384-48k'])
+);
+
 /**
  * Named voices: `voice` in config.json picks the file that matches the
  * engine's codec (Drama-3, or Irodori-TTS v4.1/v5, which share one). An
@@ -366,6 +371,15 @@ export function irodoriVersion(model) {
 }
 
 /**
+ * Whether `model` runs one of speech.cpp's PDD models (`irodori-tts-v5-pdd4`, `-pdd2`, or a file
+ * named after one). They take `codec_decoder` and refuse `steps`.
+ * @param {string} model
+ */
+export function isPddModel(model) {
+  return /pdd/i.test(path.basename(model));
+}
+
+/**
  * Whether `model` is a filesystem path rather than a `speech models` catalog
  * name such as `irodori-tts-mf` or `irodori-tts:q8_0`.
  *
@@ -454,6 +468,9 @@ export function loadConfig(configFile, options = {}) {
       ...(user.irodori?.tagMap ?? {}),
     },
   };
+  if (typeof irodori.codecDecoder !== 'string' || !CODEC_DECODERS.includes(irodori.codecDecoder)) {
+    irodori.codecDecoder = null;
+  }
   const rawProgressTuning = /** @type {unknown} */ (user.progress);
   const tuning = isObject(rawProgressTuning) ? rawProgressTuning : {};
   const progress = {

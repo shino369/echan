@@ -479,7 +479,8 @@ two seeds:
 **Irodori-TTS v5 PDD** (speech.cpp 0.19.0+): `irodori-tts-v5-pdd4` and `irodori-tts-v5-pdd2` are
 DeNA's 4-step and 2-step distillations of v5 (MIT, Q8_0 ~1.8 GiB). They take everything v5 does
 (`instructions`, `voice_caption`, tags, continuations) except `steps` and the guidance settings:
-the presets leave `irodori.steps` unset, and switching to a preset clears any saved `steps`.
+the presets leave `irodori.steps` unset, switching to a preset clears any saved `steps`, and
+echan refuses `--steps` with a PDD model (as it refuses `--codec-decoder` with any other model).
 Their files also carry two distilled codec decoders; `irodori.codecDecoder` (or
 `--codec-decoder`) selects `original` (the codec's own decoder), `w768-48k` (the preset default,
 which sounds as `original` does), or `w384-48k` (fastest, slightly less natural); `default` clears

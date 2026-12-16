@@ -1259,6 +1259,26 @@ describe('formatIrodoriInput on v5', () => {
     ).not.toHaveProperty('codec_decoder');
   });
 
+  test('should withhold steps and the decoder from models that refuse them', () => {
+    const pddWithSteps = loadTts({
+      model: 'irodori-tts-v5-pdd4',
+      irodori: { steps: 16 },
+    });
+    expect(speechRequestBody('echan', 'ねえ、おじさん。', pddWithSteps)).toEqual({
+      input: 'ねえ、おじさん。',
+      voice: 'echan',
+      response_format: 'pcm',
+      codec_decoder: 'w768-48k',
+    });
+    const v5WithDecoder = loadTts({
+      model: 'irodori-tts-v5',
+      irodori: { codecDecoder: 'w384-48k' },
+    });
+    expect(speechRequestBody('echan', 'ねえ、おじさん。', v5WithDecoder)).not.toHaveProperty(
+      'codec_decoder'
+    );
+  });
+
   test('should map each plugin tag to its v5 English tag', () => {
     expect(
       formatIrodoriInput(
