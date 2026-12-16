@@ -652,6 +652,27 @@ describe('statusLines', () => {
       'engine: up (port 8199, irodori-tts-v5-pdd4, irodori, decoder=w768-48k)'
     );
   });
+
+  test('should hide the options the model refuses', () => {
+    const withDecoder = statusLines(
+      {
+        ...irodoriConfig,
+        model: 'irodori-tts-v5',
+        irodori: { ...DEFAULTS.irodori, codecDecoder: 'w384-48k' },
+      },
+      { up: true, key: null, voiceFile: true }
+    ).join('\n');
+    expect(withDecoder).not.toContain('decoder=');
+    const withSteps = statusLines(
+      {
+        ...irodoriConfig,
+        model: 'irodori-tts-v5-pdd4',
+        irodori: { ...DEFAULTS.irodori, steps: 16 },
+      },
+      { up: true, key: null, voiceFile: true }
+    ).join('\n');
+    expect(withSteps).not.toContain('steps=');
+  });
 });
 
 describe('wavFile', () => {
@@ -1869,15 +1890,25 @@ describe('modelPresetLines', () => {
   test('should show active model metadata and list named presets', () => {
     const out = modelPresetLines({
       ...irodoriConfig,
-      irodori: { ...DEFAULTS.irodori, steps: 16, codecDecoder: 'w768-48k' },
+      irodori: { ...DEFAULTS.irodori, steps: 16 },
     }).join('\n');
-    expect(out).toContain('active: irodori-tts-mf, irodori, steps=16, decoder=w768-48k');
+    expect(out).toContain('active: irodori-tts-mf, irodori, steps=16');
     expect(out).toContain('drama-3-ja');
     expect(out).toContain('irodori-tts-40');
     expect(out).toContain('irodori-tts-16');
     expect(out).toContain('irodori-tts-mf');
     expect(out).toContain('irodori-tts-v5-pdd4');
     expect(out).toContain('irodori-tts-v5-pdd2');
+  });
+
+  test('should show a PDD decoder and hide steps a PDD model refuses', () => {
+    const out = modelPresetLines({
+      ...irodoriConfig,
+      model: 'irodori-tts-v5-pdd4',
+      irodori: { ...DEFAULTS.irodori, steps: 16, codecDecoder: 'w384-48k' },
+    }).join('\n');
+    expect(out).toContain('active: irodori-tts-v5-pdd4, irodori, decoder=w384-48k');
+    expect(out).not.toContain('steps=16');
   });
 });
 

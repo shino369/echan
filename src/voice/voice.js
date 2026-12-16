@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * voice.js on [--model M] [--device D] [--steps N] | off | status | stop | model [M] [--device D] [--steps N] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]
+ * voice.js on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]
  *
  * The engine (speech serve) runs only when the user turns it on;
  * the Stop hook never starts it. With style.tagger "local", `on` also starts
@@ -324,11 +324,13 @@ export function statusLines(config, facts) {
     path.basename(config.model),
     config.engine,
     ...(config.engine === 'irodori' &&
+    !isPddModel(config.model) &&
     typeof config.irodori?.steps === 'number' &&
     config.irodori.steps > 0
       ? [`steps=${config.irodori.steps}`]
       : []),
     ...(config.engine === 'irodori' &&
+    isPddModel(config.model) &&
     typeof config.irodori?.codecDecoder === 'string' &&
     config.irodori.codecDecoder
       ? [`decoder=${config.irodori.codecDecoder}`]
@@ -1182,11 +1184,13 @@ export function modelPresetLines(config) {
     path.basename(config.model),
     config.engine,
     ...(config.engine === 'irodori' &&
+    !isPddModel(config.model) &&
     typeof config.irodori?.steps === 'number' &&
     config.irodori.steps > 0
       ? [`steps=${config.irodori.steps}`]
       : []),
     ...(config.engine === 'irodori' &&
+    isPddModel(config.model) &&
     typeof config.irodori?.codecDecoder === 'string' &&
     config.irodori.codecDecoder
       ? [`decoder=${config.irodori.codecDecoder}`]

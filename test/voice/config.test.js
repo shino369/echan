@@ -136,7 +136,15 @@ describe('Irodori-TTS v5 PDD presets', () => {
     const typo = load({
       tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: 'w384' } },
     });
-    expect(typo.irodori.codecDecoder).toBeNull();
+    expect(typo.irodori.codecDecoder).toBe('w768-48k');
+
+    expect(
+      load({ tts: { model: 'irodori-tts-v5-pdd4', irodori: { steps: 16 } } }).irodori.steps
+    ).toBeNull();
+    expect(
+      load({ tts: { model: 'irodori-tts-v5', irodori: { codecDecoder: 'w384-48k' } } }).irodori
+        .codecDecoder
+    ).toBeNull();
   });
 
   test('should recognize PDD models by name', () => {
