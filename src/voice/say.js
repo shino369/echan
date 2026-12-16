@@ -675,8 +675,26 @@ export function speechRequestBody(voice, input, config, seed) {
     if (typeof irodori.speed === 'number' && Number.isFinite(irodori.speed) && irodori.speed > 0) {
       body.speed = irodori.speed;
     }
+    if (typeof irodori.codecDecoder === 'string' && irodori.codecDecoder) {
+      body.codec_decoder = irodori.codecDecoder;
+    }
   }
   return body;
+}
+
+/**
+ * The `error.message` of a failed speech.cpp response body, or '' when the body is not that JSON
+ * (or the response cannot be read).
+ * @param {Response} res
+ * @returns {Promise<string>}
+ */
+async function engineErrorDetail(res) {
+  try {
+    const body = JSON.parse(await res.text());
+    return typeof body?.error?.message === 'string' ? body.error.message : '';
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -706,7 +724,10 @@ export async function synthesize(
     signal: AbortSignal.timeout(timeoutMs),
     body: JSON.stringify(speechRequestBody(voice, input, config, seed)),
   });
-  if (!res.ok) throw new Error(`engine HTTP ${res.status}`);
+  if (!res.ok) {
+    const detail = await engineErrorDetail(res);
+    throw new Error(`engine HTTP ${res.status}${detail ? `: ${detail}` : ''}`);
+  }
   const fallbackRate = config?.engine === 'irodori' ? 48000 : 44100;
   return {
     pcm: Buffer.from(await res.arrayBuffer()),

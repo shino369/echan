@@ -326,6 +326,11 @@ export function statusLines(config, facts) {
     config.irodori.steps > 0
       ? [`steps=${config.irodori.steps}`]
       : []),
+    ...(config.engine === 'irodori' &&
+    typeof config.irodori?.codecDecoder === 'string' &&
+    config.irodori.codecDecoder
+      ? [`decoder=${config.irodori.codecDecoder}`]
+      : []),
     ...(config.device ? [config.device] : []),
   ].join(', ');
   return [
@@ -339,7 +344,7 @@ export const CANDIDATES = 6;
 
 /** `echan voice help`; docs/cli.md is generated from it (pnpm docs:cli). */
 export const VOICE_USAGE =
-  'usage: echan voice on [--model M] [--device D] [--steps N] | off | status | stop | model [M] [--device D] [--steps N] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]';
+  'usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]';
 
 /**
  * 16-bit mono PCM as a WAVE file.
@@ -380,6 +385,10 @@ export function candidateRequests(config) {
       config.irodori.steps > 0
         ? { steps: config.irodori.steps }
         : {};
+    const decoder =
+      typeof config.irodori?.codecDecoder === 'string' && config.irodori.codecDecoder
+        ? { codec_decoder: config.irodori.codecDecoder }
+        : {};
     const caption = irodoriVersion(config.model) === 5 ? 'voice_caption' : 'instructions';
     return Array.from({ length: CANDIDATES }, (_, i) => ({
       input: config.make.line,
@@ -388,6 +397,7 @@ export function candidateRequests(config) {
       seed: i + 1,
       response_format: 'pcm',
       ...steps,
+      ...decoder,
     }));
   }
   return Array.from({ length: CANDIDATES }, (_, i) => ({
@@ -601,7 +611,9 @@ export function applyVoiceConfig(dir, update, deps = {}) {
  *
  * @param {string[]} argv
  * @param {{ allowPositionalModel?: boolean }} [options]
- * @returns {{ model?: string, device?: string, steps?: number | null }}
+ * @returns {{
+ *   model?: string, device?: string, steps?: number | null, codecDecoder?: string | null
+ * }}
  */
 export function parseModelOptions(argv, options = {}) {
   /** @type {string | undefined} */
@@ -610,6 +622,8 @@ export function parseModelOptions(argv, options = {}) {
   let device;
   /** @type {number | null | undefined} */
   let steps;
+  /** @type {string | null | undefined} */
+  let codecDecoder;
 
   /**
    * @param {string | undefined} val
@@ -662,9 +676,16 @@ export function parseModelOptions(argv, options = {}) {
       i += 1;
     } else if (arg.startsWith('--steps=')) {
       steps = parseStepsValue(arg.slice('--steps='.length));
+    } else if (arg === '--codec-decoder') {
+      codecDecoder = parseCodecDecoderValue(
+        takeValue(i, '--codec-decoder', '--codec-decoder requires a decoder name or "default"')
+      );
+      i += 1;
+    } else if (arg.startsWith('--codec-decoder=')) {
+      codecDecoder = parseCodecDecoderValue(arg.slice('--codec-decoder='.length));
     } else if (arg.startsWith('-')) {
       throw new Error(
-        `unknown option: ${arg} (expected --model <name>, --device <name>, or --steps <N|default>)`
+        `unknown option: ${arg} (expected --model <name>, --device <name>, --steps <N|default>, or --codec-decoder <name|default>)`
       );
     } else if (options.allowPositionalModel && model === undefined) {
       model = checkValue(
@@ -679,7 +700,7 @@ export function parseModelOptions(argv, options = {}) {
   if (model !== undefined && !model.trim()) {
     throw new Error('--model requires a preset name, catalog name, or .gguf path');
   }
-  return { model, device, steps };
+  return { model, device, steps, codecDecoder };
 }
 
 /**
@@ -693,6 +714,24 @@ function parseStepsValue(raw) {
     throw new Error('--steps must be a positive integer or "default"');
   }
   return n;
+}
+
+/** speech.cpp's `codec_decoder` choices for `irodori-tts-v5-pdd4` / `-pdd2` (speech.cpp 0.19.0). */
+const CODEC_DECODERS = new Set(['original', 'w768-48k', 'w384-48k']);
+
+/**
+ * @param {string} raw
+ * @returns {string | null}
+ */
+function parseCodecDecoderValue(raw) {
+  if (raw === 'default' || raw === 'auto' || raw === 'null') return null;
+  const value = raw.trim();
+  if (!CODEC_DECODERS.has(value)) {
+    throw new Error(
+      `--codec-decoder must be one of ${[...CODEC_DECODERS].join(', ')}, or "default"`
+    );
+  }
+  return value;
 }
 
 /** Every built-in voice file: config.json drops these when the engine or voice changes. */
@@ -961,18 +1000,22 @@ export function voicePresetLines(config, deps = {}) {
 }
 
 /**
- * Merge a model preset (and optional `--device` / `--steps`) into `tts` in `<dataDir>/config.json`
+ * Merge a model preset (and optional `--device` / `--steps` / `--codec-decoder`) into `tts` in
+ * `<dataDir>/config.json`
  * without losing unrelated user settings. Built-in default `voiceFile` values are
  * cleared when switching engines so `loadConfig` picks the matching codec default.
  *
  * @param {string} _dir
- * @param {{ model?: string, device?: string, steps?: number | null }} update
+ * @param {{
+ *   model?: string, device?: string, steps?: number | null, codecDecoder?: string | null
+ * }} update
  * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'>, configFile?: string }} [deps]
  * @returns {{
  *   preset: string | null,
  *   model: string,
  *   engine: 'drama' | 'irodori',
  *   steps: number | null,
+ *   codecDecoder: string | null,
  *   device: string | null,
  *   customVoiceFile: string | null,
  * }}
@@ -984,6 +1027,7 @@ export function applyModelConfig(_dir, update, deps = {}) {
    *   model: string,
    *   engine: 'drama' | 'irodori',
    *   steps: number | null,
+   *   codecDecoder: string | null,
    *   device: string | null,
    *   customVoiceFile: string | null,
    * }} */
@@ -992,6 +1036,7 @@ export function applyModelConfig(_dir, update, deps = {}) {
     model: DEFAULTS.model,
     engine: 'drama',
     steps: null,
+    codecDecoder: null,
     device: null,
     customVoiceFile: null,
   };
@@ -1035,8 +1080,20 @@ export function applyModelConfig(_dir, update, deps = {}) {
             : next.irodori && Object.hasOwn(next.irodori, 'steps')
               ? next.irodori.steps
               : (resolved.steps ?? null);
+      const nextCodecDecoder =
+        update.codecDecoder !== undefined
+          ? update.codecDecoder
+          : update.model !== undefined
+            ? resolved.codecDecoder
+            : next.irodori && Object.hasOwn(next.irodori, 'codecDecoder')
+              ? next.irodori.codecDecoder
+              : resolved.codecDecoder;
 
-      if (update.steps !== undefined || update.model !== undefined) {
+      if (
+        update.steps !== undefined ||
+        update.model !== undefined ||
+        update.codecDecoder !== undefined
+      ) {
         const nextIrodori =
           next.irodori && typeof next.irodori === 'object' ? { ...next.irodori } : {};
         const savedModelPreset = Object.hasOwn(MODEL_PRESETS, resolved.model.toLowerCase())
@@ -1054,6 +1111,14 @@ export function applyModelConfig(_dir, update, deps = {}) {
         } else {
           delete nextIrodori.steps;
         }
+        if (effectiveEngine === 'irodori' && nextCodecDecoder) {
+          nextIrodori.codecDecoder = nextCodecDecoder;
+        } else if (effectiveEngine === 'irodori' && savedModelPreset?.codecDecoder) {
+          // Keep `null` so loadConfig does not re-apply the preset's decoder.
+          nextIrodori.codecDecoder = null;
+        } else {
+          delete nextIrodori.codecDecoder;
+        }
         if (Object.keys(nextIrodori).length > 0) next.irodori = nextIrodori;
         else delete next.irodori;
       }
@@ -1069,6 +1134,7 @@ export function applyModelConfig(_dir, update, deps = {}) {
         model: resolved.model,
         engine: effectiveEngine,
         steps: effectiveEngine === 'irodori' ? nextSteps : null,
+        codecDecoder: effectiveEngine === 'irodori' ? nextCodecDecoder : null,
         device: typeof next.device === 'string' ? next.device : null,
         customVoiceFile,
       };
@@ -1094,11 +1160,16 @@ export function modelPresetLines(config) {
     config.irodori.steps > 0
       ? [`steps=${config.irodori.steps}`]
       : []),
+    ...(config.engine === 'irodori' &&
+    typeof config.irodori?.codecDecoder === 'string' &&
+    config.irodori.codecDecoder
+      ? [`decoder=${config.irodori.codecDecoder}`]
+      : []),
     ...(config.device ? [`device=${config.device}`] : []),
   ].join(', ');
   const rows = Object.entries(MODEL_PRESETS)
     .filter(([key]) => key !== 'drama')
-    .map(([key, info]) => `  ${key.padEnd(18)} ${info.summary}`);
+    .map(([key, info]) => `  ${key.padEnd(20)} ${info.summary}`);
   return [
     `active: ${active}`,
     'presets (pass to `voice.js model <name>` or `voice.js on --model <name>`):',
@@ -1202,6 +1273,7 @@ function printModel(label, applied) {
     applied.preset ? `${applied.preset} (${applied.model})` : applied.model,
     applied.engine,
     ...(applied.steps ? [`steps=${applied.steps}`] : []),
+    ...(applied.codecDecoder ? [`decoder=${applied.codecDecoder}`] : []),
     ...(applied.device ? [`device=${applied.device}`] : []),
   ].join(', ');
   console.log(`${label}: ${meta}`);
@@ -1322,7 +1394,12 @@ async function main() {
   let config = loadConfig(configFile, { voiceDir: DIR });
   if (command === 'model') {
     const opts = parseModelOptions(rest, { allowPositionalModel: true });
-    if (opts.model === undefined && opts.device === undefined && opts.steps === undefined) {
+    if (
+      opts.model === undefined &&
+      opts.device === undefined &&
+      opts.steps === undefined &&
+      opts.codecDecoder === undefined
+    ) {
       console.log(modelPresetLines(config).join('\n'));
       return 0;
     }
@@ -1372,7 +1449,12 @@ async function main() {
     const opts = parseModelOptions(rest);
     let reloaded = false;
     let failed = false;
-    if (opts.model !== undefined || opts.device !== undefined || opts.steps !== undefined) {
+    if (
+      opts.model !== undefined ||
+      opts.device !== undefined ||
+      opts.steps !== undefined ||
+      opts.codecDecoder !== undefined
+    ) {
       const prev = config;
       const applied = applyModelConfig(DIR, opts, { configFile });
       config = loadConfig(configFile, { voiceDir: DIR });

@@ -151,6 +151,7 @@ describe('loadConfig', () => {
       model: 'irodori-tts',
       engine: 'irodori',
       steps: 40,
+      codecDecoder: null,
     });
     expect(resolveModelPreset('drama-3-ja').engine).toBe('drama');
 
@@ -1119,6 +1120,38 @@ describe('synthesize', () => {
     ).rejects.toThrow('engine HTTP 503');
   });
 
+  test('should put the engine error message in the HTTP error and ignore a non-JSON body', async () => {
+    const body = JSON.stringify({
+      error: {
+        message: 'Irodori-TTS-v5-Small-PDD-4step does not take the option steps; leave it out',
+        type: 'invalid_request_error',
+        param: 'steps',
+        code: 'unsupported_parameter',
+      },
+    });
+    const fetchDetailed = vi.fn(async () => ({
+      ok: false,
+      status: 400,
+      headers: new Headers(),
+      text: async () => body,
+    }));
+    await expect(
+      synthesize(8199, 'echan', 'テスト。', undefined, 5000, /** @type {any} */ (fetchDetailed))
+    ).rejects.toThrow(
+      'engine HTTP 400: Irodori-TTS-v5-Small-PDD-4step does not take the option steps; leave it out'
+    );
+
+    const fetchHtml = vi.fn(async () => ({
+      ok: false,
+      status: 502,
+      headers: new Headers(),
+      text: async () => '<html>bad gateway</html>',
+    }));
+    await expect(
+      synthesize(8199, 'echan', 'テスト。', undefined, 5000, /** @type {any} */ (fetchHtml))
+    ).rejects.toThrow('engine HTTP 502');
+  });
+
   test('should abort when the engine stalls past timeoutMs', async () => {
     const fetchHang = vi.fn(
       (_url, init) =>
@@ -1198,6 +1231,33 @@ describe('formatIrodoriInput on v5', () => {
       home: '/home/me',
     });
   const v5 = loadTts({ model: 'irodori-tts-v5' }).irodori;
+
+  test('should send codec_decoder and no steps for a PDD preset', () => {
+    const pdd = loadTts({ model: 'irodori-tts-v5-pdd4' });
+    expect(speechRequestBody('echan', 'ねえ、おじさん。', pdd, 42)).toEqual({
+      input: 'ねえ、おじさん。',
+      voice: 'echan',
+      response_format: 'pcm',
+      seed: 42,
+      codec_decoder: 'w768-48k',
+    });
+
+    const custom = loadTts({
+      model: 'irodori-tts-v5-pdd2',
+      irodori: { codecDecoder: 'w384-48k' },
+    });
+    expect(speechRequestBody('echan', 'ねえ、おじさん。', custom).codec_decoder).toBe('w384-48k');
+
+    const original = loadTts({
+      model: 'irodori-tts-v5-pdd4',
+      irodori: { codecDecoder: 'original' },
+    });
+    expect(speechRequestBody('echan', 'ねえ、おじさん。', original).codec_decoder).toBe('original');
+
+    expect(
+      speechRequestBody('echan', 'ねえ、おじさん。', loadTts({ model: 'irodori-tts-v5' }))
+    ).not.toHaveProperty('codec_decoder');
+  });
 
   test('should map each plugin tag to its v5 English tag', () => {
     expect(

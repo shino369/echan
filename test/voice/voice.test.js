@@ -637,6 +637,20 @@ describe('statusLines', () => {
     ).join('\n');
     expect(lines).toContain('engine: up (port 8199, irodori-tts-mf, irodori, steps=40, Vulkan0)');
   });
+
+  test('should show the codec decoder of a PDD model', () => {
+    const lines = statusLines(
+      {
+        ...irodoriConfig,
+        model: 'irodori-tts-v5-pdd4',
+        irodori: { ...DEFAULTS.irodori, codecDecoder: 'w768-48k' },
+      },
+      { up: true, key: null, voiceFile: true }
+    ).join('\n');
+    expect(lines).toContain(
+      'engine: up (port 8199, irodori-tts-v5-pdd4, irodori, decoder=w768-48k)'
+    );
+  });
 });
 
 describe('wavFile', () => {
@@ -699,6 +713,22 @@ describe('candidateRequests', () => {
       steps: 40,
     });
     expect(out[0]).not.toHaveProperty('instructions');
+  });
+
+  test('should pass the codec decoder to candidate requests for a PDD model', () => {
+    const out = candidateRequests({
+      ...irodoriConfig,
+      model: 'irodori-tts-v5-pdd4',
+      irodori: { ...DEFAULTS.irodori, codecDecoder: 'w768-48k' },
+    });
+    expect(out[0]).toEqual({
+      input: irodoriConfig.make.line,
+      voice_caption: irodoriConfig.make.caption,
+      voice: 'none',
+      seed: 1,
+      response_format: 'pcm',
+      codec_decoder: 'w768-48k',
+    });
   });
 });
 
@@ -944,27 +974,49 @@ describe('parseModelOptions', () => {
   test('should parse --model, --device, and --steps in both space and equals forms', () => {
     expect(
       parseModelOptions(['--model', 'irodori-tts-40', '--device=Vulkan0', '--steps', '16'])
-    ).toEqual({ model: 'irodori-tts-40', device: 'Vulkan0', steps: 16 });
+    ).toEqual({
+      model: 'irodori-tts-40',
+      device: 'Vulkan0',
+      steps: 16,
+      codecDecoder: undefined,
+    });
     expect(parseModelOptions(['--model=drama-3-ja', '--steps=default'])).toEqual({
       model: 'drama-3-ja',
       device: undefined,
       steps: null,
+      codecDecoder: undefined,
     });
     expect(parseModelOptions(['irodori-tts-mf'], { allowPositionalModel: true })).toEqual({
       model: 'irodori-tts-mf',
       device: undefined,
       steps: undefined,
+      codecDecoder: undefined,
     });
     expect(parseModelOptions(['--model= irodori-tts-40 ', '--device= Vulkan0 '])).toEqual({
       model: 'irodori-tts-40',
       device: 'Vulkan0',
       steps: undefined,
+      codecDecoder: undefined,
     });
     expect(parseModelOptions([' irodori-tts-mf '], { allowPositionalModel: true })).toEqual({
       model: 'irodori-tts-mf',
       device: undefined,
       steps: undefined,
+      codecDecoder: undefined,
     });
+  });
+
+  test('should parse --codec-decoder in space and equals forms, with default clearing it', () => {
+    expect(parseModelOptions(['--codec-decoder', 'w384-48k'])).toEqual({
+      model: undefined,
+      device: undefined,
+      steps: undefined,
+      codecDecoder: 'w384-48k',
+    });
+    expect(parseModelOptions(['--codec-decoder=original']).codecDecoder).toBe('original');
+    expect(parseModelOptions(['--codec-decoder= w768-48k ']).codecDecoder).toBe('w768-48k');
+    expect(parseModelOptions(['--codec-decoder', 'default']).codecDecoder).toBeNull();
+    expect(parseModelOptions(['--codec-decoder=null']).codecDecoder).toBeNull();
   });
 
   test('should reject unknown flags, unexpected args, missing flag values, or bad --steps', () => {
@@ -990,6 +1042,14 @@ describe('parseModelOptions', () => {
     expect(() => parseModelOptions(['--steps'])).toThrow(/--steps requires/);
     expect(() => parseModelOptions(['--steps', '0'])).toThrow(/positive integer/);
     expect(() => parseModelOptions(['--steps=abc'])).toThrow(/positive integer/);
+    expect(() => parseModelOptions(['--codec-decoder'])).toThrow(/--codec-decoder requires/);
+    expect(() => parseModelOptions(['--codec-decoder', 'turbo'])).toThrow(
+      /--codec-decoder must be/
+    );
+    expect(() => parseModelOptions(['--codec-decoder=turbo'])).toThrow(/--codec-decoder must be/);
+    expect(() => parseModelOptions(['--codec-decoder=a\u0001b'])).toThrow(
+      /--codec-decoder must be/
+    );
   });
 });
 
@@ -1536,6 +1596,7 @@ describe('applyModelConfig', () => {
       model: 'irodori-tts',
       engine: 'irodori',
       steps: 40,
+      codecDecoder: null,
       device: 'Vulkan0',
       customVoiceFile: null,
     });
@@ -1577,6 +1638,7 @@ describe('applyModelConfig', () => {
       model: DEFAULTS.model,
       engine: 'drama',
       steps: null,
+      codecDecoder: null,
       device: null,
       customVoiceFile: 'voices/mycustom.voice.gguf',
     });
@@ -1613,6 +1675,7 @@ describe('applyModelConfig', () => {
       model: '~/Models/custom-tts.gguf',
       engine: 'irodori',
       steps: 16,
+      codecDecoder: null,
       device: null,
       customVoiceFile: null,
     });
@@ -1656,18 +1719,101 @@ describe('applyModelConfig', () => {
     expect(res.steps).toBe(16);
     expect(res.device).toBe('Vulkan0');
   });
+
+  test('should switch to a PDD preset with its decoder, no steps, and clear the decoder back off PDD', () => {
+    let written = JSON.stringify({
+      tts: { model: 'irodori-tts-v5', irodori: { steps: 40 } },
+    });
+    const files = /** @type {any} */ ({
+      readFileSync: vi.fn(() => written),
+      writeFileSync: vi.fn((_p, data) => {
+        written = String(data);
+      }),
+    });
+    const pdd = applyModelConfig(
+      '/plug',
+      { model: 'irodori-tts-v5-pdd4' },
+      { fs: files, configFile: '/data/config.json' }
+    );
+    expect(pdd).toEqual({
+      preset: 'irodori-tts-v5-pdd4',
+      model: 'irodori-tts-v5-pdd4',
+      engine: 'irodori',
+      steps: null,
+      codecDecoder: 'w768-48k',
+      device: null,
+      customVoiceFile: null,
+    });
+    expect(JSON.parse(written)).toEqual({
+      tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: 'w768-48k' } },
+    });
+    const loadedPdd = loadConfig('/data/config.json', {
+      voiceDir: '/plug',
+      read: () => written,
+      home: '/home/me',
+    });
+    expect(loadedPdd.irodori.steps).toBeNull();
+    expect(loadedPdd.irodori.codecDecoder).toBe('w768-48k');
+
+    const back = applyModelConfig(
+      '/plug',
+      { model: 'irodori-tts-v5' },
+      { fs: files, configFile: '/data/config.json' }
+    );
+    expect(back.codecDecoder).toBeNull();
+    expect(JSON.parse(written)).toEqual({
+      tts: { model: 'irodori-tts-v5', irodori: { steps: 40 } },
+    });
+  });
+
+  test('should apply --codec-decoder to a PDD model and persist null for --codec-decoder default', () => {
+    let written = JSON.stringify({
+      tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: 'w768-48k' } },
+    });
+    const files = /** @type {any} */ ({
+      readFileSync: vi.fn(() => written),
+      writeFileSync: vi.fn((_p, data) => {
+        written = String(data);
+      }),
+    });
+    const w384 = applyModelConfig(
+      '/plug',
+      { codecDecoder: 'w384-48k' },
+      { fs: files, configFile: '/data/config.json' }
+    );
+    expect(w384.codecDecoder).toBe('w384-48k');
+    expect(JSON.parse(written)).toEqual({
+      tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: 'w384-48k' } },
+    });
+
+    const cleared = applyModelConfig(
+      '/plug',
+      { codecDecoder: null },
+      { fs: files, configFile: '/data/config.json' }
+    );
+    expect(cleared.codecDecoder).toBeNull();
+    expect(JSON.parse(written)).toEqual({
+      tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: null } },
+    });
+    expect(
+      loadConfig('/data/config.json', { voiceDir: '/plug', read: () => written, home: '/home/me' })
+        .irodori.codecDecoder
+    ).toBeNull();
+  });
 });
 
 describe('modelPresetLines', () => {
   test('should show active model metadata and list named presets', () => {
     const out = modelPresetLines({
       ...irodoriConfig,
-      irodori: { ...DEFAULTS.irodori, steps: 16 },
+      irodori: { ...DEFAULTS.irodori, steps: 16, codecDecoder: 'w768-48k' },
     }).join('\n');
-    expect(out).toContain('active: irodori-tts-mf, irodori, steps=16');
+    expect(out).toContain('active: irodori-tts-mf, irodori, steps=16, decoder=w768-48k');
     expect(out).toContain('drama-3-ja');
     expect(out).toContain('irodori-tts-40');
     expect(out).toContain('irodori-tts-16');
     expect(out).toContain('irodori-tts-mf');
+    expect(out).toContain('irodori-tts-v5-pdd4');
+    expect(out).toContain('irodori-tts-v5-pdd2');
   });
 });

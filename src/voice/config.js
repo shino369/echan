@@ -99,48 +99,72 @@ export const MODEL_PRESETS = Object.freeze({
     model: '~/Models/drama-3-japanese/Drama-35B-A3B-Japanese-v3-Q4_K.gguf',
     engine: /** @type {'drama'} */ ('drama'),
     steps: /** @type {number | null} */ (null),
+    codecDecoder: /** @type {string | null} */ (null),
     summary: 'Drama-3-Japanese Q4_K (~22 GB VRAM, most expressive)',
   },
   drama: {
     model: '~/Models/drama-3-japanese/Drama-35B-A3B-Japanese-v3-Q4_K.gguf',
     engine: /** @type {'drama'} */ ('drama'),
     steps: /** @type {number | null} */ (null),
+    codecDecoder: /** @type {string | null} */ (null),
     summary: 'Alias for drama-3-ja',
   },
   'irodori-tts-mf': {
     model: 'irodori-tts-mf',
     engine: /** @type {'irodori'} */ ('irodori'),
     steps: /** @type {number | null} */ (null),
+    codecDecoder: /** @type {string | null} */ (null),
     summary: 'Irodori-TTS v4.1 Small MF (4 steps, fastest, ~2 GB VRAM)',
   },
   'irodori-tts-16': {
     model: 'irodori-tts',
     engine: /** @type {'irodori'} */ ('irodori'),
     steps: /** @type {number | null} */ (16),
+    codecDecoder: /** @type {string | null} */ (null),
     summary: 'Irodori-TTS v4.1 Small RF (16 steps, fast/quality balance, ~2 GB VRAM)',
   },
   'irodori-tts-40': {
     model: 'irodori-tts',
     engine: /** @type {'irodori'} */ ('irodori'),
     steps: /** @type {number | null} */ (40),
+    codecDecoder: /** @type {string | null} */ (null),
     summary: 'Irodori-TTS v4.1 Small RF (40 steps, highest Small quality, ~2 GB VRAM)',
   },
   'irodori-tts-v5': {
     model: 'irodori-tts-v5',
     engine: /** @type {'irodori'} */ ('irodori'),
     steps: /** @type {number | null} */ (40),
+    codecDecoder: /** @type {string | null} */ (null),
     summary: 'Irodori-TTS v5 Small (40 steps, recommended v5 preset, ~1.8 GiB; speech.cpp 0.15.0+)',
   },
   'irodori-tts-v5-16': {
     model: 'irodori-tts-v5',
     engine: /** @type {'irodori'} */ ('irodori'),
     steps: /** @type {number | null} */ (16),
+    codecDecoder: /** @type {string | null} */ (null),
     summary: 'Irodori-TTS v5 Small (16 steps, faster first audio, ~1.8 GiB; speech.cpp 0.15.0+)',
+  },
+  'irodori-tts-v5-pdd4': {
+    model: 'irodori-tts-v5-pdd4',
+    engine: /** @type {'irodori'} */ ('irodori'),
+    steps: /** @type {number | null} */ (null),
+    codecDecoder: /** @type {string | null} */ ('w768-48k'),
+    summary:
+      'Irodori-TTS v5 PDD 4-step (DeNA distill, w768-48k decoder, ~1.8 GiB; speech.cpp 0.19.0+)',
+  },
+  'irodori-tts-v5-pdd2': {
+    model: 'irodori-tts-v5-pdd2',
+    engine: /** @type {'irodori'} */ ('irodori'),
+    steps: /** @type {number | null} */ (null),
+    codecDecoder: /** @type {string | null} */ ('w768-48k'),
+    summary:
+      'Irodori-TTS v5 PDD 2-step (DeNA distill, w768-48k decoder, short texts, ~1.8 GiB; 0.19.0+)',
   },
   'irodori-tts-large': {
     model: 'irodori-tts-large',
     engine: /** @type {'irodori'} */ ('irodori'),
     steps: /** @type {number | null} */ (null),
+    codecDecoder: /** @type {string | null} */ (null),
     summary: 'Irodori-TTS v4 Large Q8_0 (~3.9 GB VRAM)',
   },
 });
@@ -150,7 +174,10 @@ export const MODEL_PRESETS = Object.freeze({
  * through a raw catalog name / `.gguf` file path.
  *
  * @param {string} name
- * @returns {{ preset: string | null, model: string, engine: 'drama' | 'irodori', steps: number | null }}
+ * @returns {{
+ *   preset: string | null, model: string, engine: 'drama' | 'irodori', steps: number | null,
+ *   codecDecoder: string | null
+ * }}
  */
 export function resolveModelPreset(name) {
   const trimmed = name.trim();
@@ -158,13 +185,20 @@ export function resolveModelPreset(name) {
   const key = trimmed.toLowerCase();
   if (Object.hasOwn(MODEL_PRESETS, key)) {
     const p = MODEL_PRESETS[/** @type {keyof typeof MODEL_PRESETS} */ (key)];
-    return { preset: key, model: p.model, engine: p.engine, steps: p.steps };
+    return {
+      preset: key,
+      model: p.model,
+      engine: p.engine,
+      steps: p.steps,
+      codecDecoder: p.codecDecoder,
+    };
   }
   return {
     preset: null,
     model: trimmed,
     engine: detectEngine(trimmed),
     steps: null,
+    codecDecoder: null,
   };
 }
 
@@ -175,6 +209,11 @@ export const IRODORI_DEFAULTS = {
   steps: /** @type {number | null} */ (null),
   /** Optional speaking rate multiplier (`null` uses the model default 1.0; valid 0.25–4.0). */
   speed: /** @type {number | null} */ (null),
+  /**
+   * Optional speech.cpp `codec_decoder` for `irodori-tts-v5-pdd4` / `-pdd2`: `original`,
+   * `w768-48k`, or `w384-48k`. `null` omits the option (speech.cpp's default `original`).
+   */
+  codecDecoder: /** @type {string | null} */ (null),
   /** Map Drama `[tag]` names to Irodori inline emoji; unmapped tags are stripped so Irodori never reads them aloud. */
   tagEmoji: /** @type {Record<string, string>} */ ({
     '[甘えるように]': '😊',
@@ -404,6 +443,7 @@ export function loadConfig(configFile, options = {}) {
     ...(presetMatch?.steps !== null && presetMatch?.steps !== undefined
       ? { steps: presetMatch.steps }
       : {}),
+    ...(presetMatch?.codecDecoder ? { codecDecoder: presetMatch.codecDecoder } : {}),
     ...(user.irodori ?? {}),
     tagEmoji: {
       ...IRODORI_DEFAULTS.tagEmoji,
