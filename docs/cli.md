@@ -44,6 +44,7 @@ copied out of it, such as the kyoten plugin)
   bubble on|off                   Show or hide the speech bubble (also controls bubble fallback)
   progress on|off                 Speak or show mid-task progress notes on PostToolUse
   avatar on|off                   Show E-chan on the desktop (starts the app), or quit her
+  model [name]                    List installed models, or switch the avatar model (reloads the app)
   daemon status|stop              The background process that speaks: show it, or stop it
   off                             Turn everything off: avatar, voice, engine, and daemon
 
@@ -59,10 +60,12 @@ Setup
   fetch [--file <archive>] [--force]
                                   Install the E-chan model release (personal-use terms in LICENSE),
                                   checked against the SHA-256 pinned in assets.json
-  pack-model --version <v> [--out <dir>]
-                                  Maintainer: pack the imported model as a release asset and pin it
-  import <viewer.html | folder | model3.json> [--model3 <model3.json>] [--out <dir>] [--force]
-      Extract a live2d-from-image viewer or convert a Live2D Cubism model into the model folder
+  pack-model --version <v> [--model <name>] [--out <dir>]
+                                  Maintainer: pack the active model (or --model <name>) as a release
+                                  asset and pin it
+  import <viewer.html | folder | model3.json> [--model3 <model3.json>] [--name <name>] [--out <dir>] [--force]
+      Convert into <data>/models/<name> (derived from the source unless --name), select it, and
+      reload a running app; --out <dir> writes directly to a folder without changing the selection
 
 Exit codes: 0 done, 1 refused or failed (with a Fix line), 2 usage error, 3 app not running.
 ```

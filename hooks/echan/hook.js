@@ -219,6 +219,16 @@ function ownFile(file) {
   }
 }
 
+/** A regular file as its real path (user data such as a model's motions.json); else null. @param {string} file */
+function userFile(file) {
+  try {
+    const real = realpathSync(file);
+    return statSync(real).isFile() ? real : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A file of the echan clone: the clone this hook sits in, else the clone `echan setup` recorded
  * in <data>/install.json (the kyoten plugin copy). Only files owned by this user and writable by
@@ -295,11 +305,40 @@ export function reminder(motions, cli) {
   ].join(' ');
 }
 
+/** The model name in config.json when it is a safe folder name, else `echan`. @param {string} dir */
+function configuredModelName(dir) {
+  try {
+    const data = JSON.parse(readFileSync(path.join(dir, 'config.json'), 'utf8'));
+    const name = isObject(data) ? data.model : undefined;
+    if (
+      typeof name === 'string' &&
+      name.length > 0 &&
+      name.length <= 80 &&
+      name === name.trim() &&
+      name !== '.' &&
+      name !== '..' &&
+      !name.startsWith('.') &&
+      !name.endsWith('.') &&
+      !/[\\/<>:"|?*]/.test(name) &&
+      !Array.from(name).some((ch) => ch.charCodeAt(0) < 0x20)
+    )
+      return name;
+  } catch {
+    // missing or not JSON: the built-in model
+  }
+  return 'echan';
+}
+
 /** The motion set she plays: the model's own, else the clone's; null when neither reads. @param {string} hookDir @param {string} dir @param {NodeJS.ProcessEnv} env */
 function motionSet(hookDir, dir, env) {
-  const model = env.ECHAN_MODEL ? path.resolve(env.ECHAN_MODEL) : path.join(dir, 'model');
+  const name = configuredModelName(dir);
+  const model = env.ECHAN_MODEL
+    ? path.resolve(env.ECHAN_MODEL)
+    : name === 'echan'
+      ? path.join(dir, 'model')
+      : path.join(dir, 'models', name);
   for (const file of [
-    ownFile(path.join(model, 'motions.json')),
+    userFile(path.join(model, 'motions.json')),
     cloneFile(hookDir, dir, 'motions.json'),
   ]) {
     if (!file) continue;

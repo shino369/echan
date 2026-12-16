@@ -269,6 +269,45 @@ describe('echan setup', () => {
     expect(await main(['setup'], t.deps)).toBe(1);
   });
 
+  it('checks the active library model folder for the avatar model', async () => {
+    const root = fresh();
+    const configFile = path.join(root, 'data', 'config.json');
+    const modelPath = path.join(root, 'data', 'models', 'mine');
+    mkdirSync(modelPath, { recursive: true });
+    writeFileSync(path.join(modelPath, 'rig.p2lrt'), '');
+    writeFileSync(configFile, JSON.stringify({ model: 'mine' }));
+    const electron = fakeElectron(root);
+    const t = io({
+      root,
+      settingsFile: configFile,
+      env: { ECHAN_HOME: path.join(root, 'data') },
+      setupOptions: { has: () => true, resolve: () => electron, nodeVersion: '24.1.0' },
+    });
+    expect(await main(['setup'], t.deps)).toBe(0);
+    expect(t.out).toContain(`✓ avatar model: ${modelPath}`);
+  });
+
+  it('flags an invalid model name in config.json even when the built-in model exists', async () => {
+    const root = fresh();
+    const data = path.join(root, 'data');
+    const configFile = path.join(data, 'config.json');
+    mkdirSync(path.join(data, 'model'), { recursive: true });
+    mkdirSync(path.join(data, 'models'), { recursive: true });
+    writeFileSync(path.join(data, 'model', 'rig.p2lrt'), '');
+    writeFileSync(configFile, JSON.stringify({ model: '../x' }));
+    const electron = fakeElectron(root);
+    const t = io({
+      root,
+      settingsFile: configFile,
+      env: { ECHAN_HOME: data },
+      setupOptions: { has: () => true, resolve: () => electron, nodeVersion: '24.1.0' },
+    });
+    expect(await main(['setup'], t.deps)).toBe(0);
+    const line = t.out.find((l) => l.startsWith('✗ avatar model:'));
+    expect(line).toContain('invalid model name in config.json: "../x"');
+    expect(line).toContain('  Fix: echan model <name> (lists installed models)');
+  });
+
   it.skipIf(process.platform === 'win32')(
     'drops group and other write bits from the files hooks run (umask 0002)',
     async () => {

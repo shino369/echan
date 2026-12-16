@@ -14,7 +14,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { migrateLegacyConfigSafely, updateTtsConfig } from '../shared/config.js';
 import { isObject } from '../shared/motions.js';
-import { settingsPath, statePath } from '../shared/paths.js';
+import { modelsDir, settingsPath, statePath } from '../shared/paths.js';
 import {
   DEFAULTS,
   MODEL_PRESETS,
@@ -540,6 +540,16 @@ export function importArgs(
 }
 
 /**
+ * Where `voice import` writes the voice file: `--out`, else `<name>.voice.gguf` in the user's
+ * models folder (`<dataDir>/models/`), next to imported models.
+ * @param {{ name: string, out?: string }} parsed
+ * @param {string} [userVoicesDir]
+ */
+export function importOutPath(parsed, userVoicesDir = modelsDir()) {
+  return path.resolve(parsed.out ?? path.join(userVoicesDir, `${parsed.name}.voice.gguf`));
+}
+
+/**
  * Merge `{ voice, voiceFile }` into `tts` in `<dataDir>/config.json` without losing existing
  * settings. Paths inside `dir` (`src/voice/`) are saved as relative POSIX paths.
  *
@@ -690,13 +700,17 @@ function updateVoiceTts(configPath, updater, files) {
 
 /**
  * Write a voice to `tts` in `<dataDir>/config.json` (`voice.js voice <name>`): a preset, or an own
- * voice whose file is `voices/<name>.voice.gguf`. A preset drops a built-in or voices/ `voiceFile`
- * so loadConfig picks the preset's file for the engine; a custom `voiceFile` elsewhere is kept (it
+ * voice whose file is `voices/<name>.voice.gguf` or `<name>.voice.gguf` in the models folder
+ * (`userVoicesDir`). A preset drops a built-in, voices/, or models-folder `voiceFile` so
+ * loadConfig picks the preset's file for the engine; a custom `voiceFile` elsewhere is kept (it
  * still wins) and reported.
  *
  * @param {string} dir
  * @param {string} name
- * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> & Partial<Pick<typeof fs, 'existsSync'>>, configFile?: string }} [deps]
+ * @param {{
+ *   fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> & Partial<Pick<typeof fs, 'existsSync'>>,
+ *   configFile?: string, userVoicesDir?: string
+ * }} [deps]
  * @returns {{ voice: string, customVoiceFile: string | null }}
  */
 export function applyVoicePreset(dir, name, deps = {}) {
@@ -705,20 +719,38 @@ export function applyVoicePreset(dir, name, deps = {}) {
   const voice = name.trim().toLowerCase();
   if (!Object.hasOwn(VOICE_PRESETS, voice)) {
     const own = name.trim();
-    const file = `voices/${own}.voice.gguf`;
-    if (
-      OWN_VOICE_NAME.test(own) &&
-      (files?.existsSync ?? fs.existsSync)(path.join(dir, 'voices', `${own}.voice.gguf`))
-    ) {
-      updateVoiceTts(configPath, (cur) => ({ ...cur, voice: own, voiceFile: file }), files);
-      return { voice: own, customVoiceFile: null };
+    const exists = files?.existsSync ?? fs.existsSync;
+    if (OWN_VOICE_NAME.test(own)) {
+      if (exists(path.join(dir, 'voices', `${own}.voice.gguf`))) {
+        updateVoiceTts(
+          configPath,
+          (cur) => ({ ...cur, voice: own, voiceFile: `voices/${own}.voice.gguf` }),
+          files
+        );
+        return { voice: own, customVoiceFile: null };
+      }
+      const library = path.join(deps.userVoicesDir ?? modelsDir(), `${own}.voice.gguf`);
+      if (exists(library)) {
+        updateVoiceTts(
+          configPath,
+          (cur) => ({ ...cur, voice: own, voiceFile: library.replaceAll('\\', '/') }),
+          files
+        );
+        return { voice: own, customVoiceFile: null };
+      }
     }
     throw new Error(
-      `unknown voice "${name}" (presets: ${Object.keys(VOICE_PRESETS).join(', ')}, or a file in voices/); for a voice of your own, run voice.js import or voice.js make`
+      `unknown voice "${name}" (presets: ${Object.keys(VOICE_PRESETS).join(', ')}, or a file in voices/ or the models folder); for a voice of your own, run voice.js import or voice.js make`
     );
   }
   /** @type {string | null} */
   let customVoiceFile = null;
+  const userVoicesDir = path.resolve(deps.userVoicesDir ?? modelsDir());
+  /** @param {string} existing @returns {boolean} */
+  const ownVoiceFile = (existing) =>
+    DEFAULT_VOICE_FILES.has(existing) ||
+    /^voices\/[^/]+$/.test(existing) ||
+    path.dirname(path.resolve(dir, existing)) === userVoicesDir;
   updateVoiceTts(
     configPath,
     (cur) => {
@@ -726,8 +758,7 @@ export function applyVoicePreset(dir, name, deps = {}) {
       const next = { ...cur, voice };
       const existing =
         typeof next.voiceFile === 'string' ? next.voiceFile.replaceAll('\\', '/') : null;
-      if (existing && (DEFAULT_VOICE_FILES.has(existing) || /^voices\/[^/]+$/.test(existing)))
-        delete next.voiceFile;
+      if (existing && ownVoiceFile(existing)) delete next.voiceFile;
       else if (existing) customVoiceFile = existing;
       return next;
     },
@@ -1296,8 +1327,7 @@ async function main() {
       console.error(`audio file not found: ${audioPath}`);
       return 1;
     }
-    const voicesDir = path.dirname(config.voiceFile);
-    const outPath = path.resolve(parsed.out ?? path.join(voicesDir, `${parsed.name}.voice.gguf`));
+    const outPath = importOutPath(parsed);
     const { wavPath, cleanup } = ensureWav(audioPath, config.engine === 'irodori' ? 48000 : 44100);
     try {
       let transcript = '';

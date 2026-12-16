@@ -32,6 +32,7 @@ async function serve(handlers, socketPath = socketIn(), token) {
       snapshot: async () => Buffer.from('PNG'),
       command: async (body) => ({ ok: true, echo: body }),
       chunk: async (body) => ({ ok: true, chunk: body }),
+      model: async (body) => ({ ok: true, model: body }),
       quit: async () => ({ ok: true, quitting: true }),
       audio: async (stream, query) => {
         let n = 0;
@@ -91,6 +92,13 @@ describe('control server and client', () => {
       json: { text: 'a' },
     });
     expect(chunk.json.chunk).toEqual({ text: 'a' });
+    const model = await request({
+      socketPath,
+      method: 'POST',
+      path: '/v1/model',
+      json: { name: 'kaguya' },
+    });
+    expect(model).toEqual({ status: 200, json: { ok: true, model: { name: 'kaguya' } } });
     const quit = await request({ socketPath, method: 'POST', path: '/v1/quit', json: {} });
     expect(quit.json).toEqual({ ok: true, quitting: true });
   });

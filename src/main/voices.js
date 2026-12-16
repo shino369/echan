@@ -117,6 +117,7 @@ const listVoiceFiles = (dir) => {
 /**
  * @param {{ config: ActiveConfig, catalog: unknown, voiceDir: string,
  *   exists: (file: string) => boolean, voiceFiles?: () => string[],
+ *   userVoicesDir?: string, userVoiceFiles?: () => string[],
  *   codecOf?: (file: string) => string | null }} options
  * @returns {{ models: Choice[], voices: Choice[] }}
  */
@@ -126,6 +127,8 @@ export function voiceChoices({
   voiceDir,
   exists,
   voiceFiles = () => listVoiceFiles(path.join(voiceDir, 'voices')),
+  userVoicesDir,
+  userVoiceFiles = () => (userVoicesDir ? listVoiceFiles(userVoicesDir) : []),
   codecOf = voiceCodec,
 }) {
   const fetched = fetchedModels(catalog);
@@ -167,6 +170,21 @@ export function voiceChoices({
       summary: `your voice (voices/${file})`,
       active: normPath(full) === active,
     });
+  }
+  // Imported voices live in the models folder (`<dataDir>/models/<name>.voice.gguf`).
+  if (userVoicesDir) {
+    for (const file of userVoiceFiles().sort()) {
+      if (!file.endsWith('.voice.gguf')) continue;
+      const name = file.slice(0, -'.voice.gguf'.length);
+      if (!OWN_VOICE_NAME.test(name) || voices.some((v) => v.name === name)) continue;
+      const full = path.resolve(userVoicesDir, file);
+      if (codecOf(full) !== engine) continue;
+      voices.push({
+        name,
+        summary: `your voice (models/${file})`,
+        active: normPath(full) === active,
+      });
+    }
   }
   return { models, voices };
 }

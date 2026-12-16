@@ -1,0 +1,228 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { main } from '../cli/echan.js';
+import { NotRunningError } from '../src/shared/client.js';
+import { MODEL_RIG_FILES, modelDirFor } from '../src/shared/models.js';
+import { modelsDir } from '../src/shared/paths.js';
+import { captureIo, fresh } from './support.js';
+
+/** Writes the files of a runnable model folder. */
+function makeModel(/** @type {string} */ dir) {
+  mkdirSync(dir, { recursive: true });
+  for (const file of MODEL_RIG_FILES) writeFileSync(path.join(dir, file), 'x');
+}
+
+/** @param {Record<string, unknown>} [over] */
+function io(over = {}) {
+  const dir = fresh();
+  const ctx = { env: { ECHAN_HOME: dir } };
+  const configFile = path.join(dir, 'config.json');
+  // The running app saves the model it loaded, like the real /v1/model handler does.
+  const request = vi.fn(async (/** @type {any} */ o) => {
+    if (o.path === '/v1/model') {
+      const prev = existsSync(configFile) ? JSON.parse(readFileSync(configFile, 'utf8')) : {};
+      writeFileSync(configFile, JSON.stringify({ ...prev, model: o.json.name }));
+    }
+    return { status: 200, json: { ok: true } };
+  });
+  const t = captureIo({ env: { ECHAN_HOME: dir }, settingsFile: configFile, request, ...over });
+  return {
+    ...t,
+    dir,
+    ctx,
+    configFile,
+    models: modelsDir(ctx),
+    request,
+    json: () => JSON.parse(readFileSync(configFile, 'utf8')),
+  };
+}
+
+describe('echan model', () => {
+  it('lists installed models, marking the active one and the folder', async () => {
+    const t = io();
+    makeModel(modelDirFor('echan', t.ctx));
+    makeModel(path.join(t.models, 'alpha'));
+    makeModel(path.join(t.models, 'kaguya'));
+    writeFileSync(t.configFile, JSON.stringify({ model: 'alpha' }));
+    expect(await main(['model'], t.deps)).toBe(0);
+    expect(t.out).toEqual([
+      `active: alpha (${path.join(t.models, 'alpha')})`,
+      '  echan  built-in E-chan model',
+      '* alpha  models/alpha',
+      '  kaguya  models/kaguya',
+      `models folder: ${t.models}`,
+    ]);
+    expect(t.request).not.toHaveBeenCalled();
+  });
+
+  it('shows ECHAN_MODEL as the active override and defaults to echan', async () => {
+    const t = io();
+    expect(await main(['model'], t.deps)).toBe(0);
+    expect(t.out[0]).toBe('active: echan (not installed)');
+    const dir = fresh();
+    makeModel(path.join(dir, 'models', 'mine'));
+    const t2 = io({ env: { ECHAN_HOME: dir, ECHAN_MODEL: path.join(dir, 'elsewhere') } });
+    expect(await main(['model'], t2.deps)).toBe(0);
+    expect(t2.out[0]).toBe(`active: ${path.join(dir, 'elsewhere')} (ECHAN_MODEL override)`);
+    expect(t2.out).toContain('  mine  models/mine');
+  });
+
+  it('switches the model in config.json and asks a running app to reload', async () => {
+    const t = io();
+    makeModel(path.join(t.models, 'kaguya'));
+    writeFileSync(t.configFile, JSON.stringify({ avatar: true, tts: { voice: 'echan' } }));
+    expect(await main(['model', 'kaguya'], t.deps)).toBe(0);
+    expect(t.json()).toEqual({
+      avatar: true,
+      tts: { voice: 'echan' },
+      model: 'kaguya',
+    });
+    expect(t.request).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/v1/model', method: 'POST', json: { name: 'kaguya' } })
+    );
+    expect(t.out).toEqual([`model: kaguya (${path.join(t.models, 'kaguya')})`]);
+  });
+
+  it('saves the choice when the app is down, and reports a refused reload', async () => {
+    const down = io({ request: vi.fn(async () => Promise.reject(new NotRunningError('down'))) });
+    makeModel(path.join(down.models, 'alpha'));
+    expect(await main(['model', 'alpha'], down.deps)).toBe(0);
+    expect(down.json().model).toBe('alpha');
+    expect(down.out[0]).toBe(`model: alpha (${path.join(down.models, 'alpha')})`);
+
+    const refused = io({
+      request: vi.fn(async () => ({ status: 500, json: { error: 'load failed', fix: 'retry' } })),
+    });
+    makeModel(path.join(refused.models, 'alpha'));
+    expect(await main(['model', 'alpha'], refused.deps)).toBe(1);
+    expect(refused.err).toEqual(['Error: load failed\nFix: retry']);
+    expect(existsSync(refused.configFile)).toBe(false);
+    expect(refused.out).toEqual([]);
+  });
+
+  it('refuses invalid, missing, and overlong model selections without changes', async () => {
+    const t = io();
+    makeModel(path.join(t.models, 'alpha'));
+    expect(await main(['model', '../x'], t.deps)).toBe(1);
+    expect(t.err.at(-1)).toMatch(/invalid model name[\s\S]*Fix:/);
+    expect(await main(['model', 'nope'], t.deps)).toBe(1);
+    expect(t.err.at(-1)).toMatch(/not installed[\s\S]*alpha[\s\S]*echan model/);
+    expect(await main(['model', 'alpha', 'extra'], t.deps)).toBe(2);
+    expect(t.request).not.toHaveBeenCalled();
+    expect(existsSync(t.configFile)).toBe(false);
+  });
+});
+
+describe('echan import into the models folder', () => {
+  /** A mocked Cubism importer that writes a runnable model folder. */
+  const importer = () =>
+    vi.fn(async (/** @type {any} */ o) => {
+      makeModel(o.outDir);
+      return {
+        outDir: o.outDir,
+        files: [],
+        report: { warnings: [] },
+        inventory: { parameters: [{}], expressions: [], clips: [], clipAliases: {} },
+      };
+    });
+  const viewer = () =>
+    vi.fn(async (/** @type {any} */ o) => {
+      makeModel(o.outDir);
+      return {
+        outDir: o.outDir,
+        files: [],
+        inventory: { parameters: [], expressions: [], clips: [], clipAliases: {} },
+      };
+    });
+
+  it('saves a Cubism import into models/<name>, selects it, and reloads the app', async () => {
+    const t = io({ importModel: importer() });
+    expect(await main(['import', 'path/to/大肥鱼.model3.json'], t.deps)).toBe(0);
+    expect(t.deps.importModel).toHaveBeenCalledWith({
+      modelPath: 'path/to/大肥鱼.model3.json',
+      outDir: path.join(t.models, '大肥鱼'),
+      force: false,
+    });
+    expect(t.json()).toEqual({ model: '大肥鱼' });
+    expect(t.request).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '/v1/model', method: 'POST', json: { name: '大肥鱼' } })
+    );
+    expect(t.out).toEqual([
+      `Imported into ${path.join(t.models, '大肥鱼')}: 1 parameters, 0 expressions, 0 clips (no motions)`,
+      'Active model: 大肥鱼',
+    ]);
+  });
+
+  it('accepts --name and derives the model3 file name from a folder target', async () => {
+    const t = io({ importModel: importer() });
+    expect(await main(['import', 'M.model3.json', '--name', 'my model'], t.deps)).toBe(0);
+    expect(t.deps.importModel).toHaveBeenCalledWith(
+      expect.objectContaining({ outDir: path.join(t.models, 'my model') })
+    );
+    expect(t.json().model).toBe('my model');
+
+    const folder = fresh();
+    writeFileSync(path.join(folder, 'zundamon.model3.json'), '{}');
+    const t2 = io({ importModel: importer() });
+    expect(await main(['import', folder], t2.deps)).toBe(0);
+    expect(t2.deps.importModel).toHaveBeenCalledWith(
+      expect.objectContaining({ outDir: path.join(t2.models, 'zundamon') })
+    );
+
+    const empty = fresh();
+    const t3 = io({ importModel: importer() });
+    expect(await main(['import', empty], t3.deps)).toBe(0);
+    expect(t3.deps.importModel).toHaveBeenCalledWith(
+      expect.objectContaining({ outDir: path.join(t3.models, path.basename(empty)) })
+    );
+  });
+
+  it('saves viewer imports into the library and names them from the HTML', async () => {
+    const t = io({ importViewer: viewer() });
+    expect(await main(['import', 'Echan.html'], t.deps)).toBe(0);
+    expect(t.deps.importViewer).toHaveBeenCalledWith({
+      htmlPath: 'Echan.html',
+      outDir: path.join(t.models, 'Echan'),
+      model3Path: undefined,
+      force: false,
+    });
+    expect(t.json().model).toBe('Echan');
+    expect(t.out[0]).toMatch(/clips \(no clip names; pass --model3\)$/);
+    expect(t.out[1]).toBe('Active model: Echan');
+  });
+
+  it('keeps --out as a direct write without changing the active model', async () => {
+    const t = io({ importViewer: viewer() });
+    expect(await main(['import', 'Echan.html', '--out', '/tmp/m', '--force'], t.deps)).toBe(0);
+    expect(t.deps.importViewer).toHaveBeenCalledWith(
+      expect.objectContaining({ outDir: '/tmp/m', force: true })
+    );
+    expect(existsSync(t.configFile)).toBe(false);
+    expect(t.request).not.toHaveBeenCalled();
+    expect(t.out).toHaveLength(1);
+  });
+
+  it('rejects --name with --out, invalid or reserved names, and does not select on failure', async () => {
+    const t = io({ importModel: importer() });
+    expect(await main(['import', 'a.model3.json', '--name', 'x', '--out', 'y'], t.deps)).toBe(2);
+    expect(t.err.at(-1)).toMatch(/--name[\s\S]*--out/);
+    expect(await main(['import', 'a.model3.json', '--name', 'bad/name'], t.deps)).toBe(2);
+    expect(t.err.at(-1)).toMatch(/invalid model name/);
+    expect(await main(['import', 'a.model3.json', '--name', 'echan'], t.deps)).toBe(2);
+    expect(t.err.at(-1)).toMatch(/reserved/);
+    const broken = io({
+      importModel: vi.fn(async () => {
+        throw new Error('bad model');
+      }),
+    });
+    expect(await main(['import', 'a.model3.json'], broken.deps)).toBe(1);
+    expect(existsSync(broken.configFile)).toBe(false);
+    expect(broken.request).not.toHaveBeenCalled();
+    // An explicit --out also skips selection bookkeeping.
+    const direct = path.join(t.dir, 'direct');
+    expect(await main(['import', 'a.model3.json', '--out', direct], t.deps)).toBe(0);
+    expect(existsSync(t.configFile)).toBe(false);
+    expect(t.request).not.toHaveBeenCalled();
+  });
+});

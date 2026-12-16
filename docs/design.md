@@ -104,9 +104,11 @@ level of `<data>/config.json`, mirrored in the avatar menu (`Voice`, `Speech bub
 - `echan voice on` also starts the engine; `off` stops it. With voice on and the engine down, the
   daemon starts it itself before the reply (at most once a minute after a failure; the bubble
   covers the gap).
-- The tray also switches the voice model and the voice (`echan voice model|voice <name>`),
-  listing only presets already downloaded (`speech models --json`) and voices with a file for
-  the current model's codec, so a click never starts a large download.
+- The tray also switches the avatar model (`Model`, `echan model <name>`, reloading the window),
+  opens `<data>/models/` (`Open models folder`), and switches the voice model and the voice
+  (`echan voice model|voice <name>`), listing only presets already downloaded
+  (`speech models --json`) and voices with a file for the current model's codec, so a click never
+  starts a large download.
 - `echan avatar on` starts the app; quitting the app from the tray sets `avatar` off, so the
   next reply falls back to ffplay with no setting to change. Launches from the CLI and the
   daemon carry `ECHAN_LAUNCHED=1`: once the control socket is bound, the app re-reads `avatar`
@@ -210,15 +212,19 @@ behind them:
   traversal, and oversized archives.
 - **Voices:** the E-chan voice files are Drama-3-Japanese / Irodori-TTS outputs and stay in the
   repo (`src/voice/voices/`).
-- **Bring your own:** `echan import <viewer.html | model folder | model3.json>` for a model
-  (Cubism packages are converted to P2LRT at import time); `echan voice import <audio>` for a
-  voice. A model without `motions.json` gets a minimal set (idle, one cue per expression).
+- **Bring your own:** `echan import <viewer.html | model folder | model3.json>` saves a model into
+  `<data>/models/<name>/` and selects it (Cubism packages are converted to P2LRT at import time);
+  `echan voice import <audio>` saves `<name>.voice.gguf` in the same `models/` folder. The tray's
+  `Model` menu and `echan model <name>` switch models; `echan fetch` installs the built-in model in
+  `<data>/model/`. A model without `motions.json` gets a minimal set (idle, one cue per
+  expression).
 - **Engine:** the speech.cpp binary and weights, installed and checksummed by hand (voice.md §2).
 
 ## 9. Configuration
 
 - `<data>/config.json` is the single user config file: top-level boolean flags (`avatar`, `voice`,
-  `bubble`, `progress`) plus a `tts` object for engine/model/speaker/tagger/progress tuning.
+  `bubble`, `progress`), the active `model` name (`echan` for the built-in `<data>/model/`, else a
+  folder in `<data>/models/`), plus a `tts` object for engine/model/speaker/tagger/progress tuning.
   `<data>/state.json` holds ephemeral desktop window and avatar UI state only (`window`, `scale`,
   `locked`, `clickThrough`, `hooks`, `mute`, `outfit`, `look`).
 - Relative voice asset paths inside `tts` (such as `voices/echan.voice.gguf`) resolve against

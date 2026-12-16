@@ -69,11 +69,13 @@ node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.js
 node cli/echan.js import <Cubism モデルのフォルダー | path/to/model.model3.json>
 ```
 
-`import` はランタイム、リグ、`rig.json` をモデルフォルダー（macOS では `~/Library/Application Support/echan/model/`、Windows では `%APPDATA%\echan\model\`）に書き出します。`--model3` はビューアーのクリップに名前を付けるためのものです。
+`import` はランタイム、リグ、`rig.json` をデータフォルダーの `models/<name>/`（macOS では `~/Library/Application Support/echan/models/`、Windows では `%APPDATA%\echan\models\`。名前は `--name <name>` を指定しなければ取り込み元から決まります）に書き出し、`config.json` で選択して起動中のアプリを再読み込みします。`--model3` はビューアーのクリップに名前を付けるためのものです。`--out <dir>` は選択を変えずに直接フォルダーへ書き出します。`fetch` で入れた内蔵のエーちゃんモデルは `<data>/model/` のままです。
+
+モデルの切り替えはトレイの **Model** メニューか `node cli/echan.js model <name>` で行います（`model` だけならインストール済みモデルと現在の選択を一覧表示）。`models/` フォルダーはトレイの **Open models folder** から開いて、フォルダーを手で追加・削除できます。
 
 Cubism パッケージ（テクスチャ、任意のモーション・表情・物理・ポーズ・ユーザーデータ付き。参照ファイルはモデルフォルダー内に置いてください）はインポート時に PSD2Live の P2LRT 形式へ変換されます。パラメータ、デフォーマ、ブレンドシェイプ、描画順、マスク、グルー、物理、クリップ、表情、ポーズ、当たり判定、テクスチャに対応し、echan に同梱した MIT の PSD2Live ランタイム（`src/tools/cubism/runtime/`）で再生するため、ビューアー HTML は不要です。Cubism 5 の moc3 v6 オフスクリーン描画グループは未対応です。モデルフォルダーに独自の `motions.json` がない場合は、最小限のモーションセット（待機モーションと各表情につき 1 つのキュー）が設定されます。
 
-独自の音声サンプルは `node cli/echan.js voice import <audio>` で取り込み、`node cli/echan.js voice voice <name>` で選択できます。
+独自の音声サンプルは `node cli/echan.js voice import <audio>` で取り込み、`node cli/echan.js voice voice <name>` で選択できます。音声ファイルは同じ `models/` フォルダーに `<name>.voice.gguf` として保存され（`--out <file>` も可）、トレイの **Speaking voice** メニューにも表示されます。
 
 <a id="voice-and-avatar"></a>
 
@@ -98,7 +100,7 @@ node cli/echan.js voice off    # or avatar off; any of the four mixes works
 
 - ドラッグで移動し、アバター上でマウスホイールをスクロールすると拡大・縮小（50〜200 %）できます。ウィンドウの右下角の位置は維持されます。
 - 頭をクリックすると撫でられ、それ以外の場所をクリックすると照れ、ダブルクリックすると驚きます。
-- アバターを右クリックするか、トレイ／メニューバーアイコンから操作できます。音声のオン・オフ、Voice model と Speaking voice（ダウンロード済みのモデルと、現在のモデル用に作成された音声のみ表示）、表示／非表示、セリフ枠、フックのリアクション、ミュート、カーソル追従、衣装、サイズ、位置の固定、常時クリック透過、位置のリセット、終了が選べます。
+- アバターを右クリックするか、トレイ／メニューバーアイコンから操作できます。音声のオン・オフ、Model（アバターモデルの切り替え）、Open models folder、Voice model と Speaking voice（ダウンロード済みのモデルと、現在のモデル用に作成された音声のみ表示）、表示／非表示、セリフ枠、フックのリアクション、ミュート、カーソル追従、衣装、サイズ、位置の固定、常時クリック透過、位置のリセット、終了が選べます。
 - 透明部分のクリックは背後のウィンドウに透過します。
 - 位置、サイズ、衣装、各種スイッチの状態は、データフォルダー内の `state.json` に保存されます。
 

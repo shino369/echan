@@ -140,8 +140,10 @@ export function validAuthToken(header, token) {
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
-/** @param {Parameters<typeof dataDir>[0]} [ctx] */
+/** The built-in E-chan model folder (installed by `echan fetch`). @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const modelDir = (ctx) => path.join(dataDir(ctx), 'model');
+/** Imported models (`<name>/`) and imported voice files (`<name>.voice.gguf`). @param {Parameters<typeof dataDir>[0]} [ctx] */
+export const modelsDir = (ctx) => path.join(dataDir(ctx), 'models');
 /** @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const statePath = (ctx) => path.join(dataDir(ctx), 'state.json');
 /** @param {Parameters<typeof dataDir>[0]} [ctx] */

@@ -1,8 +1,9 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fresh } from './support.js';
 import { writeMinimalPackage } from './cubism-fixtures.js';
+import { MODEL_RIG_FILES } from '../src/shared/models.js';
 import { main, USAGE } from '../cli/echan.js';
 import { captureIo } from './support.js';
 
@@ -46,18 +47,33 @@ describe('echan CLI', () => {
     expect(t.out[0]).toBe('Imported into /m: 2 parameters, 1 expressions, 1 clips (Idle)');
   });
 
-  it('defaults the model folder and hints at --model3', async () => {
-    const t = captureIo();
-    const importViewer = vi.fn(async (/** @type {any} */ o) => ({
-      outDir: o.outDir,
-      files: [],
-      inventory: { parameters: [], expressions: [], clips: [], clipAliases: {} },
-    }));
-    await main(['import', 'E.html'], {
-      ...t.deps,
-      importViewer: /** @type {any} */ (importViewer),
+  it('defaults to the models folder and hints at --model3', async () => {
+    const home = fresh();
+    const t = captureIo({
+      env: { ECHAN_HOME: home },
+      settingsFile: path.join(home, 'config.json'),
+      request: vi.fn(async () => ({ status: 200, json: { ok: true } })),
     });
-    expect(t.out[0]).toMatch(/model: 0 parameters.*pass --model3/);
+    const importViewer = vi.fn(async (/** @type {any} */ o) => {
+      mkdirSync(o.outDir, { recursive: true });
+      for (const file of MODEL_RIG_FILES) writeFileSync(path.join(o.outDir, file), 'x');
+      return {
+        outDir: o.outDir,
+        files: [],
+        inventory: { parameters: [], expressions: [], clips: [], clipAliases: {} },
+      };
+    });
+    expect(
+      await main(['import', 'E.html'], {
+        ...t.deps,
+        importViewer: /** @type {any} */ (importViewer),
+      })
+    ).toBe(0);
+    expect(importViewer).toHaveBeenCalledWith(
+      expect.objectContaining({ outDir: path.join(home, 'models', 'E') })
+    );
+    expect(t.out[0]).toMatch(/models[\\/]E: 0 parameters.*pass --model3/);
+    expect(t.out[1]).toBe('Active model: E');
   });
 
   it('reports usage errors with exit 2', async () => {
@@ -97,19 +113,31 @@ describe('echan CLI', () => {
   });
 
   it('routes model3 paths to the Cubism importer and rejects --model3 there', async () => {
-    const t = captureIo();
-    const importModel = vi.fn(async (/** @type {any} */ o) => ({
-      outDir: o.outDir,
-      files: [],
-      inventory: { parameters: [], expressions: [], clips: [], clipAliases: {} },
-    }));
-    await main(['import', 'M.json'], { ...t.deps, importModel: /** @type {any} */ (importModel) });
+    const home = fresh();
+    const t = captureIo({
+      env: { ECHAN_HOME: home },
+      settingsFile: path.join(home, 'config.json'),
+      request: vi.fn(async () => ({ status: 200, json: { ok: true } })),
+    });
+    const importModel = vi.fn(async (/** @type {any} */ o) => {
+      mkdirSync(o.outDir, { recursive: true });
+      for (const file of MODEL_RIG_FILES) writeFileSync(path.join(o.outDir, file), 'x');
+      return {
+        outDir: o.outDir,
+        files: [],
+        inventory: { parameters: [], expressions: [], clips: [], clipAliases: {} },
+      };
+    });
+    expect(
+      await main(['import', 'M.json'], { ...t.deps, importModel: /** @type {any} */ (importModel) })
+    ).toBe(0);
     expect(importModel).toHaveBeenCalledWith({
       modelPath: 'M.json',
-      outDir: expect.any(String),
+      outDir: path.join(home, 'models', 'M'),
       force: false,
     });
     expect(t.out[0]).toMatch(/\(no motions\)$/);
+    expect(t.out[1]).toBe('Active model: M');
     const t2 = captureIo();
     expect(await main(['import', 'models/x', '--model3', 'x.json'], t2.deps)).toBe(2);
     expect(t2.err[0]).toMatch(/--model3 applies to viewer HTML imports only/);

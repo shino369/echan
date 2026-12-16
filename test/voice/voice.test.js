@@ -15,6 +15,7 @@ import {
   candidateRequests,
   engineArgs,
   importArgs,
+  importOutPath,
   localArgs,
   modelPresetLines,
   parseImportArgs,
@@ -786,6 +787,18 @@ describe('parseImportArgs', () => {
   });
 });
 
+describe('importOutPath', () => {
+  test('defaults to the user models folder, or uses --out', () => {
+    const dir = path.join('/data', 'models');
+    expect(importOutPath({ name: 'mine' }, dir)).toBe(
+      path.resolve(path.join(dir, 'mine.voice.gguf'))
+    );
+    expect(importOutPath({ name: 'mine', out: 'custom/x.voice.gguf' }, dir)).toBe(
+      path.resolve('custom/x.voice.gguf')
+    );
+  });
+});
+
 describe('importArgs', () => {
   test('should build speech voice argv with transcript and loudness option', () => {
     expect(
@@ -985,6 +998,20 @@ describe('applyVoicePreset', () => {
     expect(JSON.parse(fake.written)).toEqual({ tts: { voice: 'echan' } });
   });
 
+  test('should drop an imported voice file in the models folder when picking a preset', () => {
+    const fake = files({
+      tts: { voice: 'mine', voiceFile: '/data/models/mine.voice.gguf' },
+    });
+    expect(
+      applyVoicePreset('/plug', 'echan', {
+        fs: fake,
+        configFile: '/data/config.json',
+        userVoicesDir: '/data/models',
+      })
+    ).toEqual({ voice: 'echan', customVoiceFile: null });
+    expect(JSON.parse(fake.written)).toEqual({ tts: { voice: 'echan' } });
+  });
+
   test('should pick own voices with Japanese or spaced names, never a path or a dotted name', () => {
     for (const name of ['わたし', 'my voice']) {
       const fake = files({});
@@ -1040,6 +1067,26 @@ describe('applyVoicePreset', () => {
     );
     expect(() => applyVoicePreset('/plug', 'toString', { fs: fake })).toThrow(/unknown voice/);
     expect(fake.writeFileSync).not.toHaveBeenCalled();
+  });
+
+  test('should pick an imported voice from the models folder and store its path', () => {
+    const fake = files({ tts: { model: 'irodori-tts-v5' } });
+    const libraryFile = path.join('/data/models', 'Mine.voice.gguf');
+    fake.existsSync = vi.fn((/** @type {string} */ f) => f === libraryFile);
+    expect(
+      applyVoicePreset('/plug', ' Mine ', {
+        fs: fake,
+        configFile: '/data/config.json',
+        userVoicesDir: '/data/models',
+      })
+    ).toEqual({ voice: 'Mine', customVoiceFile: null });
+    expect(JSON.parse(fake.written)).toEqual({
+      tts: {
+        model: 'irodori-tts-v5',
+        voice: 'Mine',
+        voiceFile: libraryFile.replaceAll('\\', '/'),
+      },
+    });
   });
 
   test('should rethrow a config.json it cannot read', () => {

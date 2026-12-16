@@ -17,9 +17,10 @@ import { saveJson } from '../src/shared/store.js';
 /**
  * @typedef {{ name: string, ok: boolean, detail: string, fix?: string, required?: boolean }} Check
  * @typedef {{
- *   root: string, installFile: string, modelDir: string, configFile?: string, stateFile?: string,
- *   voiceConfig?: string, nodeVersion?: string, has?: (cmd: string, flag?: string) => boolean,
- *   resolve?: (id: string) => string, speech?: () => string, stopDaemon?: () => Promise<boolean>,
+ *   root: string, installFile: string, modelDir: string, modelError?: string, configFile?: string,
+ *   stateFile?: string, voiceConfig?: string, nodeVersion?: string,
+ *   has?: (cmd: string, flag?: string) => boolean, resolve?: (id: string) => string,
+ *   speech?: () => string, stopDaemon?: () => Promise<boolean>,
  * }} SetupOptions
  */
 
@@ -127,9 +128,11 @@ export async function setup(options) {
     },
     {
       name: 'avatar model',
-      ok: existsSync(path.join(options.modelDir, 'rig.p2lrt')),
-      detail: options.modelDir,
-      fix: 'node cli/echan.js import <Echan.html> --model3 <layout.model3.json>',
+      ok: !options.modelError && existsSync(path.join(options.modelDir, 'rig.p2lrt')),
+      detail: options.modelError ?? options.modelDir,
+      fix: options.modelError
+        ? 'echan model <name> (lists installed models)'
+        : 'node cli/echan.js import <Echan.html> --model3 <layout.model3.json>',
     },
     {
       name: 'voice engine (speech.cpp)',

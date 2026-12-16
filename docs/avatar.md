@@ -36,21 +36,37 @@ outfit_kareshirt outfit_pop exp_paws` (the app drives props by parameter instead
   sync (LPC formants → `ParamA…O`, `VOWEL_OPEN` jaw levels). The app ports these as plain modules
   with unit tests (`src/shared/procedural.js`, `lipsync.js`, `motions.js`).
 
-## 2. Model folder
+## 2. Model folders
 
-The model folder (macOS `~/Library/Application Support/echan/model/`, Windows
-`%APPDATA%\echan\model\`) holds:
+A model folder holds:
 
 ```text
 p2l.js  p2l_runtime.wasm  rig.p2lrt  web_ui.json  rig.json  [motions.json]
 ```
 
-`echan import` writes the folder from either a live2d-from-image single-file viewer
+Imported models live in `<data>/models/<name>/` (`src/shared/models.js`); the built-in E-chan model
+installed by `echan fetch` lives in `<data>/model/`. `<data>/config.json` `model` names the model
+the app starts with (default `echan`, the built-in folder), and `ECHAN_MODEL=<dir>` overrides it
+for one launch. Imported voice files (`<name>.voice.gguf`) sit in the same `<data>/models/` folder
+next to the model folders ([voice.md](voice.md)).
+
+`echan import` writes a library folder from either a live2d-from-image single-file viewer
 (`echan import <viewer.html> [--model3 <model3.json>]`) or a standard Live2D Cubism package
-(`echan import <folder | model3.json>`), and checks the wasm and `P2LRT` magic bytes; `echan fetch`
-installs the E-chan release instead. The app uses the folder's own `motions.json` when there is
-one, else the clone's when the rig can play it, else a minimal set (idle, one cue per expression).
-The rig is the user's artwork and is never committed.
+(`echan import <folder | model3.json>`), and checks the wasm and `P2LRT` magic bytes. The folder
+name is the source's name (`Echan.html` → `Echan`, the single `.model3.json` stem for a folder,
+else the folder name) cleaned of path-forbidden characters, or `--name <name>`; `echan` is
+reserved for the built-in model. After importing, `echan import` selects the new model in
+`config.json` and asks a running app to reload it; `--out <dir>` writes straight to a folder
+without changing the selection.
+
+`echan model` lists the installed runnable models (a folder needs `p2l.js`, `p2l_runtime.wasm`,
+`rig.json`, and `rig.p2lrt`) with the active one marked; `echan model <name>` saves the choice in
+`config.json` and reloads a running app. The tray's **Model** radio submenu switches the same way,
+and **Open models folder** opens `<data>/models/` (creating it on first use) so folders can be
+added or deleted by hand; `echan model <name>` picks up a hand-added folder at once. The app uses
+the folder's own `motions.json` when there is one, else the clone's when the rig can play it, else
+a minimal set (idle, one cue per expression). The rig is the user's artwork and is never
+committed.
 
 ### 2.1 Cubism import (`src/tools/import-model.js`, `src/tools/cubism/`)
 
@@ -101,6 +117,9 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   via the **Follow cursor** menu item).
 - Single instance (`requestSingleInstanceLock`). Window position, scale, outfit, look mode, and the
   menu switches persist in `state.json` in the data folder.
+- Switching the model (`Model` menu, `echan model <name>`, `POST /v1/model`) updates `config.json`,
+  points the `echan:` protocol at the new folder, rejects in-flight renderer requests, and reloads
+  the window, waiting for its `avatar:ready` (20 s timeout).
 - Assets load over a custom `echan:` protocol; the control server is §4.1.
 
 ### 3.2 Renderer (`src/renderer/`)
@@ -151,7 +170,13 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
 - `curl --unix-socket` works for debugging; the `echan` CLI is the supported client.
 
 Routes: `GET /v1/health`, `/v1/rig`, `/v1/state`, `/v1/cues`, `/v1/snapshot?scale=`;
-`POST /v1/command`, `/v1/chunk`, `/v1/audio`, `/v1/quit`.
+`POST /v1/command`, `/v1/chunk`, `/v1/model`, `/v1/audio`, `/v1/quit`.
+
+`POST /v1/model` takes `{"name":"<model>"}` (an empty `{}` uses the model named in `config.json`),
+saves it in `config.json`, reloads the window, and answers
+`{"ok":true,"model":"<name>","dir":"<folder>"}`; an unknown or invalid name is a 400 with a `fix`.
+`/v1/health` reports `model` (the active folder) and `modelName` (its library name, or `null` for
+an `ECHAN_MODEL` folder outside the library).
 
 ### 4.2 Envelope
 

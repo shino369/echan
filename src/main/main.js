@@ -33,13 +33,23 @@ import {
   dataDir,
   ensureAuthToken,
   modelDir,
+  modelsDir,
   settingsPath,
   socketPath,
   statePath,
   userMotionsPath,
 } from '../shared/paths.js';
 import { loadFlags, migrateLegacyConfigSafely, setFlag } from '../shared/config.js';
+import {
+  configuredModelName,
+  initialModel,
+  isModelDir,
+  modelChoices,
+  resolveModel,
+  selectModel,
+} from '../shared/models.js';
 import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
+import { openModelsFolder } from './folders.js';
 import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
 import { readCatalog, voiceChoices } from './voices.js';
@@ -67,7 +77,12 @@ const trayIcon = nativeImage.createFromPath(
   path.join(ASSETS, process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png')
 );
 if (process.platform === 'darwin') trayIcon.setTemplateImage(true);
-const MODEL_DIR = process.env.ECHAN_MODEL || modelDir();
+/** Active model folder (updated by model switches); initially resolved from env/config. */
+let MODEL_DIR = modelDir();
+/** Name of the active library model, or null for an ECHAN_MODEL path outside the library. */
+let activeModelName = /** @type {string | null} */ (null);
+/** Real and resolved paths of the active model folder, for echan:// asset containment. */
+let modelRoots = { resolved: '', real: '' };
 const VERSION = JSON.parse(readFileSync(path.join(REPO_DIR, 'package.json'), 'utf8')).version;
 
 protocol.registerSchemesAsPrivileged([
@@ -116,8 +131,21 @@ let avatar = {
 };
 /** @type {(info: { ok: boolean, error?: string }) => void} */
 let markReady = () => {};
-const ready = new Promise((resolve) => (markReady = resolve));
+/** @type {Promise<{ ok: boolean, error?: string }>} */
+let ready = new Promise((resolve) => (markReady = resolve));
 const READY_TIMEOUT_MS = 20000;
+
+/** Fresh renderer-ready promise for a window (re)load. */
+function resetReady() {
+  ready = new Promise((resolve) => (markReady = resolve));
+}
+
+/** Resolves the real and canonical paths of the active model folder. @param {string} dir */
+async function pointModelDir(dir) {
+  const resolved = path.resolve(dir);
+  const real = await realpath(resolved).catch(() => resolved);
+  modelRoots = { resolved, real };
+}
 
 /** The renderer's load result, or a failure when it never reports. */
 async function loaded() {
@@ -154,6 +182,15 @@ if (!app.requestSingleInstanceLock()) {
 let nextId = 1;
 /** @type {Map<number, { resolve: (v: any) => void, reject: (e: Error) => void, timer: NodeJS.Timeout }>} */
 const pending = new Map();
+
+/** Rejects every in-flight renderer request, e.g. when the model window reloads. @param {Error} error */
+function rejectPending(error) {
+  for (const entry of pending.values()) {
+    clearTimeout(entry.timer);
+    entry.reject(error);
+  }
+  pending.clear();
+}
 
 /**
  * Asks the renderer and waits for its answer.
@@ -411,6 +448,7 @@ function menuTemplate() {
         buildMenu();
       },
     },
+    ...modelSubmenu(),
     ...voiceSubmenu('Voice model', 'model', voiceMenu.models),
     ...voiceSubmenu('Speaking voice', 'voice', voiceMenu.voices),
     {
@@ -491,6 +529,14 @@ function menuTemplate() {
         persist();
       },
     },
+    {
+      label: 'Open models folder',
+      click: () => {
+        void openModelsFolder(shell).catch((error) =>
+          console.error('open models folder:', /** @type {Error} */ (error).message)
+        );
+      },
+    },
     { label: 'Open data folder', click: () => shell.openPath(dataDir()) },
     { type: 'separator' },
     {
@@ -507,13 +553,101 @@ function menuTemplate() {
 /** @type {ReturnType<typeof voiceChoices>} */
 let voiceMenu = { models: [], voices: [] };
 let voiceBusy = false;
+let modelBusy = false;
+
+/**
+ * Radio submenu of installed models; a click switches config.json and reloads the window with
+ * the chosen folder. None when no runnable model is installed.
+ * @returns {Electron.MenuItemConstructorOptions[]}
+ */
+function modelSubmenu() {
+  const choices = modelChoices({ active: activeModelName });
+  if (choices.length === 0) return [];
+  return [
+    {
+      label: 'Model',
+      enabled: !modelBusy,
+      submenu: choices.map((c) => ({
+        label: c.name,
+        type: 'radio',
+        checked: c.active,
+        click: () => {
+          if (!c.active) void switchModelFromMenu(c.name);
+        },
+      })),
+    },
+  ];
+}
+
+/**
+ * Loads the renderer window against the current MODEL_DIR and waits for it to report ready.
+ * Rejects in-flight renderer requests so they fail fast instead of hanging across the reload.
+ */
+async function reloadAvatar() {
+  resetReady();
+  rejectPending(new Error('the model changed'));
+  if (!win || win.isDestroyed()) throw new Error('the avatar window is closed');
+  await win.loadURL('echan://app/renderer/index.html' + (E2E ? '?e2e=1' : ''));
+  const info = await loaded();
+  if (!info.ok) throw new Error(`the avatar did not load: ${info.error}`);
+}
+
+/**
+ * Switches the active model to [name] and reloads the renderer window against its folder. Only a
+ * model that loads is saved in config.json; on any failure the previous folder and window are
+ * restored.
+ * @param {string} name
+ */
+async function applyModel(name) {
+  if (modelBusy) throw new Error('a model switch is already in progress');
+  modelBusy = true;
+  buildMenu();
+  const previous = { dir: MODEL_DIR, name: activeModelName };
+  try {
+    const { dir } = resolveModel(name);
+    MODEL_DIR = dir;
+    activeModelName = name;
+    await pointModelDir(dir);
+    try {
+      await reloadAvatar();
+      selectModel(name, { configFile: settingsPath() });
+    } catch (error) {
+      MODEL_DIR = previous.dir;
+      activeModelName = previous.name;
+      await pointModelDir(previous.dir);
+      await reloadAvatar().catch(() => {});
+      throw error;
+    }
+    return { name, dir };
+  } finally {
+    modelBusy = false;
+    buildMenu();
+  }
+}
+
+/** @param {string} name */
+async function switchModelFromMenu(name) {
+  try {
+    await applyModel(name);
+  } catch (error) {
+    const message = /** @type {Error} */ (error).message;
+    console.error('model switch failed:', message);
+    if (!E2E) dialog.showErrorBox('E-chan could not switch model', message);
+  }
+}
 
 /** Rereads the voice config and which models are on this machine, then rebuilds the menu. */
 async function refreshVoices() {
   try {
     const config = loadConfig(settingsPath(), { voiceDir: VOICE_DIR });
     const catalog = await readCatalog(config.speech);
-    voiceMenu = voiceChoices({ config, catalog, voiceDir: VOICE_DIR, exists: existsSync });
+    voiceMenu = voiceChoices({
+      config,
+      catalog,
+      voiceDir: VOICE_DIR,
+      exists: existsSync,
+      userVoicesDir: modelsDir(),
+    });
   } catch (error) {
     console.error('voice menu:', /** @type {Error} */ (error).message);
   }
@@ -588,30 +722,40 @@ if (E2E) {
 // ---- start ----
 
 async function start() {
-  const roots = { srcDir: SRC_DIR, modelDir: MODEL_DIR };
+  const selected = initialModel();
+  MODEL_DIR = selected.dir;
+  activeModelName = selected.name;
+  if (selected.override) {
+    const match = modelChoices().find((c) => path.resolve(c.dir) === path.resolve(MODEL_DIR));
+    if (match) activeModelName = match.name;
+  }
+  if (!isModelDir(MODEL_DIR)) {
+    throw new Error(
+      `no runnable model in ${MODEL_DIR}\nFix: echan fetch, echan import <model>, or echan model <name>`
+    );
+  }
+  await pointModelDir(MODEL_DIR);
   const rendererRoot = path.join(SRC_DIR, 'renderer');
   const sharedRoot = path.join(SRC_DIR, 'shared');
-  const [realRenderer, realShared, realModel] = await Promise.all([
+  const [realRenderer, realShared] = await Promise.all([
     realpath(rendererRoot).catch(() => path.resolve(rendererRoot)),
     realpath(sharedRoot).catch(() => path.resolve(sharedRoot)),
-    realpath(MODEL_DIR).catch(() => path.resolve(MODEL_DIR)),
   ]);
   const within = (/** @type {string} */ root, /** @type {string} */ target) => {
     const rel = path.relative(root, target);
     return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
   };
-  const resolvedModel = path.resolve(MODEL_DIR);
   const resolvedRenderer = path.resolve(rendererRoot);
   const resolvedShared = path.resolve(sharedRoot);
   const expectedRoot = (/** @type {string} */ file) => {
     const resolved = path.resolve(file);
-    if (within(resolvedModel, resolved)) return realModel;
+    if (within(modelRoots.resolved, resolved)) return modelRoots.real;
     if (within(resolvedRenderer, resolved)) return realRenderer;
     if (within(resolvedShared, resolved)) return realShared;
     return null;
   };
   protocol.handle('echan', async (request) => {
-    const asset = resolveAsset(request.url, roots);
+    const asset = resolveAsset(request.url, { srcDir: SRC_DIR, modelDir: MODEL_DIR });
     if (!asset) return new Response('Not found', { status: 404 });
     const root = expectedRoot(asset.file);
     if (!root) return new Response('Not found', { status: 404 });
@@ -723,6 +867,7 @@ async function start() {
         version: VERSION,
         pid: process.pid,
         model: MODEL_DIR,
+        modelName: activeModelName,
       }),
       rig: () => answer('rig'),
       cues: () => answer('cues'),
@@ -764,6 +909,21 @@ async function start() {
         return res;
       },
       chunk: (body) => answer('chunk', body),
+      model: async (body) => {
+        const name =
+          isRecord(body) && typeof body.name === 'string'
+            ? body.name
+            : configuredModelName(settingsPath());
+        try {
+          const result = await applyModel(name);
+          return { ok: true, model: result.name, dir: result.dir };
+        } catch (error) {
+          const message = /** @type {Error} */ (error).message;
+          const [problem, ...fix] = message.split('\nFix: ');
+          if (fix.length) throw new MotionError(problem, fix.join('\n'));
+          throw error;
+        }
+      },
       quit: async () => {
         setImmediate(() => app.quit());
         return { ok: true };
