@@ -36,7 +36,7 @@
 
 - Node.js 24 以上版本與 pnpm 12（`corepack enable`）
 - macOS 或 Windows 11（Linux 理論上可運作，但尚未測試；若 umask 為 0002，每次執行 `git pull` 後請重新執行 `echan setup`，因為 hook 會拒絕群組具寫入權限的儲存庫檔案）
-- 語音引擎：[speech.cpp](docs/voice.md)，搭配 Drama-3-Japanese 或 Irodori-TTS 模型權重
+- 語音引擎：[speech.cpp](docs/voice.md)（`echan voice install`），搭配 Drama-3-Japanese 或 Irodori-TTS 模型權重
 - `ffplay`（ffmpeg），用於未開啟桌面角色時播放語音
 
 <a id="quick-start"></a>
@@ -47,12 +47,15 @@
 git clone https://github.com/shino369/echan.git && cd echan
 pnpm install
 node cli/echan.js fetch          # E-chan v2.3 model (verified against assets.json)
+node cli/echan.js voice install  # speech.cpp engine via its official installer (skip if installed)
 node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
 node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
 node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
 ```
 
 `fetch` 會下載指定版本的 E-chan 模型發布資產（`model-v2.3`），並依 [assets.json](assets.json) 驗證其位元組大小與 SHA-256 雜湊值。此模型僅供個人非商業本機使用，詳見 [LICENSE](LICENSE)。
+
+`voice install` 會下載 speech.cpp 的官方安裝程式（`install.ps1` 或 `install.sh`）並執行；`--version X.Y.Z` 可指定要安裝的發布版本，`--no-modify-path` 則不會更動 `PATH`。Irodori 的模型權重會在首次執行 `voice on` 時下載；Drama-3 則需手動下載（詳見 [docs/voice.md](docs/voice.md)）。
 
 <a id="bring-your-own-model-and-voice"></a>
 
