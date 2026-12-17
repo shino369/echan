@@ -1,6 +1,11 @@
 import path from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
-import { detectEngine, loadConfig, resolveModelPreset } from '../../src/voice/config.js';
+import {
+  detectEngine,
+  IRODORI_DEFAULTS,
+  loadConfig,
+  resolveModelPreset,
+} from '../../src/voice/config.js';
 import {
   claimGeneration,
   isCurrentGeneration,
@@ -1260,20 +1265,22 @@ describe('formatIrodoriInput on v5', () => {
   });
 
   test('should withhold steps and the decoder from models that refuse them', () => {
-    const pddWithSteps = loadTts({
+    const pddWithSteps = {
+      engine: 'irodori',
       model: 'irodori-tts-v5-pdd4',
-      irodori: { steps: 16 },
-    });
+      irodori: { ...IRODORI_DEFAULTS, steps: 16, codecDecoder: 'w768-48k' },
+    };
     expect(speechRequestBody('echan', 'ねえ、おじさん。', pddWithSteps)).toEqual({
       input: 'ねえ、おじさん。',
       voice: 'echan',
       response_format: 'pcm',
       codec_decoder: 'w768-48k',
     });
-    const v5WithDecoder = loadTts({
+    const v5WithDecoder = {
+      engine: 'irodori',
       model: 'irodori-tts-v5',
-      irodori: { codecDecoder: 'w384-48k' },
-    });
+      irodori: { ...IRODORI_DEFAULTS, codecDecoder: 'w384-48k' },
+    };
     expect(speechRequestBody('echan', 'ねえ、おじさん。', v5WithDecoder)).not.toHaveProperty(
       'codec_decoder'
     );

@@ -1096,15 +1096,21 @@ export function applyModelConfig(_dir, update, deps = {}) {
             : next.irodori && Object.hasOwn(next.irodori, 'steps')
               ? next.irodori.steps
               : (resolved.steps ?? null);
+      const savedCodecDecoder =
+        next.irodori && Object.hasOwn(next.irodori, 'codecDecoder')
+          ? next.irodori.codecDecoder
+          : undefined;
       const nextCodecDecoder =
         update.codecDecoder !== undefined
           ? update.codecDecoder
           : update.model !== undefined
             ? resolved.codecDecoder
-            : next.irodori && Object.hasOwn(next.irodori, 'codecDecoder')
-              ? next.irodori.codecDecoder
+            : savedCodecDecoder === null ||
+                (typeof savedCodecDecoder === 'string' &&
+                  CODEC_DECODERS.includes(savedCodecDecoder))
+              ? savedCodecDecoder
               : resolved.codecDecoder;
-      const pdd = isPddModel(resolved.model);
+      const pdd = effectiveEngine === 'irodori' && isPddModel(resolved.model);
       if (pdd && typeof update.steps === 'number') {
         throw new Error(
           `${path.basename(resolved.model)} does not take steps\nFix: leave out --steps (the PDD models run their distilled 4 or 2 steps)`
@@ -1204,7 +1210,7 @@ export function modelPresetLines(config) {
     `active: ${active}`,
     'presets (pass to `voice.js model <name>` or `voice.js on --model <name>`):',
     ...rows,
-    '  <catalog|path>     Any `speech models` name (e.g. irodori-tts-mf:q8_0) or .gguf path',
+    `  ${'<catalog|path>'.padEnd(20)} Any \`speech models\` name (e.g. irodori-tts-mf:q8_0) or .gguf path`,
   ];
 }
 

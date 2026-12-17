@@ -475,7 +475,7 @@ export function loadConfig(configFile, options = {}) {
     irodori.codecDecoder = presetMatch?.codecDecoder ?? null;
   }
   // PDD models refuse `steps`; only PDD models take `codecDecoder`.
-  if (isPddModel(rawModel)) irodori.steps = null;
+  if (engine === 'irodori' && isPddModel(rawModel)) irodori.steps = null;
   else irodori.codecDecoder = null;
   const rawProgressTuning = /** @type {unknown} */ (user.progress);
   const tuning = isObject(rawProgressTuning) ? rawProgressTuning : {};

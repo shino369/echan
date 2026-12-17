@@ -1884,6 +1884,59 @@ describe('applyModelConfig', () => {
       tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: 'w384-48k' } },
     });
   });
+
+  test('should fall back to the preset decoder when the saved codecDecoder is invalid', () => {
+    let written = JSON.stringify({
+      tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: 'w384' } },
+    });
+    const files = /** @type {any} */ ({
+      readFileSync: vi.fn(() => written),
+      writeFileSync: vi.fn((_p, data) => {
+        written = String(data);
+      }),
+    });
+    const device = applyModelConfig(
+      '/plug',
+      { device: 'Vulkan0' },
+      { fs: files, configFile: '/data/config.json' }
+    );
+    expect(device.codecDecoder).toBe('w768-48k');
+
+    written = JSON.stringify({
+      tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: '' } },
+    });
+    const cleared = applyModelConfig(
+      '/plug',
+      { steps: null },
+      { fs: files, configFile: '/data/config.json' }
+    );
+    expect(cleared.codecDecoder).toBe('w768-48k');
+    expect(JSON.parse(written)).toEqual({
+      tts: { model: 'irodori-tts-v5-pdd4', irodori: { codecDecoder: 'w768-48k' } },
+    });
+  });
+
+  test('should not treat a non-Irodori model as PDD when validating options', () => {
+    const written = JSON.stringify({ tts: { model: '~/Models/drama-pdd.gguf' } });
+    const files = /** @type {any} */ ({
+      readFileSync: vi.fn(() => written),
+      writeFileSync: vi.fn(),
+    });
+    expect(() =>
+      applyModelConfig(
+        '/plug',
+        { codecDecoder: 'w384-48k' },
+        { fs: files, configFile: '/data/config.json' }
+      )
+    ).toThrow(/does not take a codec decoder[\s\S]*Fix:/);
+    const res = applyModelConfig(
+      '/plug',
+      { steps: 16 },
+      { fs: files, configFile: '/data/config.json' }
+    );
+    expect(res.engine).toBe('drama');
+    expect(res.steps).toBeNull();
+  });
 });
 
 describe('modelPresetLines', () => {
@@ -1899,6 +1952,7 @@ describe('modelPresetLines', () => {
     expect(out).toContain('irodori-tts-mf');
     expect(out).toContain('irodori-tts-v5-pdd4');
     expect(out).toContain('irodori-tts-v5-pdd2');
+    expect(out).toContain('  ' + '<catalog|path>'.padEnd(20) + ' Any `speech models` name');
   });
 
   test('should show a PDD decoder and hide steps a PDD model refuses', () => {

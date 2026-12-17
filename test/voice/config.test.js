@@ -145,6 +145,11 @@ describe('Irodori-TTS v5 PDD presets', () => {
       load({ tts: { model: 'irodori-tts-v5', irodori: { codecDecoder: 'w384-48k' } } }).irodori
         .codecDecoder
     ).toBeNull();
+    const drama = load({
+      tts: { model: '~/Models/drama-pdd.gguf', irodori: { codecDecoder: 'w384-48k' } },
+    });
+    expect(drama.engine).toBe('drama');
+    expect(drama.irodori.codecDecoder).toBeNull();
   });
 
   test('should recognize PDD models by name', () => {
