@@ -74,7 +74,7 @@ export function clipAliasesFromClips(clips) {
  * Converts Cubism package [modelPath] (folder or .model3.json) and writes the echan model folder
  * [outDir]. Throws on unsafe paths, missing required files, or a rig the runtime rejects.
  * @param {{
- *   modelPath: string, outDir: string, force?: boolean,
+ *   modelPath: string, outDir: string, force?: boolean, activate?: () => Promise<void>,
  *   instantiate?: (wasm: Buffer) => Promise<any>
  * }} options
  */
@@ -82,6 +82,7 @@ export async function importModel({
   modelPath,
   outDir,
   force = false,
+  activate,
   instantiate = async (wasm) =>
     (await /** @type {any} */ (globalThis).WebAssembly.instantiate(wasm, {})).instance.exports,
 }) {
@@ -106,7 +107,7 @@ export async function importModel({
     ['web_ui.json', JSON.stringify(webUi, null, 2) + '\n'],
     ['rig.json', JSON.stringify(rigJson, null, 2) + '\n'],
   ];
-  publishModelDir(outDir, files);
+  await publishModelDir(outDir, files, { force, activate });
   return {
     outDir,
     files: files.map(([name]) => name),

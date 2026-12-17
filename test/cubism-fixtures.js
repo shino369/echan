@@ -542,14 +542,14 @@ export function buildRichMoc({
 /**
  * Writes a self-contained synthetic Cubism package that converts to a rig the real P2L runtime
  * loads: four parameters, one mesh with a valid PNG page, one motion, one expression, hit area.
- * @param {string} dir
+ * @param {string} dir @param {string} [mouthId]
  */
-export function writeMinimalPackage(dir) {
+export function writeMinimalPackage(dir, mouthId = 'ParamMouthOpenY') {
   return writePackage(dir, {
     moc: buildTinyMoc({
       version: 5,
       meshNames: ['mesh'],
-      paramNames: ['ParamEyeLOpen', 'ParamEyeROpen', 'ParamMouthOpenY', 'ParamAngleX'],
+      paramNames: ['ParamEyeLOpen', 'ParamEyeROpen', mouthId, 'ParamAngleX'],
     }),
     model3: {
       Version: 3,
@@ -562,7 +562,7 @@ export function writeMinimalPackage(dir) {
       },
       Groups: [
         { Target: 'Parameter', Name: 'EyeBlink', Ids: ['ParamEyeLOpen', 'ParamEyeROpen'] },
-        { Target: 'Parameter', Name: 'LipSync', Ids: ['ParamMouthOpenY'] },
+        { Target: 'Parameter', Name: 'LipSync', Ids: [mouthId] },
       ],
       HitAreas: [{ Id: 'mesh', Name: 'Head' }],
     },
@@ -573,7 +573,7 @@ export function writeMinimalPackage(dir) {
         Curves: [{ Target: 'Parameter', Id: 'ParamAngleX', Segments: [0, 0, 0, 1, 1] }],
       }),
       'model.smile.exp3.json': JSON.stringify({
-        Parameters: [{ Id: 'ParamMouthOpenY', Value: 1 }],
+        Parameters: [{ Id: mouthId, Value: 1 }],
       }),
       'physics.json': JSON.stringify({
         Meta: { Fps: 60, PhysicsDictionary: [] },

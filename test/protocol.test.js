@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 import { loadMotionSet } from '../src/shared/motions.js';
 import { LIMITS, parseCommand } from '../src/shared/protocol.js';
 import { RIG } from './support.js';
@@ -265,5 +265,23 @@ describe('names inherited from Object', () => {
     expect(parseCommand({ op: 'clip', id: RIG.clips[0] }, { set, rig: noAliasRig }).ops).toEqual([
       { kind: 'clip', id: RIG.clips[0] },
     ]);
+  });
+
+  test('includes an unaliased motion in the fix when named motions also exist', () => {
+    const rig = { ...RIG, clips: ['Idle#1', 'Idle#0'], clipAliases: { Idle: 'Idle#0' } };
+    expect(() => parseCommand({ op: 'clip', id: 'missing' }, { set, rig })).toThrow(
+      /Use one of: Idle, Idle#1 or null/
+    );
+  });
+
+  test('addresses a previously imported motion shadowed by a group alias', () => {
+    const rig = { ...RIG, clips: ['Idle', 'Idle#1'], clipAliases: { Idle: 'Idle#1' } };
+    expect(parseCommand({ op: 'clip', id: 'Idle' }, { set, rig }).ops).toEqual([
+      { kind: 'clip', id: 'Idle#1' },
+    ]);
+    expect(parseCommand({ op: 'clip', id: 'raw:Idle' }, { set, rig }).ops).toEqual([
+      { kind: 'clip', id: 'Idle' },
+    ]);
+    expect(() => parseCommand({ op: 'clip', id: 'missing' }, { set, rig })).toThrow(/raw:Idle/);
   });
 });

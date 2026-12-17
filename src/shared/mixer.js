@@ -61,11 +61,12 @@ export function compose(lower, upper) {
 
 export class Mixer {
   /**
-   * @param {{ set: MotionSet, rig: Rig, state?: Record<string, string>, ui?: Record<string, boolean>, look?: string }} options
+   * @param {{ set: MotionSet, rig: Rig, mouth?: string[], state?: Record<string, string>, ui?: Record<string, boolean>, look?: string }} options
    */
-  constructor({ set, rig, state = {}, ui = {}, look }) {
+  constructor({ set, rig, mouth = ['ParamMouthOpenY'], state = {}, ui = {}, look }) {
     this.set = set;
     this.rig = rig;
+    this.mouth = mouth;
     /** @type {Record<string, string>} */
     this.states = defaultState(set);
     try {
@@ -286,7 +287,8 @@ export class Mixer {
       this.speechWeight = Math.max(0, this.speechWeight - dt / SPEECH_FADE);
     }
     if (this.lastSpeech && this.speechWeight > 0) {
-      const mouth = { ParamMouthOpenY: this.lastSpeech.open, ...this.lastSpeech.vowels };
+      const mouth = { ...this.lastSpeech.vowels };
+      for (const id of this.mouth) mouth[id] = this.lastSpeech.open;
       for (const [id, value] of Object.entries(mouth)) {
         if (this.rig.parameters.some((p) => p.id === id))
           lay(id, { value, weight: this.speechWeight });

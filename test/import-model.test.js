@@ -11,7 +11,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 import { publishModelDir } from '../src/tools/import-files.js';
 import { clipAliasesFromClips, importModel, locateModel3 } from '../src/tools/import-model.js';
 import { convertModel } from '../src/tools/cubism/convert.js';
@@ -106,17 +106,30 @@ describe('clipAliasesFromClips', () => {
 });
 
 describe('publishModelDir', () => {
-  it('publishes files, replaces only generated ones, and leaves no staging folder behind', () => {
+  test('removes new model files when activation fails and keeps unrelated files', async () => {
+    const out = path.join(fresh(), 'model');
+    await expect(
+      publishModelDir(out, [['rig.p2lrt', 'new']], {
+        async activate() {
+          writeFileSync(path.join(out, 'notes.txt'), 'keep');
+          throw new Error('busy');
+        },
+      })
+    ).rejects.toThrow('busy');
+    expect(readdirSync(out)).toEqual(['notes.txt']);
+  });
+
+  it('publishes files, replaces only generated ones, and leaves no staging folder behind', async () => {
     const root = fresh();
     const out = path.join(root, 'model');
-    publishModelDir(out, [
+    await publishModelDir(out, [
       ['a.txt', 'one'],
       ['b.bin', Buffer.from([1, 2])],
     ]);
     expect(readFileSync(path.join(out, 'a.txt'), 'utf8')).toBe('one');
     expect(readFileSync(path.join(out, 'b.bin')).equals(Buffer.from([1, 2]))).toBe(true);
     writeFileSync(path.join(out, 'notes.txt'), 'keep me');
-    publishModelDir(out, [['a.txt', 'two']]);
+    await publishModelDir(out, [['a.txt', 'two']]);
     expect(readFileSync(path.join(out, 'a.txt'), 'utf8')).toBe('two');
     expect(readFileSync(path.join(out, 'notes.txt'), 'utf8')).toBe('keep me');
     expect(readdirSync(out).sort()).toEqual(['a.txt', 'b.bin', 'notes.txt']);
@@ -127,22 +140,22 @@ describe('publishModelDir', () => {
     }
   });
 
-  it('keeps the previous folder and cleans up when writing fails', () => {
+  it('keeps the previous folder and cleans up when writing fails', async () => {
     const root = fresh();
     const out = path.join(root, 'model');
-    publishModelDir(out, [['old.txt', 'keep']]);
-    expect(() =>
+    await publishModelDir(out, [['old.txt', 'keep']]);
+    await expect(
       publishModelDir(out, [
         ['new.txt', 'written'],
         ['bad.bin', /** @type {any} */ (123)],
       ])
-    ).toThrow();
+    ).rejects.toThrow();
     expect(readdirSync(out)).toEqual(['old.txt']);
     expect(readFileSync(path.join(out, 'old.txt'), 'utf8')).toBe('keep');
     expect(readdirSync(root).filter((name) => name.startsWith('.echan-import-'))).toEqual([]);
   });
 
-  it('rolls back already-swapped new files when a later swap fails', () => {
+  it('rolls back already-swapped new files when a later swap fails', async () => {
     const root = fresh();
     const out = path.join(root, 'model');
     mkdirSync(out);
@@ -156,7 +169,7 @@ describe('publishModelDir', () => {
       if (calls === 3) throw new Error('disk full');
       renameSync(src, dest);
     };
-    expect(() =>
+    await expect(
       publishModelDir(
         out,
         [
@@ -166,16 +179,16 @@ describe('publishModelDir', () => {
         ],
         { renameSync: failingRename }
       )
-    ).toThrow(/disk full/);
+    ).rejects.toThrow(/disk full/);
     expect(readdirSync(out)).toEqual(['keep.txt']);
     expect(readFileSync(path.join(out, 'keep.txt'), 'utf8')).toBe('unrelated');
     expect(readdirSync(root).filter((name) => name.startsWith('.echan-import-'))).toEqual([]);
   });
 
-  it('restores all files when a swap fails and keeps the backup if a restore fails', () => {
+  it('restores all files when a swap fails and keeps the backup if a restore fails', async () => {
     const root = fresh();
     const out = path.join(root, 'model');
-    publishModelDir(out, [
+    await publishModelDir(out, [
       ['a.txt', 'old a'],
       ['b.txt', 'old b'],
     ]);
@@ -189,7 +202,7 @@ describe('publishModelDir', () => {
       if (calls === 6) throw new Error('restore a failed');
       renameSync(src, dest);
     };
-    expect(() =>
+    await expect(
       publishModelDir(
         out,
         [
@@ -198,7 +211,7 @@ describe('publishModelDir', () => {
         ],
         { renameSync: failingRename }
       )
-    ).toThrow(/swap b failed/);
+    ).rejects.toThrow(/swap b failed/);
     expect(existsSync(path.join(out, 'a.txt'))).toBe(false);
     expect(readFileSync(path.join(out, 'b.txt'), 'utf8')).toBe('old b');
     const kept = readdirSync(root).filter((name) => name.startsWith('.echan-import-'));
@@ -208,10 +221,10 @@ describe('publishModelDir', () => {
     rmSync(path.join(root, kept[0]), { recursive: true, force: true });
   });
 
-  it('keeps the backup when restoring the current file fails', () => {
+  it('keeps the backup when restoring the current file fails', async () => {
     const root = fresh();
     const out = path.join(root, 'model');
-    publishModelDir(out, [['a.txt', 'old a']]);
+    await publishModelDir(out, [['a.txt', 'old a']]);
     let calls = 0;
     const failingRename = (
       /** @type {import('node:fs').PathLike} */ src,
@@ -221,9 +234,9 @@ describe('publishModelDir', () => {
       if (calls >= 2) throw new Error('swap failed');
       renameSync(src, dest);
     };
-    expect(() => publishModelDir(out, [['a.txt', 'new a']], { renameSync: failingRename })).toThrow(
-      /swap failed/
-    );
+    await expect(
+      publishModelDir(out, [['a.txt', 'new a']], { renameSync: failingRename })
+    ).rejects.toThrow(/swap failed/);
     const kept = readdirSync(root).filter((name) => name.startsWith('.echan-import-'));
     expect(kept).toHaveLength(1);
     expect(readFileSync(path.join(root, kept[0], 'a.txt'), 'utf8')).toBe('old a');

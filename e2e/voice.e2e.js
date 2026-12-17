@@ -1,9 +1,10 @@
 // The tray's voice model and voice pickers, and the daemon starting a stopped engine, against a
 // stub speech.cpp in a fixture voice folder (ECHAN_VOICE_DIR), so nothing real is touched.
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
 import { launch } from './helpers.js';
@@ -115,6 +116,9 @@ test.beforeAll(async () => {
     [
       '#!/bin/sh',
       `if [ "$1" = models ]; then echo '${JSON.stringify(CATALOG)}'; exit 0; fi`,
+      'if [ "$1" = --version ]; then echo "speech.cpp 0.15.0, C API 4.6"; exit 0; fi',
+      'if [ "$1" = voice ] && [ "${3##*/}" = fail.wav ]; then for out do :; done; echo partial > "$out"; exit 2; fi',
+      'if [ "$1" = voice ]; then for out do :; done; cat "$3" > "$out"; exit $?; fi',
       `echo "$@" > '${served}'`,
       '',
     ].join('\n')
@@ -222,4 +226,99 @@ test('with voice on and the engine stopped, the daemon starts it, then speaks', 
   await startFakeEngine();
   await expect.poll(() => asked, { timeout: 15_000 }).toEqual(['おまたせ、おじさん。']);
   await request({ socketPath: ctx.sock, token: ctx.token, path: '/v1/state' });
+});
+
+test('refuses PDD on an older speech engine and preserves the running model', async () => {
+  const before = config().tts;
+  for (const args of [
+    ['model', 'irodori-tts-v5-pdd4'],
+    ['on', '--model', 'irodori-tts-v5-pdd4'],
+  ]) {
+    await expect(
+      promisify(execFile)(process.execPath, ['cli/echan.js', 'voice', ...args], {
+        env: { ...process.env, ECHAN_HOME: ctx.home, ECHAN_VOICE_DIR: voiceDir },
+        timeout: 3_000,
+      })
+    ).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/Fix:.*speech update/) });
+    expect(config().tts).toEqual(before);
+    expect((await fetch(`http://127.0.0.1:${port}/v1/models`)).ok).toBe(true);
+  }
+});
+
+test('preserves both Japanese-named imports and refuses a second write to the same name', async () => {
+  const run = (/** @type {string} */ sample) =>
+    promisify(execFile)(process.execPath, ['cli/echan.js', 'voice', 'import', '--', sample], {
+      env: { ...process.env, ECHAN_HOME: ctx.home, ECHAN_VOICE_DIR: voiceDir },
+    });
+  const first = path.join(ctx.home, '音声一.wav');
+  const second = path.join(ctx.home, '音声二.wav');
+  const library = path.join(ctx.home, 'models', 'voices');
+  writeFileSync(first, 'first');
+  writeFileSync(second, 'second');
+  await run(first);
+  await run(second);
+  expect(readFileSync(path.join(library, '音声一.voice.gguf'), 'utf8')).toBe('first');
+  expect(readFileSync(path.join(library, '音声二.voice.gguf'), 'utf8')).toBe('second');
+
+  writeFileSync(first, 'new contents');
+  await expect(run(first)).rejects.toMatchObject({
+    code: 1,
+    stderr: expect.stringMatching(/already exists/),
+  });
+  expect(readFileSync(path.join(library, '音声一.voice.gguf'), 'utf8')).toBe('first');
+});
+
+test('preserves an explicit output when the voice encoder fails after writing', async () => {
+  const sample = path.join(ctx.home, 'fail.wav');
+  const target = path.join(ctx.home, 'explicit.voice.gguf');
+  writeFileSync(sample, 'recording');
+  writeFileSync(target, 'previous voice');
+  await expect(
+    promisify(execFile)(
+      process.execPath,
+      ['cli/echan.js', 'voice', 'import', '--out', target, '--', sample],
+      { env: { ...process.env, ECHAN_HOME: ctx.home, ECHAN_VOICE_DIR: voiceDir } }
+    )
+  ).rejects.toMatchObject({ code: 2 });
+  expect(readFileSync(target, 'utf8')).toBe('previous voice');
+});
+
+test('restores an explicit voice and its settings after failed activation', async () => {
+  await new Promise((resolve) => engine?.close(() => resolve(undefined)));
+  engine = undefined;
+  const speech = path.join(voiceDir, 'speech-import');
+  const target = path.join(ctx.home, 'previous.voice.gguf');
+  const sample = path.join(ctx.home, 'recording.wav');
+  writeFileSync(sample, 'source');
+  writeFileSync(target, 'previous voice');
+  writeFileSync(
+    speech,
+    [
+      '#!/usr/bin/env node',
+      'const fs = require("node:fs");',
+      'const args = process.argv.slice(2);',
+      'if (args[0] === "voice") { fs.writeFileSync(args.at(-1), "invalid replacement"); process.exit(0); }',
+      'const nameAndFile = args[args.indexOf("--add-voice") + 1];',
+      'if (fs.readFileSync(nameAndFile.split("=")[1], "utf8") !== "previous voice") process.exit(2);',
+      'require("node:http").createServer((_req, res) => res.end("{}")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1");',
+    ].join('\n')
+  );
+  chmodSync(speech, 0o755);
+  const previous = { ...config().tts, speech, voiceFile: target };
+  writeFileSync(path.join(ctx.home, 'config.json'), JSON.stringify({ ...config(), tts: previous }));
+  const run = (/** @type {string[]} */ args) =>
+    promisify(execFile)(process.execPath, ['cli/echan.js', 'voice', ...args], {
+      env: { ...process.env, ECHAN_HOME: ctx.home, ECHAN_VOICE_DIR: voiceDir },
+    });
+  try {
+    await run(['on']);
+    await expect(
+      run(['import', '--name', 'replacement', '--out', target, '--use', '--', sample])
+    ).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/engine exited/) });
+    expect(readFileSync(target, 'utf8')).toBe('previous voice');
+    expect(config().tts).toEqual(previous);
+    expect((await fetch(`http://127.0.0.1:${port}/v1/models`)).ok).toBe(true);
+  } finally {
+    await run(['off']);
+  }
 });

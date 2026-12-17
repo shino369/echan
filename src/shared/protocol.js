@@ -1,7 +1,15 @@
 // The control protocol: validates one JSON command (or a batch) from the CLI and turns it into
 // normalized ops for the controller. Cue-level commands use only names from the motion set;
 // direct-level commands (`op`) reach every rig parameter, clamped to its range.
-import { MotionError, applyState, isObject, onlyKeys, validateCue } from './motions.js';
+import {
+  MotionError,
+  applyState,
+  clipChoices,
+  isObject,
+  onlyKeys,
+  resolveClip,
+  validateCue,
+} from './motions.js';
 import { EASINGS, timelineDuration } from './timeline.js';
 
 export const LIMITS = {
@@ -199,15 +207,12 @@ function parseOp(ctx, c, notes) {
     case 'clip': {
       onlyKeys(c, ['op', 'id']);
       if (c.id === null) return [{ kind: 'clip', id: null }];
-      const aliases = ctx.rig.clipAliases ?? {};
-      const id = Object.hasOwn(aliases, c.id)
-        ? aliases[c.id]
-        : ctx.rig.clips.includes(c.id)
-          ? c.id
-          : null;
+      const id = resolveClip(ctx.rig, c.id);
       if (!id) {
-        const names = Object.keys(aliases).length ? Object.keys(aliases) : ctx.rig.clips;
-        throw new MotionError(`unknown clip "${c.id}"`, `Use one of: ${names.join(', ')} or null`);
+        throw new MotionError(
+          `unknown clip "${c.id}"`,
+          `Use one of: ${clipChoices(ctx.rig).join(', ')} or null`
+        );
       }
       return [{ kind: 'clip', id }];
     }

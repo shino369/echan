@@ -1,6 +1,9 @@
+import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
+import { importModel } from '../src/tools/import-model.js';
+import { writeMinimalPackage } from '../test/cubism-fixtures.js';
 import { launch } from './helpers.js';
 
 test.describe.configure({ mode: 'serial' });
@@ -89,6 +92,25 @@ function playPcm(pcm, generation = '') {
 
 const state = async () =>
   (await request({ socketPath: ctx.sock, token: ctx.token, path: '/v1/state' })).json;
+
+/** @param {string} name */
+const switchModel = (name) =>
+  request({
+    socketPath: ctx.sock,
+    token: ctx.token,
+    method: 'POST',
+    path: '/v1/model',
+    json: { name },
+  });
+
+/** @param {string} name @param {string} [mouthId] */
+async function addCubism(name, mouthId) {
+  const pkg = writeMinimalPackage(path.join(ctx.home, name), mouthId);
+  await importModel({
+    modelPath: pkg.model3Path,
+    outDir: path.join(ctx.home, 'models', 'avatars', name),
+  });
+}
 
 test('lip-syncs streamed speech and closes the mouth after it', async () => {
   const started = Date.now();
@@ -179,4 +201,31 @@ test('refuses a malformed chunk with a fix', async () => {
   });
   expect(res.status).toBe(400);
   expect(res.json.fix).toMatch(/offset/);
+});
+
+test('keeps streaming speech when a model switch is requested', async () => {
+  await addCubism('after-speech');
+  const { exited, kill } = playPcm(vowelPcm(1.5));
+  try {
+    await expect.poll(async () => (await state()).speaking).toBe(true);
+    const busy = await switchModel('after-speech');
+    expect(busy.status).toBe(400);
+    expect(busy.json.fix).toMatch(/speech/);
+    expect(await exited).toEqual({ status: 200 });
+    expect((await switchModel('after-speech')).status).toBe(200);
+  } finally {
+    kill();
+  }
+});
+
+test('drives an imported Cubism model’s custom LipSync parameter', async () => {
+  await addCubism('custom-mouth', 'MouthOpenCustom');
+  expect((await switchModel('custom-mouth')).status).toBe(200);
+  const { exited, kill } = playPcm(vowelPcm(1.5));
+  try {
+    await expect.poll(async () => (await state()).values.MouthOpenCustom).toBeGreaterThan(0.5);
+    expect(await exited).toEqual({ status: 200 });
+  } finally {
+    kill();
+  }
 });

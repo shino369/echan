@@ -169,9 +169,17 @@ describe('startEngine', () => {
   });
 
   test('should report a timeout when the engine never answers', async () => {
+    const child = Object.assign(new EventEmitter(), {
+      pid: 1,
+      unref: vi.fn(),
+      kill: vi.fn(() => {
+        setImmediate(() => child.emit('exit', null, 'SIGKILL'));
+        return true;
+      }),
+    });
     const out = await startEngine(config, {
       up: async () => false,
-      spawn: vi.fn(() => ({ pid: 1, unref() {} })),
+      spawn: vi.fn(() => child),
       writePid: vi.fn(),
       exists: () => true,
       pollMs: 1,
@@ -179,6 +187,7 @@ describe('startEngine', () => {
     });
     expect(out).toMatchObject({ ok: false });
     expect(out.message).toMatch(/did not answer/);
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL');
   });
 
   test('should tell the user to make a voice when the voice file is missing', async () => {
@@ -433,7 +442,7 @@ describe('stopSpeechEngine and reloadEngine', () => {
       path.join('/state', 'server.pid'),
     ]);
     expect(spawn).toHaveBeenCalledTimes(1);
-    expect(out).toMatch(/engine up on port 8199/);
+    expect(out).toEqual({ ok: true, message: 'engine up on port 8199' });
   });
 
   test('should abort reload without spawning if the old server never releases the port', async () => {
@@ -449,11 +458,34 @@ describe('stopSpeechEngine and reloadEngine', () => {
       stopDeadlineMs: 10,
     });
     expect(spawn).not.toHaveBeenCalled();
-    expect(out).toMatch(/did not stop/);
+    expect(out).toEqual({ ok: false, message: expect.stringMatching(/did not stop/) });
   });
 });
 
 describe('withEngineLock', () => {
+  test('keeps a concurrent command out through replacement and restoration startup', async () => {
+    const dir = fresh();
+    let release = () => {};
+    const running = withEngineLock(
+      dir,
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve(undefined);
+        })
+    );
+    const time = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 301_000);
+    const waiting = vi.fn(async () => {});
+    const next = withEngineLock(dir, waiting, { pollMs: 1 });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(waiting).not.toHaveBeenCalled();
+    } finally {
+      time.mockRestore();
+      release();
+      await Promise.all([running, next]);
+    }
+  });
+
   test('runs engine commands one at a time and releases the lock', async () => {
     const dir = fresh();
     /** @type {string[]} */
@@ -834,6 +866,12 @@ describe('OWN_VOICE_NAME', () => {
 });
 
 describe('parseImportArgs', () => {
+  test('keeps distinct Japanese recording names and accepts explicit Japanese names', () => {
+    expect(parseImportArgs(['音声一.wav']).name).toBe('音声一');
+    expect(parseImportArgs(['音声二.wav']).name).toBe('音声二');
+    expect(parseImportArgs(['sample.wav', '--name', '読み上げ']).name).toBe('読み上げ');
+  });
+
   test('should parse audio path, transcript, loudness, and --use flags', () => {
     expect(
       parseImportArgs(['./my sample.wav', '--transcript', 'おはよう。', '--lufs', '-18', '--use'])

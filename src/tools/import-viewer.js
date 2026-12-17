@@ -140,7 +140,7 @@ export function clipAliases(model3, clipIds) {
 /**
  * Writes the model folder for viewer [htmlPath] into [outDir].
  * @param {{
- *   htmlPath: string, outDir: string, model3Path?: string, force?: boolean,
+ *   htmlPath: string, outDir: string, model3Path?: string, force?: boolean, activate?: () => Promise<void>,
  *   maxHtmlBytes?: number, instantiate?: (wasm: Buffer) => Promise<any>
  * }} options
  */
@@ -149,6 +149,7 @@ export async function importViewer({
   outDir,
   model3Path,
   force = false,
+  activate,
   maxHtmlBytes = MAX_HTML_BYTES,
   instantiate = async (wasm) =>
     (await /** @type {any} */ (globalThis).WebAssembly.instantiate(wasm, {})).instance.exports,
@@ -176,6 +177,6 @@ export async function importViewer({
     ['web_ui.json', JSON.stringify(parts.webUi, null, 2) + '\n'],
     ['rig.json', JSON.stringify(rigJson, null, 2) + '\n'],
   ];
-  publishModelDir(outDir, files);
+  await publishModelDir(outDir, files, { force, activate });
   return { outDir, files: files.map(([name]) => name), inventory: rigJson };
 }

@@ -717,10 +717,15 @@ const cliCtx = (deps) => (deps.env ? { env: deps.env } : {});
 /**
  * Asks a running app to load [name]; undefined when no app is running. The app waits up to 20 s
  * for the new model and another 20 s for a rollback, so the request outlives that window.
- * @param {Deps} deps @param {string} name
+ * @param {Deps} deps @param {string | null} name null reloads the current folder without saving
  */
 async function askReload(deps, name) {
-  return unlessDown(call(deps, '/v1/model', { json: { name }, timeoutMs: 45_000 }));
+  return unlessDown(
+    call(deps, '/v1/model', {
+      json: name === null ? { reload: true } : { name },
+      timeoutMs: 45_000,
+    })
+  );
 }
 
 /**
@@ -730,13 +735,21 @@ async function askReload(deps, name) {
  */
 async function activateModel(deps, name) {
   const res = await askReload(deps, name);
-  if (res !== undefined) return res.status === 200 ? 0 : failed(deps, res);
+  if (res !== undefined) {
+    if (res.status === 200) return;
+    const { error, fix } = res.json ?? {};
+    throw Object.assign(
+      new Error(`${error ?? `HTTP ${res.status}`}${fix ? `\nFix: ${fix}` : ''}`),
+      {
+        status: res.status,
+      }
+    );
+  }
   selectModel(name, {
     ctx: cliCtx(deps),
     configFile: settingsFileOf(deps),
     lockOptions: deps.lockOptions,
   });
-  return 0;
 }
 
 /** @param {string[]} args @param {Deps} deps */
@@ -747,12 +760,7 @@ async function runModel(args, deps) {
   const env = deps.env ?? process.env;
   if (args.length === 1) {
     const { dir } = resolveModel(args[0], { ctx });
-    const res = await askReload(deps, args[0]);
-    if (res === undefined) {
-      selectModel(args[0], { ctx, configFile, lockOptions: deps.lockOptions });
-    } else if (res.status !== 200) {
-      return failed(deps, res);
-    }
+    await activateModel(deps, args[0]);
     deps.out(`model: ${args[0]} (${dir})`);
     return 0;
   }
@@ -838,14 +846,46 @@ async function runImport(args, deps) {
       '--model3 applies to viewer HTML imports only; pass the .model3.json path'
     );
   }
-  const result = cubism
-    ? await (deps.importModel ?? importModel)({ modelPath: target, outDir, force: values.force })
-    : await (deps.importViewer ?? importViewer)({
+  let attempted = false;
+  const name = libraryName;
+  const options = {
+    outDir,
+    force: values.force,
+    ...(name && {
+      activate: async () => {
+        attempted = true;
+        await activateModel(deps, name);
+      },
+    }),
+  };
+  const pending = cubism
+    ? (deps.importModel ?? importModel)({ modelPath: target, ...options })
+    : (deps.importViewer ?? importViewer)({
         htmlPath: target,
-        outDir,
         model3Path: values.model3,
-        force: values.force,
+        ...options,
       });
+  const result = await pending.catch(async (error) => {
+    // The app's rollback reload may also have failed if it was displaying the replaced folder.
+    // At this point the importer has put the original files back.
+    if (attempted && error?.status !== 400) {
+      try {
+        const health = await unlessDown(call(deps, '/v1/health'));
+        const active = health?.json?.model;
+        if (typeof active === 'string') {
+          const current = statSync(active, { bigint: true, throwIfNoEntry: false });
+          const restored = statSync(outDir, { bigint: true, throwIfNoEntry: false });
+          if (current && restored && current.dev === restored.dev && current.ino === restored.ino) {
+            const response = await askReload(deps, null);
+            if (response && response.status !== 200) failed(deps, response);
+          }
+        }
+      } catch (rollback) {
+        deps.err(`Could not reload the previous model: ${/** @type {Error} */ (rollback).message}`);
+      }
+    }
+    throw error;
+  });
   const { inventory } = result;
   for (const warning of /** @type {any} */ (result).report?.warnings ?? []) {
     deps.err(`Warning: ${warning}`);
@@ -863,12 +903,7 @@ async function runImport(args, deps) {
     `Imported into ${result.outDir}: ${inventory.parameters.length} parameters, ` +
       `${inventory.expressions.length} expressions, ${inventory.clips.length} clips (${clipSummary})`
   );
-  if (libraryName) {
-    const code = await activateModel(deps, libraryName);
-    if (code !== 0) return code;
-    deps.out(`Active model: ${libraryName}`);
-    return 0;
-  }
+  if (libraryName) deps.out(`Active model: ${libraryName}`);
   return 0;
 }
 

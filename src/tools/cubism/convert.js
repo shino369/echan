@@ -1984,6 +1984,7 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
     /** @type {string} */ (file.split(/[\\/]/).pop()).replace(/\.motion3\.json$/i, '') || 'motion';
   /** Clip ids must be unique across named groups and unnamed-group file stems. */
   const usedClipIds = new Set();
+  const groupAliases = new Set(Object.keys(motions).filter(Boolean));
   for (const [groupName, entries] of Object.entries(motions)) {
     const list = arr(entries);
     list.forEach((rawEntry, idx) => {
@@ -2002,7 +2003,13 @@ export function convertModel(modelDir, model3Name = 'layout.model3.json', option
         clipId = motionStem(entry.File);
       }
       const baseId = clipId;
-      for (let n = 1; usedClipIds.has(clipId); n++) clipId = `${baseId}#${n}`;
+      for (
+        let n = 1;
+        usedClipIds.has(clipId) || (clipId !== groupName && groupAliases.has(clipId));
+        n++
+      ) {
+        clipId = `${baseId}#${n}`;
+      }
       usedClipIds.add(clipId);
       const curves = [];
       const targetCurves = [];

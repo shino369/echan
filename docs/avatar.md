@@ -57,7 +57,7 @@ overrides it for one launch. Imported voice files live beside them in
 are read (up to 256 MB of HTML); the viewer's own JavaScript and WASM are never executed or copied
 — the bundled runtime is written and validates the rig. Files are staged in a private sibling
 folder and moved into place file by file: an existing folder keeps unrelated files, generated
-files are overwritten with a backup restored if the import fails, and a new folder appears
+files are overwritten with a backup restored if writing or activating the replacement fails, and a new folder appears
 atomically, so a failed import leaves no partial model folder. Folder files are owner-only
 (0700/0600). The folder name is the source's name (`Echan.html` → `Echan`,
 the single `.model3.json` stem for a folder, else the folder name) cleaned of path-forbidden
@@ -68,6 +68,7 @@ running app to reload it; `--out <dir>` writes straight to a folder without chan
 `echan model` lists the installed runnable models (a folder needs `p2l.js`, `p2l_runtime.wasm`,
 `rig.json`, and `rig.p2lrt`) with the active one marked; `echan model <name>` saves the choice in
 `config.json` and reloads a running app. The tray's **Model** radio submenu switches the same way.
+If speech is playing, wait for it to finish before switching.
 The tray's **Import** submenu picks a Cubism folder, viewer HTML, or voice sample with
 `dialog.showOpenDialog` and runs the same CLI import (`echan import <path>` or `echan voice import
 <audio> --use`), keeping the Import/Model/Voice menus disabled until it exits and showing a failure
@@ -213,6 +214,7 @@ Routes: `GET /v1/health`, `/v1/rig`, `/v1/state`, `/v1/cues`, `/v1/snapshot?scal
 loads the new model in the window first, and only then saves it in `config.json`, answering
 `{"ok":true,"model":"<name>","dir":"<folder>"}`; a failed load restores the previous model and
 leaves `config.json` unchanged, and an unknown or invalid name is a 400 with a `fix`.
+`{"reload":true}` redraws the active folder without saving a model selection, for import recovery.
 `/v1/health` reports `model` (the active folder) and `modelName` (its library name, or `null` for
 an `ECHAN_MODEL` folder outside the library).
 

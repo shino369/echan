@@ -323,6 +323,64 @@ test('keeps the previous model when a model fails to load', async () => {
   });
   expect(shot.status).toBe(200);
 });
+
+test('restores and redraws an active model when forced reimport fails', async () => {
+  const dir = addModel('reimport');
+  const previous = readFileSync(path.join(dir, 'rig.json'), 'utf8');
+  writeFileSync(
+    path.join(dir, 'motions.json'),
+    JSON.stringify({ schema: 1, cues: { idle: { description: 'rest', clip: 'Idle' } } })
+  );
+  expect((await cli(['model', 'reimport'])).code).toBe(0);
+  const pkg = writeMinimalPackage(path.join(sources, 'without-idle'));
+  const model3 = JSON.parse(readFileSync(pkg.model3Path, 'utf8'));
+  delete model3.FileReferences.Motions;
+  writeFileSync(pkg.model3Path, JSON.stringify(model3));
+
+  const result = await cli(['import', pkg.model3Path, '--name', 'reimport', '--force']);
+
+  expect(result.code).toBe(1);
+  expect(result.err).toContain('did not load');
+  expect(readFileSync(path.join(dir, 'rig.json'), 'utf8')).toBe(previous);
+  expect(config().model).toBe('reimport');
+  await loadedModel('reimport');
+  expect((await cli(['status'])).code).toBe(0);
+});
+
+test('rejects a case-alias import before touching the existing model', async () => {
+  const dir = addModel('CaseCheck');
+  const aliased = path.join(path.dirname(dir), 'casecheck');
+  test.skip(!existsSync(aliased), 'requires a case-insensitive library filesystem');
+  const previous = readFileSync(path.join(dir, 'rig.json'), 'utf8');
+  const pkg = writeMinimalPackage(path.join(sources, 'case-alias'));
+
+  const result = await cli(['import', pkg.model3Path, '--name', 'casecheck', '--force']);
+
+  expect(result.code).toBe(1);
+  expect(result.err).toContain('CaseCheck');
+  expect(readFileSync(path.join(dir, 'rig.json'), 'utf8')).toBe(previous);
+});
+
+test('refreshes the applied tray menu when files arrive inside an existing folder', async () => {
+  await ctx.app.evaluate(({ Tray }) => {
+    const original = Tray.prototype.setContextMenu;
+    Tray.prototype.setContextMenu = function (menu) {
+      const model = menu?.items.find((item) => item.label === 'Model');
+      /** @type {any} */ (globalThis).__lateModelItems = model?.submenu?.items.map(
+        (item) => item.label
+      );
+      return original.call(this, menu);
+    };
+  });
+  mkdirSync(path.join(home, 'models', 'avatars', 'late-copy'));
+  const menu = () => ctx.app.evaluate(() => /** @type {any} */ (globalThis).__lateModelItems);
+  await expect.poll(menu).toBeDefined();
+  expect(await menu()).not.toContain('late-copy');
+
+  addModel('late-copy');
+
+  await expect.poll(menu).toContain('late-copy');
+});
 test('lists the Import submenu and imports a Cubism folder picked in the dialog', async () => {
   expect(await importMenu()).toEqual({
     enabled: true,

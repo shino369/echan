@@ -69,15 +69,41 @@ export function onlyKeys(obj, allowed, where) {
 export const isObject = (x) => typeof x === 'object' && x !== null && !Array.isArray(x);
 
 /** Resolves a clip name (model3 motion group) or raw runtime id. @param {Rig} rig @param {string} clip */
-function resolveClip(rig, clip) {
+export function resolveClip(rig, clip) {
   const aliases = rig.clipAliases ?? {};
   if (Object.hasOwn(aliases, clip)) return aliases[clip];
   if (rig.clips.includes(clip)) return clip;
+  if (typeof clip === 'string' && clip.startsWith('raw:')) {
+    return shadowedClips(rig).get(clip) ?? null;
+  }
   return null;
 }
 
-/** @param {Rig} rig */
-const clipNames = (rig) => Object.keys(rig.clipAliases ?? {}).join(', ') || rig.clips.join(', ');
+/** Alternate addresses for raw ids shadowed by aliases in old rigs. @param {Rig} rig */
+function shadowedClips(rig) {
+  const aliases = rig.clipAliases ?? {};
+  const used = new Set([...Object.keys(aliases), ...rig.clips]);
+  const addresses = new Map();
+  for (const id of rig.clips) {
+    if (!Object.hasOwn(aliases, id) || aliases[id] === id) continue;
+    let address = `raw:${id}`;
+    while (used.has(address)) address += '#';
+    used.add(address);
+    addresses.set(address, id);
+  }
+  return addresses;
+}
+
+/** Group aliases and raw ids for motions without an alias. @param {Rig} rig */
+export function clipChoices(rig) {
+  const aliases = rig.clipAliases ?? {};
+  const aliased = new Set(Object.values(aliases));
+  return [
+    ...Object.keys(aliases),
+    ...rig.clips.filter((id) => !aliased.has(id) && !Object.hasOwn(aliases, id)),
+    ...shadowedClips(rig).keys(),
+  ];
+}
 
 /**
  * Checks parameter values against the rig ranges.
@@ -139,7 +165,10 @@ export function validateCue(name, spec, { rig, looks }) {
   if (s.clip != null) {
     clip = resolveClip(rig, s.clip);
     if (!clip)
-      throw new MotionError(`${where}: unknown clip "${s.clip}"`, `Use one of: ${clipNames(rig)}`);
+      throw new MotionError(
+        `${where}: unknown clip "${s.clip}"`,
+        `Use one of: ${clipChoices(rig).join(', ')}`
+      );
   }
   const look = s.look ?? null;
   const lookNames = ['cursor', ...Object.keys(looks)];
@@ -226,7 +255,7 @@ export function loadMotionSet(raw, rig) {
     if (!idleClip)
       throw new MotionError(
         `idleClip "${r.idleClip}" is not a clip`,
-        `Use one of: ${clipNames(rig)}`
+        `Use one of: ${clipChoices(rig).join(', ')}`
       );
   }
   /** @type {Record<string, number>} */

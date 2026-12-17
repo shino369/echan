@@ -57,6 +57,7 @@ describe('echan CLI', () => {
     const importViewer = vi.fn(async (/** @type {any} */ o) => {
       mkdirSync(o.outDir, { recursive: true });
       for (const file of MODEL_RIG_FILES) writeFileSync(path.join(o.outDir, file), 'x');
+      await o.activate?.();
       return {
         outDir: o.outDir,
         files: [],
@@ -122,6 +123,7 @@ describe('echan CLI', () => {
     const importModel = vi.fn(async (/** @type {any} */ o) => {
       mkdirSync(o.outDir, { recursive: true });
       for (const file of MODEL_RIG_FILES) writeFileSync(path.join(o.outDir, file), 'x');
+      await o.activate?.();
       return {
         outDir: o.outDir,
         files: [],
@@ -135,6 +137,7 @@ describe('echan CLI', () => {
       modelPath: 'M.json',
       outDir: path.join(home, 'models', 'avatars', 'M'),
       force: false,
+      activate: expect.any(Function),
     });
     expect(t.out[0]).toMatch(/\(no motions\)$/);
     expect(t.out[1]).toBe('Active model: M');

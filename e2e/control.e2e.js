@@ -3,6 +3,7 @@ import { inflateSync } from 'node:zlib';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
+import { visibleArea } from '../src/shared/geometry.js';
 import { launch } from './helpers.js';
 
 const VERSION = JSON.parse(
@@ -195,14 +196,29 @@ test('keeps the speech bubble inside the screen when E-chan is near an edge', as
     const bounds = win.getBounds();
     return { bounds, workArea: screen.getDisplayMatching(bounds).workArea };
   });
-  const move = (/** @type {number} */ x, /** @type {number} */ y) =>
-    ctx.app.evaluate(
+  let virtualWorkArea = /** @type {typeof initial.workArea | null} */ (null);
+  const move = async (/** @type {number} */ x, /** @type {number} */ y) => {
+    const bounds = await ctx.app.evaluate(
       ({ BrowserWindow }, pos) => {
         const win = BrowserWindow.getAllWindows()[0];
         win.setBounds({ ...win.getBounds(), x: pos.x, y: pos.y });
+        return win.getBounds();
       },
       { x, y }
     );
+    // macOS clamps the window's top. Shift the work-area edge by the difference to test the
+    // same clipped area in the renderer while retaining the native horizontal move.
+    virtualWorkArea =
+      bounds.y === y ? null : { ...initial.workArea, y: initial.workArea.y + bounds.y - y };
+    if (virtualWorkArea) {
+      await ctx.page.evaluate(
+        (area) => {
+          /** @type {any} */ (window).__echan.bubble.setArea(area);
+        },
+        visibleArea(bounds, virtualWorkArea)
+      );
+    }
+  };
   const measure = async () => {
     const view = await ctx.app.evaluate(({ BrowserWindow, screen }) => {
       const bounds = BrowserWindow.getAllWindows()[0].getBounds();
@@ -228,7 +244,7 @@ test('keeps the speech bubble inside the screen when E-chan is near an edge', as
     });
     return {
       bounds: view.bounds,
-      workArea: view.workArea,
+      workArea: virtualWorkArea ?? view.workArea,
       fontSize: box.fontSize,
       screen: {
         left: view.bounds.x + box.left,

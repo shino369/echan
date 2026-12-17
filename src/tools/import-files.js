@@ -1,19 +1,50 @@
 // Publishes an imported model folder without touching unrelated files already in it: generated
 // files are staged in a private sibling folder (owner-only modes, like the app's data folder),
 // then moved into place one by one with backups so a failure leaves the previous files restored.
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
+import { withFileLock } from '../shared/file-lock.js';
 
 /**
  * @param {string} outDir
  * @param {[string, string | Buffer][]} files
- * @param {{ renameSync?: typeof renameSync }} [ops]
+ * @param {{ renameSync?: typeof renameSync, force?: boolean, activate?: () => Promise<void> }} [ops]
  */
 export function publishModelDir(outDir, files, ops = {}) {
-  const rename = ops.renameSync ?? renameSync;
   const resolved = path.resolve(outDir);
   const parent = path.dirname(resolved);
-  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const base = path.basename(resolved);
+  return withFileLock(path.join(parent, '.echan-import.lock'), async () => {
+    if (ops.activate && existsSync(resolved)) {
+      const names = readdirSync(parent);
+      if (!names.includes(base)) {
+        const match = names.find(
+          (name) => name.normalize().toLowerCase() === base.normalize().toLowerCase()
+        );
+        throw new Error(
+          `model name "${base}" aliases an existing folder\nFix: use ${match ? `"${match}"` : 'its on-disk name'} or choose another name`
+        );
+      }
+    }
+    if (ops.force === false && existsSync(path.join(resolved, 'rig.p2lrt'))) {
+      throw new Error(`${outDir} already holds a model; pass --force to replace it`);
+    }
+    await publish(resolved, files, ops);
+  });
+}
+
+/** @param {string} resolved @param {[string, string | Buffer][]} files @param {NonNullable<Parameters<typeof publishModelDir>[2]>} ops */
+async function publish(resolved, files, ops) {
+  const rename = ops.renameSync ?? renameSync;
+  const parent = path.dirname(resolved);
   const stage = mkdtempSync(path.join(parent, '.echan-import-'));
   try {
     for (const [name, data] of files) {
@@ -21,6 +52,14 @@ export function publishModelDir(outDir, files, ops = {}) {
     }
     if (!existsSync(resolved)) {
       rename(stage, resolved);
+      try {
+        await ops.activate?.();
+      } catch (error) {
+        for (const [name] of files) rmSync(path.join(resolved, name), { force: true });
+        // Leave files another process may have added while activation was pending.
+        if (readdirSync(resolved).length === 0) rmdirSync(resolved);
+        throw error;
+      }
       return;
     }
     // Existing folder: replace only the generated files, keeping everything else in place.
@@ -53,6 +92,7 @@ export function publishModelDir(outDir, files, ops = {}) {
         }
         done.push({ target, saved });
       }
+      await ops.activate?.();
     } catch (error) {
       for (const { target, saved } of done.reverse()) {
         try {

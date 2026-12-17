@@ -606,6 +606,7 @@ let voiceMenu = { models: [], voices: [] };
 let voiceCatalog = null;
 let voiceBusy = false;
 let modelBusy = false;
+let activeAudio = 0;
 let importBusy = false;
 let runningImport = false;
 let quitting = false;
@@ -758,14 +759,19 @@ async function reloadAvatar() {
  * Switches the active model to [name] and reloads the renderer window against its folder. Only a
  * model that loads is saved in config.json; on any failure the previous folder and window are
  * restored. The active folder and its canonical roots are swapped together after resolving them.
- * @param {string} name
+ * @param {string | null} name null reloads the current folder without saving
  */
 async function applyModel(name) {
   if (modelBusy) throw new Error('a model switch is already in progress');
+  if (activeAudio) throw new MotionError('the avatar is speaking', 'retry after speech finishes');
   modelBusy = true;
   buildMenu();
   const previous = { dir: MODEL_DIR, name: activeModelName, roots: modelRoots };
   try {
+    if (name === null) {
+      await reloadAvatar();
+      return { name: activeModelName, dir: MODEL_DIR };
+    }
     const { dir } = resolveModel(name);
     const roots = await modelRootPaths(dir);
     MODEL_DIR = dir;
@@ -934,7 +940,7 @@ function ensureModelWatchers() {
         }
         if (modelWatchers.get(dir)?.watcher === watcher) modelWatchers.delete(dir);
       };
-      watcher = watch(dir, () => {
+      watcher = watch(dir, { recursive: dir === avatarsDir() }, () => {
         if (closed) return;
         if (dirId(dir) !== id) {
           stop();
@@ -1186,9 +1192,11 @@ async function start() {
       chunk: (body) => answer('chunk', body),
       model: async (body) => {
         const name =
-          isRecord(body) && typeof body.name === 'string'
-            ? body.name
-            : configuredModelName(settingsPath());
+          isRecord(body) && body.reload === true
+            ? null
+            : isRecord(body) && typeof body.name === 'string'
+              ? body.name
+              : configuredModelName(settingsPath());
         try {
           const result = await applyModel(name);
           return { ok: true, model: result.name, dir: result.dir };
@@ -1204,18 +1212,27 @@ async function start() {
         return { ok: true };
       },
       audio: async (stream, query) => {
-        const info = await loaded();
-        if (!info.ok || !win || win.isDestroyed()) {
+        if (modelBusy) {
           stream.resume();
-          throw new Error(`the avatar did not load: ${info.error ?? 'window closed'}`);
+          throw new MotionError('a model switch is in progress', 'retry after the model loads');
         }
-        const target = win.webContents;
-        return relayAudio(stream, query, {
-          send: (msg) => {
-            if (!target.isDestroyed()) target.send('audio', msg);
-          },
-          waitEnd: (id, timeoutMs) => ask('audioEnd', { id }, timeoutMs),
-        });
+        activeAudio += 1;
+        try {
+          const info = await loaded();
+          if (!info.ok || !win || win.isDestroyed()) {
+            stream.resume();
+            throw new Error(`the avatar did not load: ${info.error ?? 'window closed'}`);
+          }
+          const target = win.webContents;
+          return await relayAudio(stream, query, {
+            send: (msg) => {
+              if (!target.isDestroyed()) target.send('audio', msg);
+            },
+            waitEnd: (id, timeoutMs) => ask('audioEnd', { id }, timeoutMs),
+          });
+        } finally {
+          activeAudio -= 1;
+        }
       },
     },
   });

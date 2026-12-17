@@ -127,6 +127,7 @@ describe('echan import into the models folder', () => {
   const importer = () =>
     vi.fn(async (/** @type {any} */ o) => {
       makeModel(o.outDir);
+      await o.activate?.();
       return {
         outDir: o.outDir,
         files: [],
@@ -137,6 +138,7 @@ describe('echan import into the models folder', () => {
   const viewer = () =>
     vi.fn(async (/** @type {any} */ o) => {
       makeModel(o.outDir);
+      await o.activate?.();
       return {
         outDir: o.outDir,
         files: [],
@@ -144,10 +146,31 @@ describe('echan import into the models folder', () => {
       };
     });
 
+  it('redraws a restored folder without changing the selection when the active override is unnamed', async () => {
+    let dir = '';
+    const request = vi.fn(async (options) => {
+      if (options.path === '/v1/health') {
+        return { status: 200, json: { model: dir, modelName: null } };
+      }
+      if (options.json.reload) return { status: 200, json: { ok: true } };
+      return { status: 500, json: { error: 'the avatar did not load' } };
+    });
+    const t = io({ importModel: importer(), request });
+    dir = path.join(t.models, 'mine');
+    makeModel(dir);
+    writeFileSync(t.configFile, JSON.stringify({ model: 'echan' }));
+    expect(await main(['import', 'mine.model3.json', '--force'], t.deps)).toBe(1);
+    expect(request).toHaveBeenLastCalledWith(
+      expect.objectContaining({ path: '/v1/model', json: { reload: true } })
+    );
+    expect(t.json().model).toBe('echan');
+  });
+
   it('saves a Cubism import into models/avatars/<name>, selects it, and reloads the app', async () => {
     const t = io({ importModel: importer() });
     expect(await main(['import', 'path/to/大肥鱼.model3.json'], t.deps)).toBe(0);
     expect(t.deps.importModel).toHaveBeenCalledWith({
+      activate: expect.any(Function),
       modelPath: 'path/to/大肥鱼.model3.json',
       outDir: path.join(t.models, '大肥鱼'),
       force: false,
@@ -190,6 +213,7 @@ describe('echan import into the models folder', () => {
     const t = io({ importViewer: viewer() });
     expect(await main(['import', 'Echan.html'], t.deps)).toBe(0);
     expect(t.deps.importViewer).toHaveBeenCalledWith({
+      activate: expect.any(Function),
       htmlPath: 'Echan.html',
       outDir: path.join(t.models, 'Echan'),
       model3Path: undefined,

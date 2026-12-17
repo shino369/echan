@@ -3,7 +3,13 @@
 // the main process's requests (commands, state, rig, cues, snapshot).
 import { parseChunk } from '../shared/chunks.js';
 import { Mixer } from '../shared/mixer.js';
-import { MotionError, loadMotionSet, mergeUserCues, minimalMotions } from '../shared/motions.js';
+import {
+  MotionError,
+  clipChoices,
+  loadMotionSet,
+  mergeUserCues,
+  minimalMotions,
+} from '../shared/motions.js';
 import { BodyFollow } from '../shared/procedural.js';
 import { parseCommand } from '../shared/protocol.js';
 
@@ -29,6 +35,25 @@ export function motionSet(config, rig) {
   }
 }
 
+/** Reads the authored LipSync role from the loaded rig. @param {any} player */
+function mouthParameters({ rt, rig, parameters }) {
+  if (typeof rt.p2l_role_parameters !== 'function') return undefined;
+  const key = new TextEncoder().encode('LipSync\0');
+  const indexesSize = parameters.length * Uint32Array.BYTES_PER_ELEMENT;
+  const size = indexesSize + key.length;
+  const scratch = rt.p2l_alloc(size);
+  if (!scratch) return undefined;
+  try {
+    const keyAt = scratch + indexesSize;
+    new Uint8Array(rt.memory.buffer, keyAt, key.length).set(key);
+    const count = rt.p2l_role_parameters(rig, keyAt, scratch, parameters.length);
+    if (count <= 0 || count > parameters.length) return undefined;
+    return Array.from(new Uint32Array(rt.memory.buffer, scratch, count), (i) => parameters[i]);
+  } finally {
+    rt.p2l_dealloc(scratch, size);
+  }
+}
+
 /**
  * @param {{
  *   player: any, rig: Rig & { canvas?: unknown }, config: any,
@@ -46,6 +71,7 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
   const mixer = new Mixer({
     set: loaded.set,
     rig,
+    mouth: mouthParameters(player),
     state: saved.state,
     ui: saved.ui,
     look: saved.look,
@@ -173,9 +199,7 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
             ok: true,
             parameters: rig.parameters,
             expressions: rig.expressions,
-            clips: Object.keys(rig.clipAliases ?? {}).length
-              ? Object.keys(rig.clipAliases ?? {})
-              : rig.clips,
+            clips: clipChoices(rig),
             hitAreas: rig.hitAreas ?? [],
             cues: cues(),
             states: Object.fromEntries(

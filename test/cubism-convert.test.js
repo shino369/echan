@@ -1197,7 +1197,7 @@ describe('convertModel', () => {
     ]);
   });
 
-  it('gives named and unnamed motion-group clips unique ids in either order', () => {
+  it('reserves group aliases so named and unnamed motion clips remain addressable', () => {
     const motion = JSON.stringify({
       Meta: { Duration: 1, Fps: 30 },
       Curves: [{ Target: 'Parameter', Id: 'ParamA', Segments: [0, 0, 0, 1, 1] }],
@@ -1211,7 +1211,7 @@ describe('convertModel', () => {
     };
     expect(
       ids({ '': [{ File: 'Idle.motion3.json' }], Idle: [{ File: 'm2.motion3.json' }] })
-    ).toEqual(['Idle', 'Idle#1']);
+    ).toEqual(['Idle#1', 'Idle']);
     expect(
       ids({ Idle: [{ File: 'm2.motion3.json' }], '': [{ File: 'Idle.motion3.json' }] })
     ).toEqual(['Idle', 'Idle#1']);
