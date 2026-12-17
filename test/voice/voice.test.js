@@ -882,6 +882,12 @@ describe('parseImportArgs', () => {
     expect(parseImportArgs([sample]).name).toBe('𠮷'.repeat(61));
   });
 
+  test('rejects an explicit --name whose voice file would exceed 255 bytes', () => {
+    expect(() => parseImportArgs(['sample.wav', '--name', '𠮷'.repeat(62)])).toThrow(
+      /exceed 255 bytes[\s\S]*Fix: pass a shorter --name/
+    );
+  });
+
   test('should parse audio path, transcript, loudness, and --use flags', () => {
     expect(
       parseImportArgs(['./my sample.wav', '--transcript', 'おはよう。', '--lufs', '-18', '--use'])

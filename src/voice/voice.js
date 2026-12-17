@@ -545,11 +545,12 @@ export function parseImportArgs(argv) {
     Array.from(stem || 'custom')
       .slice(0, 80)
       .join('');
-  while (
-    name === undefined &&
-    out === undefined &&
-    Buffer.byteLength(`${resolvedName}.voice.gguf`) > 255
-  ) {
+  while (out === undefined && Buffer.byteLength(`${resolvedName}.voice.gguf`) > 255) {
+    if (name !== undefined) {
+      throw new Error(
+        `invalid voice name "${resolvedName}": the file name would exceed 255 bytes\nFix: pass a shorter --name`
+      );
+    }
     resolvedName = resolvedName.replace(/.$/u, '');
   }
   const preset = resolvedName.toLowerCase();
