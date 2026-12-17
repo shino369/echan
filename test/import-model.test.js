@@ -119,6 +119,32 @@ describe('publishModelDir', () => {
     expect(readdirSync(out)).toEqual(['notes.txt']);
   });
 
+  test('keeps removing new model files when one rollback removal fails', async () => {
+    const out = path.join(fresh(), 'model');
+    let calls = 0;
+    await expect(
+      publishModelDir(
+        out,
+        [
+          ['a.txt', 'a'],
+          ['rig.p2lrt', 'rig'],
+        ],
+        {
+          async activate() {
+            throw new Error('invalid model');
+          },
+          /** @type {typeof rmSync} */
+          rmSync(file, options) {
+            calls += 1;
+            if (calls === 1) throw Object.assign(new Error('busy file'), { code: 'EBUSY' });
+            return rmSync(file, options);
+          },
+        }
+      )
+    ).rejects.toThrow('invalid model');
+    expect(readdirSync(out)).toEqual(['a.txt']);
+  });
+
   it('publishes files, replaces only generated ones, and leaves no staging folder behind', async () => {
     const root = fresh();
     const out = path.join(root, 'model');

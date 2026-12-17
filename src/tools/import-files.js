@@ -16,7 +16,7 @@ import { withFileLock } from '../shared/file-lock.js';
 /**
  * @param {string} outDir
  * @param {[string, string | Buffer][]} files
- * @param {{ renameSync?: typeof renameSync, force?: boolean, activate?: () => Promise<void> }} [ops]
+ * @param {{ renameSync?: typeof renameSync, rmSync?: typeof rmSync, force?: boolean, activate?: () => Promise<void> }} [ops]
  */
 export function publishModelDir(outDir, files, ops = {}) {
   const resolved = path.resolve(outDir);
@@ -44,6 +44,7 @@ export function publishModelDir(outDir, files, ops = {}) {
 /** @param {string} resolved @param {[string, string | Buffer][]} files @param {NonNullable<Parameters<typeof publishModelDir>[2]>} ops */
 async function publish(resolved, files, ops) {
   const rename = ops.renameSync ?? renameSync;
+  const remove = ops.rmSync ?? rmSync;
   const parent = path.dirname(resolved);
   const stage = mkdtempSync(path.join(parent, '.echan-import-'));
   try {
@@ -55,9 +56,19 @@ async function publish(resolved, files, ops) {
       try {
         await ops.activate?.();
       } catch (error) {
-        for (const [name] of files) rmSync(path.join(resolved, name), { force: true });
+        for (const [name] of files) {
+          try {
+            remove(path.join(resolved, name), { force: true });
+          } catch {
+            // Keep removing the rest; the activation error matters more.
+          }
+        }
         // Leave files another process may have added while activation was pending.
-        if (readdirSync(resolved).length === 0) rmdirSync(resolved);
+        try {
+          if (readdirSync(resolved).length === 0) rmdirSync(resolved);
+        } catch {
+          // The folder stays while another process uses it.
+        }
         throw error;
       }
       return;
