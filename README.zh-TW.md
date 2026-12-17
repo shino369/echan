@@ -142,7 +142,7 @@ node cli/echan.js uninstall --scope global
 
 `install` 在修改任何檔案前都會先建立備份（`<file>.echan-backup-<time>`），遇到無效的 JSON 檔案會保持原樣不修改，而 `uninstall` 只會移除 echan 自己的設定項目與技能複本。
 
-安裝的 hook 會從 clone 執行 `hooks/echan/hook.js`，因此在 clone 中執行 `git pull` 與 `pnpm install` 即可更新。技能是複本，若要更新請再次執行 `install`。
+安裝的 hook 會從 clone 執行 `hooks/echan/hook.js`，因此在 clone 中執行 `git pull` 與 `pnpm install` 即可更新。技能是複本，其中的指令範例會改寫為 `node "<clone>/cli/echan.js"`；若要更新請再次執行 `install`。
 
 在 [kyoten](https://github.com/shino369/kyoten) 工作區（含有 `.kyoten/` 資料夾的目錄）中，請改以 kyoten 外掛的方式加入 echan（見下節）：`install` 會先顯示警告，僅在確認或加上 `--yes` 時才會安裝於該處。
 

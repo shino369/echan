@@ -193,7 +193,9 @@ behind them:
   user-level hook point is verified.
 - dsh is not written: it runs the Claude Code entries through the user's bridge.
 - Skills are copied, not linked, so a moved clone leaves no dangling link; re-running
-  `echan install` refreshes them.
+  `echan install` refreshes them. The copy's SKILL.md has kyoten's `pnpm plugin run echan` examples
+  (and the lead sentence) rewritten to `node "<clone>/cli/echan.js"` with forward slashes; the repo
+  copy stays in kyoten form for the kyoten plugin.
 
 ### 7.2 kyoten plugin
 

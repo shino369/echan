@@ -196,7 +196,8 @@ Every file `install` edits is backed up first (`<file>.echan-backup-<time>`), in
 untouched, and `uninstall` removes only echan's own entries and skill copy.
 
 The installed hooks run `hooks/echan/hook.js` from the clone, so `git pull` and `pnpm install` in
-the clone update them. The skill is a copy: run `install` again to refresh it.
+the clone update them. The skill is a copy with its command examples rewritten to
+`node "<clone>/cli/echan.js"`: run `install` again to refresh it.
 
 In a [kyoten](https://github.com/shino369/kyoten) workspace (a folder with `.kyoten/`), add echan
 as a kyoten plugin instead (below):

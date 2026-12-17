@@ -67,6 +67,21 @@ function save(file, before, next, now) {
 }
 
 /**
+ * SKILL.md as installed outside kyoten: every example runs the clone's CLI, quoted and with forward
+ * slashes so it works in sh, Git Bash, cmd, and PowerShell. The repo copy stays in kyoten form.
+ * @param {string} text @param {string} clone @returns {string}
+ */
+export function rewriteSkill(text, clone) {
+  const cli = `node "${path.join(clone, 'cli', 'echan.js').replaceAll('\\', '/')}"`;
+  return text
+    .replace(
+      /Run every command as `pnpm plugin run echan <command>` in kyoten, or `node <clone>\/cli\/echan\.js\s*<command>` elsewhere\./,
+      `Run every command as \`${cli} <command>\`.`
+    )
+    .replaceAll('pnpm plugin run echan', cli);
+}
+
+/**
  * Copies skills/echan into [dir], unless a folder that echan did not make is already there.
  * @param {string} clone @param {string} dir @returns {string} what happened
  */
@@ -76,6 +91,8 @@ function copySkill(clone, dir) {
   }
   rmSync(dir, { recursive: true, force: true });
   cpSync(path.join(clone, 'skills', 'echan'), dir, { recursive: true });
+  const skillFile = path.join(dir, 'SKILL.md');
+  writeFileSync(skillFile, rewriteSkill(readFileSync(skillFile, 'utf8'), clone));
   writeFileSync(path.join(dir, SKILL_MARK), JSON.stringify({ clone }) + '\n');
   return `copied to ${dir}`;
 }

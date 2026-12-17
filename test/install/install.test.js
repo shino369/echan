@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { install, SKILL_MARK, uninstall } from '../../install/index.js';
+import { install, rewriteSkill, SKILL_MARK, uninstall } from '../../install/index.js';
 import { target } from '../../install/targets.js';
 import { fresh } from '../support.js';
 
@@ -79,6 +79,32 @@ describe('install and uninstall', () => {
     const skill = path.join(home, '.claude', 'skills', 'echan');
     expect(readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toMatch(/^---\r?\nname: echan\r?\n/);
     expect(read(path.join(skill, SKILL_MARK))).toEqual({ clone: CLONE });
+  });
+
+  it('writes the installed skill with the local CLI command, not kyoten', () => {
+    const { home, base } = setup();
+    install({ ...base, harnesses: ['claude'], scope: 'global' });
+    const skill = path.join(home, '.claude', 'skills', 'echan', 'SKILL.md');
+    const cli = `node "${path.join(CLONE, 'cli', 'echan.js').replaceAll('\\', '/')}"`;
+    const text = readFileSync(skill, 'utf8');
+    expect(text).toContain(`Run every command as \`${cli} <command>\`.`);
+    expect(text).toContain(`\`${cli} snapshot <out.png> --scale 0.5\``);
+    expect(text).not.toContain('pnpm plugin run echan');
+    expect(text).not.toContain('<clone>');
+    // The repo copy stays in kyoten form for the kyoten plugin.
+    expect(readFileSync(path.join(CLONE, 'skills', 'echan', 'SKILL.md'), 'utf8')).toContain(
+      'pnpm plugin run echan <command>'
+    );
+  });
+
+  it('rewrites every example and quotes a clone path with spaces', () => {
+    const raw = readFileSync(path.join(CLONE, 'skills', 'echan', 'SKILL.md'), 'utf8');
+    const cli = 'node "/Users/me/my clone/cli/echan.js"';
+    const text = rewriteSkill(raw, '/Users/me/my clone');
+    expect(text).toContain(`Run every command as \`${cli} <command>\`.`);
+    expect(text).toContain(`${cli} params ParamAngleX=15 ParamEyeLOpen=0.3 --fade 0.3 --hold 3`);
+    expect(text).not.toContain('pnpm plugin run echan');
+    expect(text).not.toContain('<clone>');
   });
 
   it.skipIf(process.platform === 'win32')('keeps a private file private in its backup', () => {

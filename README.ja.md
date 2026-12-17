@@ -142,7 +142,7 @@ node cli/echan.js uninstall --scope global
 
 `install` が編集するファイルはすべて事前にバックアップされ（`<file>.echan-backup-<time>`）、不正な JSON はそのまま残されます。また、`uninstall` は echan 自身の設定項目とスキルのコピーのみを削除します。
 
-インストールされたフックはクローンの `hooks/echan/hook.js` を実行するため、クローンで `git pull` と `pnpm install` を実行すれば更新されます。スキルはコピーなので、更新するには `install` をもう一度実行してください。
+インストールされたフックはクローンの `hooks/echan/hook.js` を実行するため、クローンで `git pull` と `pnpm install` を実行すれば更新されます。スキルはコピーで、コマンド例は `node "<clone>/cli/echan.js"` に書き換えられます。更新するには `install` をもう一度実行してください。
 
 [kyoten](https://github.com/shino369/kyoten) ワークスペース（`.kyoten/` があるフォルダー）では、代わりに kyoten プラグインとして echan を追加してください（後述）。`install` はまず警告を出し、確認するか `--yes` を指定した場合のみインストールを実行します。
 
