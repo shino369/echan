@@ -872,6 +872,16 @@ describe('parseImportArgs', () => {
     expect(parseImportArgs(['sample.wav', '--name', '読み上げ']).name).toBe('読み上げ');
   });
 
+  test('keeps a supplementary-plane character at the voice name limit', () => {
+    const name = `${'a'.repeat(79)}𠮷`;
+    expect(parseImportArgs([`${name}b.wav`]).name).toBe(name);
+  });
+
+  test('leaves room for the voice extension on filesystems with a byte limit', () => {
+    const sample = `${'𠮷'.repeat(62)}.wav`;
+    expect(parseImportArgs([sample]).name).toBe('𠮷'.repeat(61));
+  });
+
   test('should parse audio path, transcript, loudness, and --use flags', () => {
     expect(
       parseImportArgs(['./my sample.wav', '--transcript', 'おはよう。', '--lufs', '-18', '--use'])

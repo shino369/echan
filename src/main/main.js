@@ -48,8 +48,10 @@ import {
   initialModel,
   isModelDir,
   modelChoices,
+  modelDirFor,
   resolveModel,
   selectModel,
+  validModelName,
 } from '../shared/models.js';
 import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
 import { openModelsFolder } from './folders.js';
@@ -1191,12 +1193,19 @@ async function start() {
       },
       chunk: (body) => answer('chunk', body),
       model: async (body) => {
-        const name =
-          isRecord(body) && body.reload === true
-            ? null
-            : isRecord(body) && typeof body.name === 'string'
-              ? body.name
-              : configuredModelName(settingsPath());
+        const input = isRecord(body) ? body : {};
+        let name = null;
+        if ('reload' in input) {
+          if (!validModelName(input.reload)) {
+            throw new MotionError('invalid model redraw target', 'use an installed model name');
+          }
+          const restored = dirId(modelDirFor(input.reload));
+          if (!restored || restored !== dirId(MODEL_DIR)) {
+            return { ok: true, model: activeModelName, dir: MODEL_DIR };
+          }
+        } else {
+          name = typeof input.name === 'string' ? input.name : configuredModelName(settingsPath());
+        }
         try {
           const result = await applyModel(name);
           return { ok: true, model: result.name, dir: result.dir };

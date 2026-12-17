@@ -347,6 +347,58 @@ test('restores and redraws an active model when forced reimport fails', async ()
   expect((await cli(['status'])).code).toBe(0);
 });
 
+test('leaves the current model loaded when recovery names another folder', async () => {
+  addModel('recovery-target');
+  expect((await cli(['model', 'alpha'])).code).toBe(0);
+  const before = ctx.page.url();
+  const redraw = (/** @type {string} */ reload) =>
+    request({
+      socketPath: ctx.sock,
+      token: ctx.token,
+      method: 'POST',
+      path: '/v1/model',
+      json: { reload },
+    });
+  const response = await redraw('recovery-target');
+  expect(response.status).toBe(200);
+  expect(response.json.model).toBe('alpha');
+  expect((await redraw('invalid/name')).status).toBe(400);
+  expect(ctx.page.url()).toBe(before);
+  expect(config().model).toBe('alpha');
+});
+
+test('plays the same raw clip after reloading a saved cue', async () => {
+  const pkg = writeMinimalPackage(path.join(sources, 'motion-collision'));
+  const model3 = JSON.parse(readFileSync(pkg.model3Path, 'utf8'));
+  const entries = model3.FileReferences.Motions.Idle;
+  model3.FileReferences.Motions = { '': entries, idle: entries };
+  writeFileSync(pkg.model3Path, JSON.stringify(model3));
+  const imported = await cli(['import', pkg.model3Path, '--name', 'motion-collision']);
+  expect(imported.code, imported.err).toBe(0);
+  const defined = await request({
+    socketPath: ctx.sock,
+    token: ctx.token,
+    method: 'POST',
+    path: '/v1/command',
+    json: {
+      op: 'define',
+      cue: 'raw_idle',
+      spec: { description: 'unnamed motion', clip: 'raw:idle' },
+      save: true,
+    },
+  });
+  expect(defined.status).toBe(200);
+  const file = path.join(home, 'motions.user.json');
+  await expect.poll(() => existsSync(file)).toBe(true);
+  expect((await cli(['model', 'motion-collision'])).code).toBe(0);
+  expect(
+    await ctx.page.evaluate(() => {
+      const avatar = /** @type {any} */ (window).__echan;
+      return avatar.mixer.set.cues.raw_idle.clip;
+    })
+  ).toBe('idle');
+});
+
 test('rejects a case-alias import before touching the existing model', async () => {
   const dir = addModel('CaseCheck');
   const aliased = path.join(path.dirname(dir), 'casecheck');

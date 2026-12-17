@@ -245,6 +245,25 @@ test('refuses PDD on an older speech engine and preserves the running model', as
   }
 });
 
+test('restores the model settings when reloading throws before the engine stops', async () => {
+  if (!engine) await startFakeEngine();
+  const before = config().tts;
+  const blockedVoiceDir = path.join(ctx.home, 'blocked-voice');
+  mkdirSync(path.join(blockedVoiceDir, 'state', 'generation'), { recursive: true });
+  await expect(
+    promisify(execFile)(
+      process.execPath,
+      ['cli/echan.js', 'voice', 'model', 'irodori-tts-mf:q8_0'],
+      {
+        env: { ...process.env, ECHAN_HOME: ctx.home, ECHAN_VOICE_DIR: blockedVoiceDir },
+        timeout: 3000,
+      }
+    )
+  ).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/generation/) });
+  expect(config().tts).toEqual(before);
+  expect((await fetch(`http://127.0.0.1:${port}/v1/models`)).ok).toBe(true);
+});
+
 test('preserves both Japanese-named imports and refuses a second write to the same name', async () => {
   const run = (/** @type {string} */ sample) =>
     promisify(execFile)(process.execPath, ['cli/echan.js', 'voice', 'import', '--', sample], {

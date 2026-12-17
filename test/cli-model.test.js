@@ -146,22 +146,18 @@ describe('echan import into the models folder', () => {
       };
     });
 
-  it('redraws a restored folder without changing the selection when the active override is unnamed', async () => {
-    let dir = '';
+  it('requests one redraw scoped to the restored folder without changing the selection', async () => {
     const request = vi.fn(async (options) => {
-      if (options.path === '/v1/health') {
-        return { status: 200, json: { model: dir, modelName: null } };
-      }
-      if (options.json.reload) return { status: 200, json: { ok: true } };
+      if (options.json?.reload) return { status: 200, json: { ok: true } };
       return { status: 500, json: { error: 'the avatar did not load' } };
     });
     const t = io({ importModel: importer(), request });
-    dir = path.join(t.models, 'mine');
-    makeModel(dir);
+    makeModel(path.join(t.models, 'mine'));
     writeFileSync(t.configFile, JSON.stringify({ model: 'echan' }));
     expect(await main(['import', 'mine.model3.json', '--force'], t.deps)).toBe(1);
+    expect(request).toHaveBeenCalledTimes(2);
     expect(request).toHaveBeenLastCalledWith(
-      expect.objectContaining({ path: '/v1/model', json: { reload: true } })
+      expect.objectContaining({ path: '/v1/model', json: { reload: 'mine' } })
     );
     expect(t.json().model).toBe('echan');
   });

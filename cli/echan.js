@@ -257,10 +257,15 @@ const record = (deps) => recordClone(deps.installFile ?? installPath(), deps.roo
 /** The config file: a test override, else the real one in the data folder. @param {Deps} deps */
 const settingsFileOf = (deps) => deps.settingsFile ?? settingsPath();
 
+/** @param {{ status: number, json?: any }} res */
+function responseError(res) {
+  const { error, fix } = res.json ?? {};
+  return `${error ?? `HTTP ${res.status}`}${fix ? `\nFix: ${fix}` : ''}`;
+}
+
 /** @param {Deps} deps @param {{ status: number, json?: any }} res */
 function failed(deps, res) {
-  const json = res.json ?? {};
-  deps.err(`Error: ${json.error ?? `HTTP ${res.status}`}${json.fix ? `\nFix: ${json.fix}` : ''}`);
+  deps.err(`Error: ${responseError(res)}`);
   return 1;
 }
 
@@ -715,17 +720,12 @@ async function runOff(args, deps) {
 const cliCtx = (deps) => (deps.env ? { env: deps.env } : {});
 
 /**
- * Asks a running app to load [name]; undefined when no app is running. The app waits up to 20 s
+ * Asks a running app to load a model; undefined when no app is running. The app waits up to 20 s
  * for the new model and another 20 s for a rollback, so the request outlives that window.
- * @param {Deps} deps @param {string | null} name null reloads the current folder without saving
+ * @param {Deps} deps @param {{ name: string } | { reload: string }} json
  */
-async function askReload(deps, name) {
-  return unlessDown(
-    call(deps, '/v1/model', {
-      json: name === null ? { reload: true } : { name },
-      timeoutMs: 45_000,
-    })
-  );
+function askReload(deps, json) {
+  return unlessDown(call(deps, '/v1/model', { json, timeoutMs: 45_000 }));
 }
 
 /**
@@ -734,16 +734,10 @@ async function askReload(deps, name) {
  * @param {Deps} deps @param {string} name
  */
 async function activateModel(deps, name) {
-  const res = await askReload(deps, name);
+  const res = await askReload(deps, { name });
   if (res !== undefined) {
     if (res.status === 200) return;
-    const { error, fix } = res.json ?? {};
-    throw Object.assign(
-      new Error(`${error ?? `HTTP ${res.status}`}${fix ? `\nFix: ${fix}` : ''}`),
-      {
-        status: res.status,
-      }
-    );
+    throw Object.assign(new Error(responseError(res)), { status: res.status });
   }
   selectModel(name, {
     ctx: cliCtx(deps),
@@ -868,18 +862,10 @@ async function runImport(args, deps) {
   const result = await pending.catch(async (error) => {
     // The app's rollback reload may also have failed if it was displaying the replaced folder.
     // At this point the importer has put the original files back.
-    if (attempted && error?.status !== 400) {
+    if (name && attempted && error?.status !== 400) {
       try {
-        const health = await unlessDown(call(deps, '/v1/health'));
-        const active = health?.json?.model;
-        if (typeof active === 'string') {
-          const current = statSync(active, { bigint: true, throwIfNoEntry: false });
-          const restored = statSync(outDir, { bigint: true, throwIfNoEntry: false });
-          if (current && restored && current.dev === restored.dev && current.ino === restored.ino) {
-            const response = await askReload(deps, null);
-            if (response && response.status !== 200) failed(deps, response);
-          }
-        }
+        const response = await askReload(deps, { reload: name });
+        if (response && response.status !== 200) failed(deps, response);
       } catch (rollback) {
         deps.err(`Could not reload the previous model: ${/** @type {Error} */ (rollback).message}`);
       }

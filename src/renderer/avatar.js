@@ -6,6 +6,7 @@ import { Mixer } from '../shared/mixer.js';
 import {
   MotionError,
   clipChoices,
+  clipReference,
   loadMotionSet,
   mergeUserCues,
   minimalMotions,
@@ -153,7 +154,7 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
       if (result.note) notes.push(result.note);
       if (result.defined && result.save) {
         const { name, ...spec } = result.defined;
-        host.defined({ name, spec });
+        host.defined({ name, spec: { ...spec, clip: clipReference(rig, spec.clip) } });
       }
     }
     report();

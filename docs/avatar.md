@@ -109,8 +109,9 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   (`""`, common in VTube Studio exports) names each clip from its motion file stem
   (`mtnBody_angry`, duplicate stems suffixed `#1`). Ids stay unique across named groups and file
   stems in either order. `rig.json` `clipAliases` maps each named group to its first clip so
-  `echan clip Idle` works; unnamed groups have no alias and play by id. Expressions keep the
-  PSD2Live id convention (file stem, `layout.smile.exp3.json` → `smile`).
+  `echan clip Idle` works. If a group alias shadows a clip id, `echan rig` lists a `raw:` reference
+  for that clip. Expressions keep the PSD2Live id convention (file stem,
+  `layout.smile.exp3.json` → `smile`).
 - Inactivity: when a band binding value leaves its key range, Cubism hides that mesh or deformer
   (and its descendants). The converter adds guard keys around the Cubism thresholds
   `f32(first - 10^-decimals)` and `f32(last + 10^-decimals)` with opacity or glue intensity 0,
@@ -214,7 +215,8 @@ Routes: `GET /v1/health`, `/v1/rig`, `/v1/state`, `/v1/cues`, `/v1/snapshot?scal
 loads the new model in the window first, and only then saves it in `config.json`, answering
 `{"ok":true,"model":"<name>","dir":"<folder>"}`; a failed load restores the previous model and
 leaves `config.json` unchanged, and an unknown or invalid name is a 400 with a `fix`.
-`{"reload":true}` redraws the active folder without saving a model selection, for import recovery.
+`{"reload":"<name>"}` redraws the active folder if it matches the named library folder, without
+saving a model selection.
 `/v1/health` reports `model` (the active folder) and `modelName` (its library name, or `null` for
 an `ECHAN_MODEL` folder outside the library).
 

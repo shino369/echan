@@ -79,7 +79,7 @@ export function resolveClip(rig, clip) {
   return null;
 }
 
-/** Alternate addresses for raw ids shadowed by aliases in old rigs. @param {Rig} rig */
+/** Alternate addresses for raw ids shadowed by aliases. @param {Rig} rig */
 function shadowedClips(rig) {
   const aliases = rig.clipAliases ?? {};
   const used = new Set([...Object.keys(aliases), ...rig.clips]);
@@ -92,6 +92,16 @@ function shadowedClips(rig) {
     addresses.set(address, id);
   }
   return addresses;
+}
+
+/** Returns a reference that resolves back to the runtime clip id. @param {Rig} rig @param {string | null} id */
+export function clipReference(rig, id) {
+  if (id !== null && resolveClip(rig, id) !== id) {
+    for (const [reference, clip] of shadowedClips(rig)) {
+      if (clip === id) return reference;
+    }
+  }
+  return id;
 }
 
 /** Group aliases and raw ids for motions without an alias. @param {Rig} rig */
