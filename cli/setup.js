@@ -150,7 +150,7 @@ export async function setup(options) {
       name: 'voice engine (speech.cpp)',
       ok: speechFound,
       detail: speech,
-      fix: `install speech.cpp and its weights (docs/voice.md), or set "tts.speech" in ${configFile}`,
+      fix: `echan voice install (installs speech.cpp; weights: docs/voice.md), or set "tts.speech" in ${configFile}`,
     },
     {
       name: 'ffplay (voice without the avatar)',

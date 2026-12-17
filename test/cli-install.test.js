@@ -171,7 +171,9 @@ describe('echan setup', () => {
     });
     expect(t.out).toContain('✓ Node.js 24 or later: found 24.1.0');
     expect(t.out.find((l) => l.startsWith('✗ ffplay'))).toMatch(/Fix: brew install ffmpeg/);
-    expect(t.out.find((l) => l.startsWith('✗ voice engine'))).toMatch(/docs\/voice\.md/);
+    expect(t.out.find((l) => l.startsWith('✗ voice engine'))).toMatch(
+      /echan voice install.*docs\/voice\.md/
+    );
     expect(t.out.at(-1)).toMatch(/^Next:/);
     t.out.length = 0;
     await main(['setup', '--voice-config', voice], t.deps);

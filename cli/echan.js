@@ -43,6 +43,7 @@ import { install, uninstall } from '../install/index.js';
 import { HARNESSES } from '../install/targets.js';
 import { recordClone, setup } from './setup.js';
 import { download, installModel, packModel, pinnedModel } from './assets.js';
+import { installSpeech } from './speech.js';
 import { loadConfig } from '../src/voice/config.js';
 import { importViewer } from '../src/tools/import-viewer.js';
 import { importModel, locateModel3 } from '../src/tools/import-model.js';
@@ -75,6 +76,10 @@ Voice and avatar (single config.json in the data folder; on also records this cl
 copied out of it, such as the kyoten plugin)
   voice on                        Turn voice on and start the engine
   voice off                       Turn voice off, stop speaking, and stop the engine
+  voice install [--version <v>] [--no-modify-path]
+                                  Install speech.cpp with its official installer script (latest,
+                                  or <v>); the installer checks SHA-256 and adds it to PATH unless
+                                  --no-modify-path is given
   voice <command…>                Any engine command: status, stop, model, voice, asr, test,
                                   make, import (echan voice help prints their usage)
   bubble on|off                   Show or hide the speech bubble (also controls bubble fallback)
@@ -115,7 +120,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  *   ask?: (question: string) => Promise<string>, fetch?: typeof fetch, modelDir?: string, setupOptions?: Partial<import('./setup.js').SetupOptions>,
  *   importViewer?: typeof importViewer, importModel?: typeof importModel, request?: typeof request, socketPath?: string,
  *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void,
- *   spawn?: typeof nodeSpawn, lockOptions?: { lockTimeoutMs?: number, staleMs?: number }
+ *   spawn?: typeof nodeSpawn, lockOptions?: { lockTimeoutMs?: number, staleMs?: number },
+ *   installSpeech?: typeof installSpeech
  * }} Deps
  */
 
@@ -357,9 +363,27 @@ async function stopVoice(deps) {
 }
 
 /** @param {string[]} args @param {Deps} deps */
+async function runVoiceInstall(args, deps) {
+  const { values } = parseArgs({
+    args,
+    options: { version: { type: 'string' }, 'no-modify-path': { type: 'boolean', default: false } },
+  });
+  await (deps.installSpeech ?? installSpeech)({
+    ...(values.version !== undefined && { version: values.version }),
+    ...(values['no-modify-path'] && { noModifyPath: true }),
+    ...(deps.fetch && { fetchImpl: deps.fetch }),
+  });
+  deps.out(
+    'Next: node cli/echan.js voice on (Irodori weights download on first start; Drama-3 is a manual download: docs/voice.md)'
+  );
+  return 0;
+}
+
+/** @param {string[]} args @param {Deps} deps */
 async function runVoice(args, deps) {
   const [sub] = args;
   if (sub === undefined) throw new UsageError('voice takes on, off, or an engine command');
+  if (sub === 'install') return runVoiceInstall(args.slice(1), deps);
   if (sub === 'stop') {
     await unlessDown(call(deps, '/v1/stop', { json: {}, daemon: true }));
     return voiceCli(args, deps);

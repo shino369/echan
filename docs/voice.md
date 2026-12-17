@@ -86,6 +86,13 @@ Drama-3 and Irodori-TTS v4.1 run on 0.11.4. The `irodori-tts-v5` presets and the
 `irodori-tts-v5-pdd2` (with their distilled codec decoders) need **0.19.0 or later**: update an
 existing install with `speech update`.
 
+**With echan:** `node cli/echan.js voice install` downloads speech.cpp's official installer
+script (`install.ps1` or `install.sh`) and runs it (with `--version X.Y.Z` when given), so the
+release lookup, `SHA256SUMS` check, unpacking, and install layout below stay speech.cpp's own.
+The installer adds its bin folder to `PATH` unless you pass `--no-modify-path`; echan finds the
+engine at its default path either way. It installs no weights (§2.3), and needs PowerShell on
+Windows or `sh`, `curl`, and `unzip` on macOS and Linux.
+
 - **macOS (Apple Silicon / Metal):**
   ```bash
   curl -fsSL https://raw.githubusercontent.com/nyosegawa/speech.cpp/main/install.sh -o /tmp/speech-install.sh

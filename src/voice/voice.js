@@ -360,7 +360,7 @@ export const CANDIDATES = 6;
 
 /** `echan voice help`; docs/cli.md is generated from it (pnpm docs:cli). */
 export const VOICE_USAGE =
-  'usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]';
+  'usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]';
 
 /**
  * 16-bit mono PCM as a WAVE file.

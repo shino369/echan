@@ -390,3 +390,51 @@ describe('echan off', () => {
     expect(t.request).not.toHaveBeenCalled();
   });
 });
+
+describe('echan voice install', () => {
+  const next =
+    'Next: node cli/echan.js voice on (Irodori weights download on first start; Drama-3 is a manual download: docs/voice.md)';
+
+  it('runs the official installer with --version and --no-modify-path', async () => {
+    const installSpeech = vi.fn(async () => ({ url: 'u', version: '0.19.0' }));
+    const fetch = vi.fn();
+    const t = io({ installSpeech, fetch });
+    expect(
+      await main(['voice', 'install', '--version', '0.19.0', '--no-modify-path'], t.deps)
+    ).toBe(0);
+    expect(installSpeech).toHaveBeenCalledWith({
+      version: '0.19.0',
+      noModifyPath: true,
+      fetchImpl: fetch,
+    });
+    expect(t.out).toEqual([next]);
+    expect(t.err).toEqual([]);
+    expect(t.spawned).toEqual([]);
+  });
+
+  it('passes no flags for a plain install', async () => {
+    const installSpeech = vi.fn(async () => ({ url: 'u', version: null }));
+    const t = io({ installSpeech });
+    expect(await main(['voice', 'install'], t.deps)).toBe(0);
+    expect(installSpeech).toHaveBeenCalledWith({});
+    expect(t.out).toEqual([next]);
+  });
+
+  it('prints the installer error with its Fix line and exits 1', async () => {
+    const installSpeech = vi.fn(async () => {
+      throw new Error('could not reach github\nFix: check the network');
+    });
+    const t = io({ installSpeech });
+    expect(await main(['voice', 'install'], t.deps)).toBe(1);
+    expect(t.err).toEqual(['Error: could not reach github\nFix: check the network']);
+  });
+
+  it('rejects unknown options and extra arguments with a usage error', async () => {
+    const installSpeech = vi.fn();
+    const t = io({ installSpeech });
+    expect(await main(['voice', 'install', 'extra'], t.deps)).toBe(2);
+    expect(await main(['voice', 'install', '--nope'], t.deps)).toBe(2);
+    expect(await main(['voice', 'install', '--version'], t.deps)).toBe(2);
+    expect(installSpeech).not.toHaveBeenCalled();
+  });
+});
