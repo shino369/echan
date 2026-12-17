@@ -26,7 +26,7 @@
 ## 主要特色
 
 - **透明且永遠置頂的 Live2D 桌面角色** — 支援母音對嘴、定時顯示的對話框、透明區域點擊穿透、拖曳／縮放／系統匣操作，並在代理程式執行工具或完成回合時自動做出反應。
-- **本機日文語音** — 由 [speech.cpp](docs/voice.md) 驅動，支援 Drama-3-Japanese 或 Irodori-TTS 模型權重、角色語氣標籤，以及口語化日文改寫。
+- **本機日文語音** — 由 [speech.cpp](https://github.com/nyosegawa/speech.cpp)（[docs/voice.md](docs/voice.md)）驅動，支援 Drama-3-Japanese 或 Irodori-TTS 模型權重、角色語氣標籤，以及口語化日文改寫。
 - **雙層式代理程式控制** — 提供簡短的動作提示（cue）名稱（`echan cue teasing`、`echan state outfit=pop`），讓小型模型也能穩定操作；同時支援直接控制任意綁定參數、表情、動作片段或時間軸。
 - **四種獨立運作模式** — 可自由切換「語音＋桌面角色」、僅語音、僅桌面角色，或全部關閉。
 - **僅限本機的 IPC 通訊** — 使用依使用者隔離的 Unix socket（權限 0600）或 Windows 具名管線（named pipe），並以個別使用者的 `auth.token` 權杖進行驗證。不開啟 TCP 連接埠，也不依賴雲端託管服務。
@@ -36,7 +36,7 @@
 
 - Node.js 24 以上版本與 pnpm 12（`corepack enable`）
 - macOS 或 Windows 11（Linux 理論上可運作，但尚未測試；若 umask 為 0002，每次執行 `git pull` 後請重新執行 `echan setup`，因為 hook 會拒絕群組具寫入權限的儲存庫檔案）
-- 語音引擎：[speech.cpp](docs/voice.md)（`echan voice install`），搭配 Drama-3-Japanese 或 Irodori-TTS 模型權重
+- 語音引擎：[speech.cpp](https://github.com/nyosegawa/speech.cpp)，搭配 Drama-3-Japanese 或 Irodori-TTS 模型權重（引擎可用 `echan voice install` 安裝，詳見 [docs/voice.md](docs/voice.md)）
 - `ffplay`（ffmpeg），用於未開啟桌面角色時播放語音
 
 <a id="quick-start"></a>
