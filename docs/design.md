@@ -221,7 +221,8 @@ behind them:
   `Import` menu runs either from a native file dialog; `Model` and `echan model <name>` switch
   models; `echan fetch` installs the built-in model in `<data>/model/`. A model without
   `motions.json` gets a minimal set (idle, one cue per expression).
-- **Engine:** the speech.cpp binary and weights, installed and checksummed by hand (voice.md §2).
+- **Engine:** the speech.cpp binary, installed by `echan voice install` (running speech.cpp's
+  official installer, which checks its SHA-256) or by hand, and its weights (voice.md §2).
 
 ## 9. Configuration
 
