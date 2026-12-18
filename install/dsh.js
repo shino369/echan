@@ -20,7 +20,7 @@ export function patchDsh(text, clone) {
   if (doc.errors.length || !isSeq(doc.contents))
     return { refused: 'Expected a valid YAML patch list. Fix the file and retry.' };
   const list = doc.contents;
-  const name = clone && path.resolve(clone, 'hooks', 'echan', 'dsh.js').replaceAll('\\', '/');
+  const name = clone && path.resolve(clone, 'hooks', 'echan', 'dsh.js').replaceAll(path.sep, '/');
   for (const [i, row] of list.items.entries()) {
     if (!isMap(row)) continue;
     const insert = row.get('insert');

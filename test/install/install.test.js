@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parseDocument } from 'yaml';
 import { install, rewriteSkill, SKILL_MARK, uninstall } from '../../install/index.js';
 import { target } from '../../install/targets.js';
 import { fresh } from '../support.js';
@@ -230,9 +231,13 @@ describe('native DSH home overlay', () => {
     expect(readFileSync(installed.backup ?? '', 'utf8')).toBe(original);
     expect(readFileSync(file, 'utf8')).toContain('/hooks/echan/dsh.js');
     expect(install(options)[0].changed).toBe(false);
-    const moved = path.join(home, 'New Clone');
+    const moved = path.join(home, 'Parent\\Folder', 'New Clone');
     install({ ...options, clone: moved, now: () => new Date(1) });
     expect(readFileSync(file, 'utf8')).toContain('New Clone/hooks/echan/dsh.js');
+    const overlay = parseDocument(readFileSync(file, 'utf8'));
+    expect(path.normalize(String(overlay.getIn([1, 'insert', 0, 'name'])))).toBe(
+      path.join(moved, 'hooks', 'echan', 'dsh.js')
+    );
     expect(uninstall({ ...options, now: () => new Date(2) })[0].changed).toBe(true);
     expect(readFileSync(file, 'utf8')).toBe(original);
     expect(uninstall(options)[0].changed).toBe(false);
