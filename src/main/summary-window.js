@@ -8,7 +8,7 @@ let editor = null;
 
 /** @param {boolean} hidden */
 export function openSummarySettings(hidden) {
-  if (editor) {
+  if (editor && !editor.isDestroyed()) {
     if (editor.isMinimized()) editor.restore();
     editor.focus();
     return;
@@ -32,7 +32,7 @@ export function openSummarySettings(hidden) {
   });
   editor = win;
   win.once('closed', () => {
-    editor = null;
+    if (editor === win) editor = null;
   });
   if (hidden) win.setOpacity(0);
   win.once('ready-to-show', () => (hidden ? win.showInactive() : win.show()));

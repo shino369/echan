@@ -129,3 +129,37 @@ test('does not rewrite an untouched route with a dormant profile', async () => {
     await app.close();
   }
 });
+
+test('keeps the replacement editor when reopening during the closed event', async () => {
+  const { app } = await launch();
+  try {
+    const first = await openEditor(app);
+    await expect(first.getByLabel('Summary mode')).toBeVisible();
+    const result = await app.evaluate(async ({ BrowserWindow }) => {
+      const editor = BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Summary settings');
+      if (!editor) throw new Error('Missing summary window');
+      const open = () =>
+        /** @type {any} */ (globalThis)
+          .__echanTray()
+          .find((/** @type {any} */ item) => item.label === 'Summary settings…')
+          .click();
+      // Re-enter the menu before the original closed listener clears its reference.
+      let error = '';
+      editor.prependOnceListener('closed', () => {
+        try {
+          open();
+        } catch (err) {
+          error = String(err);
+        }
+      });
+      const closed = new Promise((resolve) => editor.once('closed', () => resolve(undefined)));
+      editor.destroy();
+      await closed;
+      open();
+      return { error, windows: BrowserWindow.getAllWindows().length };
+    });
+    expect(result).toEqual({ error: '', windows: 2 });
+  } finally {
+    await app.close();
+  }
+});
