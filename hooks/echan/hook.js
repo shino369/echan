@@ -482,6 +482,19 @@ export async function main({
       return 'started';
     }
   }
+  return deliver(body, { dir, env, hookDir, timeoutMs, spawn });
+}
+
+/**
+ * Shared transport for shell hooks and the native DSH observer.
+ * @param {object} body
+ * @param {{dir:string,env:NodeJS.ProcessEnv,hookDir?:string,timeoutMs?:number,spawn?:typeof nodeSpawn}} io
+ * @returns {Promise<'ok'|'down'|'failed'|'started'>}
+ */
+export async function deliver(
+  body,
+  { dir, env, hookDir = path.dirname(fileURLToPath(import.meta.url)), timeoutMs = 800, spawn }
+) {
   const token = readAuthToken(dir);
   // On Windows, never post unredacted events to a predictable unauthenticated pipe before auth.token exists.
   const sent =

@@ -86,6 +86,29 @@ describe('createDaemon', () => {
   const open = [];
   afterEach(() => open.splice(0).forEach((d) => d.close()));
 
+  it.each([true, false])(
+    'pairs native and fork DSH replies once (native first %s)',
+    async (nativeFirst) => {
+      const { daemon, spoken } = setup();
+      open.push(daemon);
+      const reply = 'できたよ。';
+      const bridge = {
+        ...stop(reply).payload,
+        transcript_path: '',
+        dsh_model: { profile: 'web', provider: 'local', model: 'qwen' },
+      };
+      const native = { harness: 'dsh', payload: { ...bridge, dsh_native: true } };
+      const legacy = { harness: 'claude', payload: bridge };
+      for (const body of nativeFirst ? [native, legacy] : [legacy, native]) daemon.event(body);
+      await flush(daemon);
+      expect(spoken).toEqual([reply]);
+      daemon.event(native);
+      daemon.event(native);
+      await flush(daemon);
+      expect(spoken).toEqual([reply, reply, reply]);
+    }
+  );
+
   it('speaks a reply through the sink and drains it', async () => {
     const { daemon, deps, sinks, spoken } = setup();
     open.push(daemon);

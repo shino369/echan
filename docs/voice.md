@@ -465,7 +465,22 @@ A string selects a model on that harness. An object can route the summary to ano
   A missing HTTPS endpoint or unavailable writer falls back to the opening sentences.
   After upgrading, refresh kyoten's copied hook (README) and stop the old daemon with
   `node cli/echan.js daemon stop` so the next event starts the new version.
-- Standalone DSH can share the installed Claude entries through the Claude hooks bridge.
+- Stock DSH's Claude hooks omit the assistant text and transcript. Load the bundled
+  Cordis plugin to forward visible text and the generating profile, provider and model
+  from live session events. Completed turns produce replies, tool results can produce
+  progress, and aborted turns, side chats and subagents are ignored. For a one-off
+  launch, put the following in a separate file and run `dsh web --patch /path/to/file.yml`
+  with the absolute path to your clone in the file.
+
+  ```yaml
+  - insert:
+      - id: echan-dsh
+        name: /absolute/path/to/echan/hooks/echan/dsh.js
+  ```
+
+- A custom Claude bridge that includes the assistant text still works on its own.
+  When both sources send the same final text for a session within ten seconds,
+  the daemon plays the first copy once.
   E-chan recognizes `dsh_model` or a bridge reply with an empty `transcript_path`.
   If your bridge supplies neither marker, point it at a separate copy of the hook
   entries with `--harness dsh` in place of `--harness claude`.
@@ -474,7 +489,7 @@ A string selects a model on that harness. An object can route the summary to ano
   names and rejected overrides fall back to the main model on that provider. Model lookup
   and the override share half of the time left after startup, leaving the other half for
   the main model. A failed main request uses the opening sentences of the reply.
-- DSH needs a bridge that supplies `dsh_model` with `profile`, `provider` and `model`
+- A custom bridge can supply `dsh_model` with `profile`, `provider` and `model`
   alongside `last_assistant_message`. For older bridges, set an explicit DSH
   `profile` to use its saved default. Without either, E-chan reads the opening sentences.
   Another CLI targeting DSH defaults to the `headless` profile. DSH must be on PATH.

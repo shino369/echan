@@ -11,6 +11,7 @@ import {
 import http from 'node:http';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { apply as applyDsh } from '../../hooks/echan/dsh.js';
 import * as hook from '../../hooks/echan/hook.js';
 import { daemonSocketPath, dataDir, ensureAuthToken } from '../../src/shared/paths.js';
 import { fresh } from '../support.js';
@@ -281,6 +282,47 @@ describe('startDaemon', () => {
     expect(child.unref).toHaveBeenCalled();
     child.emit('error', new Error('ignored'));
   });
+});
+
+it('delivers native DSH turns over the private socket, skipping writers and disabled output', async () => {
+  const dir = fresh();
+  const daemon = await fakeDaemon(dir);
+  const ctx = { get: () => ({ name: 'headless' }), on: vi.fn() };
+  try {
+    vi.stubEnv('ECHAN_HOME', dir);
+    vi.stubEnv('KYOTEN_VOICE_TAGGER', '1');
+    applyDsh(ctx);
+    expect(ctx.on).not.toHaveBeenCalled();
+    vi.stubEnv('KYOTEN_VOICE_TAGGER', '');
+    applyDsh(ctx);
+    const event = ctx.on.mock.calls[0][1];
+    const session = { header: { id: 's' } };
+    event(session, { type: 'tool/call', data: {} });
+    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true}');
+    event(session, {
+      type: 'assistant/message',
+      data: {
+        turn: 2,
+        message: {
+          source: { provider: 'local', model: 'test' },
+          content: [{ type: 'text', text: 'hello' }],
+        },
+      },
+    });
+    event(session, { type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } });
+    await vi.waitFor(() => expect(daemon.events).toHaveLength(1));
+    expect(daemon.events[0]).toMatchObject({
+      harness: 'dsh',
+      event: 'stop',
+      payload: {
+        last_assistant_message: 'hello',
+        dsh_model: { profile: 'headless', provider: 'local', model: 'test' },
+      },
+    });
+  } finally {
+    vi.unstubAllEnvs();
+    await daemon.close();
+  }
 });
 
 describe('main', () => {

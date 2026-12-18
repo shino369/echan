@@ -4,7 +4,7 @@ import http from 'node:http';
 import { listenPrivate } from '../shared/listen.js';
 import { validAuthToken } from '../shared/paths.js';
 import { redactSecrets } from '../agents/redact.js';
-import { handleStop, progressOf, replyOf, selectProgress } from '../voice/hook.js';
+import { handleStop, progressOf, replyOf, selectProgress, textHash } from '../voice/hook.js';
 import { dshRoute } from '../voice/dsh.js';
 import { bubbleLines, showLines, toolHook } from './avatar.js';
 import { toHookInput } from './events.js';
@@ -44,6 +44,10 @@ export function createDaemon(deps) {
   let idleTimer;
   /** @type {Map<string, string>} */
   const lastNoteBySession = new Map();
+  // The fork's Stop hook fires just before native turn/end. Match only opposite
+  // sources and consume each pair, so repeated replies in one source still play.
+  /** @type {Map<string,{hash:string,native:boolean,at:number}>} */
+  const dshStops = new Map();
   /** @type {number | undefined} */
   let lastProgressAt;
   /** @type {Promise<void>} */
@@ -112,6 +116,23 @@ export function createDaemon(deps) {
 
   /** @param {import('./events.js').DaemonEvent} input */
   async function handle(input) {
+    if (input.harness === 'dsh' && input.event === 'stop' && input.session) {
+      const reply = replyOf(input);
+      if (reply) {
+        const hash = textHash(reply);
+        const native = input.raw?.dsh_native === true;
+        const at = now();
+        const prior = dshStops.get(input.session);
+        dshStops.delete(input.session);
+        if (prior && prior.native !== native && prior.hash === hash && at - prior.at < 10000)
+          return;
+        dshStops.set(input.session, { hash, native, at });
+        if (dshStops.size > MAX_PROGRESS_SESSIONS) {
+          const oldest = dshStops.keys().next().value;
+          if (oldest !== undefined) dshStops.delete(oldest);
+        }
+      }
+    }
     const switches = deps.loadSwitches();
     const toApp = switches.avatar ? await deps.app.ensure() : false;
     const hook = toApp ? toolHook(input) : null;

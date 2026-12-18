@@ -21,6 +21,7 @@ import { toSpeech } from './speech.js';
  *   raw?: {
  *     last_assistant_message?: unknown,
  *     dsh_model?: unknown,
+ *     dsh_native?: boolean,
  *     transcript_path?: unknown,
  *     transcriptPath?: unknown,
  *     turn_id?: unknown,
@@ -44,7 +45,8 @@ function resolveAgyTranscript(file) {
 }
 
 /** @param {string} text */
-const textHash = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 12);
+export const textHash = (text) =>
+  crypto.createHash('sha256').update(text).digest('hex').slice(0, 12);
 
 /**
  * Read the last final assistant reply from an Antigravity (`agy`) transcript.
