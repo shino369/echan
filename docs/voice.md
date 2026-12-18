@@ -500,7 +500,10 @@ A string selects a model on that harness. An object can route the summary to ano
 
 - A custom Claude bridge that includes the assistant text still works on its own.
   When both sources send the same final text for a session within ten seconds,
-  the daemon plays the first copy once.
+  the daemon plays the reply once. If a bridge reply arrives first without model information,
+  the daemon waits up to 250 ms for a matching native reply with a model. It then uses that
+  reply's profile, provider, model and writer together. After this wait the bridge reply
+  proceeds on its own and a late duplicate is suppressed.
   E-chan recognizes `dsh_model` or a bridge reply with an empty `transcript_path`.
   If your bridge supplies neither marker, point it at a separate copy of the hook
   entries with `--harness dsh` in place of `--harness claude`.

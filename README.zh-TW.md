@@ -162,6 +162,8 @@ pnpm plugin run echan voice on              # and/or avatar on
 
 如果使用官方版 DSH，請執行 `pnpm plugin run echan install --harness dsh --scope global`，然後重新啟動 DSH。其他 CLI 的 hook 已由 kyoten 管理，因此透過 kyoten 執行 `install` 時，系統會拒絕安裝這些 hook。提示詞提醒會透過 kyoten 的 `prompt` 外掛事件傳遞，並指示代理程式使用 `pnpm plugin run echan <command>`；若 kyoten 版本過舊而尚未支援該事件，將會拒絕載入 `hook.json`，請先更新 kyoten。
 
+kyoten 會原樣轉送 DSH 橋接程式提供的欄位。若要使用目前工作階段中選取的模型產生摘要，請安裝上述原生外掛。如果舊版橋接程式傳送回覆文字時未附上 `dsh_model`，也可以在 **Summary settings… → DSH → DSH profile** 指定現有的設定檔（例如 `web`）。此時會使用該設定檔儲存的預設模型。若兩者皆未設定，E-chan 會使用回覆開頭的幾句話。
+
 此 hook 採靜默且失敗開放（fail-open）設計，約在 60 ms 內就會返回。技能則會教導代理程式如何透過 `pnpm plugin run echan <command>` 執行桌面角色指令。
 
 外掛只會複製 hook 與技能；應用程式、daemon 與語音引擎都從 clone 執行。要更新時，請在 clone 中執行 `git pull` 與 `pnpm install`。若也要更新複製的檔案，請先執行 `pnpm plugin remove --hook echan --skill echan`，再重新執行 `plugin add` 那一行。

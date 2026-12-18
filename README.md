@@ -233,6 +233,12 @@ on this path. The prompt reminder
 comes through kyoten's `prompt` plugin event and names `pnpm plugin run echan <command>`; a kyoten
 version older than that event rejects `hook.json`, so update kyoten first.
 
+kyoten forwards the fields supplied by the DSH bridge. To follow the model selected in the
+current session, install the native plugin above. If an older bridge sends reply text without
+`dsh_model`, you can also set **Summary settings… → DSH → DSH profile** to an existing profile
+such as `web`. This uses the profile's saved default. Without either, E-chan uses the opening
+sentences.
+
 The hook is silent and fail-open, and returns in about 60 ms. The skill teaches agents the avatar
 commands, run as `pnpm plugin run echan <command>`.
 

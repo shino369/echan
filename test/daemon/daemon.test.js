@@ -129,6 +129,78 @@ describe('createDaemon', () => {
     }
   );
 
+  it.each([true, false])(
+    'uses the native DSH route and writer when a kyoten bridge lacks a route (native first %s)',
+    async (nativeFirst) => {
+      vi.useFakeTimers();
+      vi.stubEnv('ECHAN_HOME', fresh('ec-'));
+      try {
+        const { daemon, deps } = setup();
+        open.push(daemon);
+        const raw = { ...stop('要約する返事だよ。').payload, transcript_path: '' };
+        const bridge = {
+          writerId: 'aaaaaa0000',
+          payload: { event: 'stop', harness: 'dsh', session: 's', raw },
+        };
+        const route = { profile: 'web', provider: 'splash', model: 'qwen' };
+        const native = {
+          writerId: 'bbbbbb0000',
+          harness: 'dsh',
+          payload: { ...raw, dsh_native: true, dsh_model: route },
+        };
+        daemon.event(nativeFirst ? native : bridge);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(deps.speak).toHaveBeenCalledTimes(nativeFirst ? 1 : 0);
+        daemon.event(nativeFirst ? bridge : native);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(deps.speak).toHaveBeenCalledOnce();
+        expect(deps.speak.mock.calls[0][1].spoken).toMatchObject({
+          dsh: route,
+          writerId: native.writerId,
+        });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(deps.speak).toHaveBeenCalledOnce();
+      } finally {
+        vi.unstubAllEnvs();
+        vi.useRealTimers();
+      }
+    }
+  );
+
+  it('plays a legacy DSH stop alone after a bounded wait and suppresses a late native copy', async () => {
+    vi.useFakeTimers();
+    try {
+      const { daemon, spoken } = setup();
+      open.push(daemon);
+      const payload = stop('昔の返事だよ。').payload;
+      daemon.event({ harness: 'dsh', payload });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(spoken).toEqual(['昔の返事だよ。']);
+      daemon.event({
+        harness: 'dsh',
+        payload: {
+          ...payload,
+          dsh_native: true,
+          dsh_model: { profile: 'web', provider: 'local', model: 'qwen' },
+        },
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(spoken).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not play a waiting legacy DSH stop after cancellation', async () => {
+    const { daemon, spoken } = setup();
+    open.push(daemon);
+    daemon.event({ harness: 'dsh', payload: stop('中止してね。').payload });
+    await new Promise((resolve) => setImmediate(resolve));
+    daemon.stop();
+    await flush(daemon);
+    expect(spoken).toEqual([]);
+  });
+
   it('pairs simultaneous DSH stops even when the engine takes more than ten seconds to start', async () => {
     let clock = 0;
     const { daemon, spoken } = setup({

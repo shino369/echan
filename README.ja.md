@@ -162,6 +162,8 @@ pnpm plugin run echan voice on              # and/or avatar on
 
 公式版 DSH を使う場合は、`pnpm plugin run echan install --harness dsh --scope global` を実行し、DSH を再起動してください。ほかの CLI のフックは kyoten が管理しているため、この構成では `install` はそれらのインストールを拒否します。プロンプト時の通知は kyoten の `prompt` プラグインイベント経由で行われ、`pnpm plugin run echan <command>` の形式でコマンドを案内します。このイベントに対応していない古いバージョンの kyoten では `hook.json` が拒否されるため、先に kyoten を更新してください。
 
+kyoten は DSH ブリッジから受け取ったフィールドをそのまま転送します。現在のセッションで選択したモデルを要約にも使うには、上記のネイティブプラグインをインストールしてください。古いブリッジが返信本文に `dsh_model` を付けずに送信する場合は、**Summary settings… → DSH → DSH profile** に `web` などの既存のプロファイルを指定することもできます。その場合は、プロファイルに保存されたデフォルトのモデルが使われます。どちらも設定しない場合、エーちゃんは返信の冒頭の数文を使います。
+
 フックは静かに動作するフェイルオープン設計で、約 60 ms で終了します。スキルはエージェントにアバター操作コマンド（`pnpm plugin run echan <command>` として実行）の使い方を教えます。
 
 プラグインがコピーするのはフックとスキルだけで、アプリ、デーモン、音声エンジンはクローンから動きます。更新するには、クローンで `git pull` と `pnpm install` を実行します。コピーも更新する場合は、`pnpm plugin remove --hook echan --skill echan` の後に `plugin add` の行をもう一度実行してください。

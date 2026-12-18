@@ -16,6 +16,9 @@ export const IDLE_MS = 30 * 60 * 1000;
 export { MAX_EVENT_BYTES };
 export const MAX_QUEUE = 64;
 const MAX_PROGRESS_SESSIONS = 64;
+const DSH_ROUTE_WAIT_MS = 250;
+/** @typedef {import('./events.js').DaemonEvent} DaemonEvent */
+/** @typedef {{hash:string,native:boolean,at:number,replace?:(event:DaemonEvent)=>void}} DshStop */
 /** After a failed engine start, events wait this long before the daemon tries again. */
 export const ENGINE_RETRY_MS = 60 * 1000;
 
@@ -48,7 +51,9 @@ export function createDaemon(deps) {
   const lastNoteBySession = new Map();
   // The fork's Stop hook fires just before native turn/end. Match only opposite
   // sources and consume each pair, so repeated replies in one source still play.
-  /** @type {Map<string,{hash:string,native:boolean,at:number}>} */
+  /** @type {Set<()=>void>} */
+  const waiting = new Set();
+  /** @type {Map<string,DshStop>} */
   const dshStops = new Map();
   /** @type {number | undefined} */
   let lastProgressAt;
@@ -116,26 +121,53 @@ export function createDaemon(deps) {
     idleTimer.unref?.();
   }
 
-  /** @param {import('./events.js').DaemonEvent} input */
-  function pairedDshStop(input) {
-    if (input.harness === 'dsh' && input.event === 'stop' && input.session) {
-      const reply = replyOf(input);
-      if (reply) {
-        const hash = textHash(reply);
-        const native = input.raw?.dsh_native === true;
-        const at = now();
-        const prior = dshStops.get(input.session);
-        dshStops.delete(input.session);
-        if (prior && prior.native !== native && prior.hash === hash && at - prior.at < 10000)
-          return true;
-        dshStops.set(input.session, { hash, native, at });
-        if (dshStops.size > MAX_PROGRESS_SESSIONS) {
-          const oldest = dshStops.keys().next().value;
-          if (oldest !== undefined) dshStops.delete(oldest);
-        }
+  /**
+   * A bridge can finish just before Cordis reports the generating model. Hold
+   * its queue position briefly. The route and the writer belong to the same
+   * event, so a match must replace the whole event, not just its metadata.
+   * @param {DshStop} entry @param {DaemonEvent} bridge
+   * @returns {Promise<DaemonEvent|null>}
+   */
+  function waitForRoute(entry, bridge) {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => finish(bridge), DSH_ROUTE_WAIT_MS);
+      const cancel = () => finish(null);
+      /** @param {DaemonEvent|null} selected */
+      function finish(selected) {
+        clearTimeout(timer);
+        waiting.delete(cancel);
+        delete entry.replace;
+        if (selected !== bridge) void releaseWriter(bridge.writerId);
+        resolve(selected);
       }
+      entry.replace = finish;
+      waiting.add(cancel);
+    });
+  }
+
+  /** @param {DaemonEvent} input */
+  function selectEvent(input) {
+    if (input.harness !== 'dsh' || input.event !== 'stop' || !input.session) return input;
+    const reply = replyOf(input);
+    if (!reply) return input;
+    const hash = textHash(reply);
+    const native = input.raw?.dsh_native === true;
+    const routed = dshRoute(input.raw?.dsh_model);
+    const at = now();
+    const prior = dshStops.get(input.session);
+    dshStops.delete(input.session);
+    if (prior && prior.native !== native && prior.hash === hash && at - prior.at < 10000) {
+      if (prior.replace && routed) prior.replace(input);
+      else void releaseWriter(input.writerId);
+      return null;
     }
-    return false;
+    const entry = { hash, native, at };
+    dshStops.set(input.session, entry);
+    if (dshStops.size > MAX_PROGRESS_SESSIONS) {
+      const oldest = dshStops.keys().next().value;
+      if (oldest !== undefined) dshStops.delete(oldest);
+    }
+    return !native && !routed ? waitForRoute(entry, input) : input;
   }
 
   /** @param {import('./events.js').DaemonEvent} input */
@@ -267,10 +299,8 @@ export function createDaemon(deps) {
       if (!input) return { ok: false, error: 'not a hook event' };
       if (queued >= MAX_QUEUE) return { ok: false, error: 'daemon queue full' };
       // Pair at arrival, before a slow engine or avatar startup can delay playback.
-      if (pairedDshStop(input)) {
-        void releaseWriter(input.writerId);
-        return { ok: true };
-      }
+      const selected = selectEvent(input);
+      if (!selected) return { ok: true };
       // Codex can append a final reply or start another turn as soon as this event is acknowledged.
       if (input.harness === 'codex' && input.event === 'post_tool') {
         input.progressNote = progressOf(input);
@@ -278,17 +308,25 @@ export function createDaemon(deps) {
       armIdle();
       queued++;
       queue = queue
-        .then(() => handle(input))
+        .then(async () => {
+          const event = await selected;
+          if (!event) return;
+          try {
+            await handle(event);
+          } finally {
+            void releaseWriter(event.writerId);
+          }
+        })
         .catch((error) => log(`event: ${error instanceof Error ? error.message : error}`))
         .finally(() => {
           queued--;
-          void releaseWriter(input.writerId);
         });
       return { ok: true };
     },
     /** Waits until every queued event is handled (tests and shutdown). */
     settled: () => queue,
     stop() {
+      for (const cancel of waiting) cancel();
       runner.cancel();
       return { ok: true };
     },
@@ -297,6 +335,7 @@ export function createDaemon(deps) {
     },
     close() {
       clearTimeout(idleTimer);
+      for (const cancel of waiting) cancel();
       runner.cancel();
     },
   };
