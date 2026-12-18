@@ -6,6 +6,7 @@
  * The writer's answer is untrusted: it only becomes speech, after `toSpeech`
  * and the tag allowlist.
  */
+import { SUMMARY_MODELS, validSummaryModel } from '../shared/summary.js';
 import os from 'node:os';
 import { redactSecrets } from '../agents/redact.js';
 import { toSpeech } from './speech.js';
@@ -258,8 +259,7 @@ export async function write(prompt, config, style, deps) {
     (deps.harness !== 'dscc' || !/^https:\/\//i.test(deps.dsccEnv?.ANTHROPIC_BASE_URL ?? ''))
   )
     throw new Error('DSCC requires the originating DeepSeek shell');
-  const modelId = harness === 'claude' || dscc ? /^\w[\w.:/@-]*(?:\[1m\])?$/ : /^\w[\w.:/@-]*$/;
-  if (model !== undefined && (typeof model !== 'string' || !modelId.test(model))) {
+  if (model !== undefined && !validSummaryModel(harness, model)) {
     throw new Error('Invalid summary model');
   }
   if (harness === 'agy' && !customCommand) {
@@ -280,7 +280,7 @@ export async function write(prompt, config, style, deps) {
   const [cmd, args] = agentCommand(
     dscc ? 'claude' : harness,
     target ? { ...style, command: undefined } : style,
-    dscc ? (model ?? 'deepseek-flash') : model
+    dscc ? (model ?? SUMMARY_MODELS.dscc) : model
   );
   const result = await (deps.run ?? runProcess)(cmd, args, {
     input: prompt,

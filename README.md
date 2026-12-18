@@ -154,6 +154,9 @@ live in `src/voice/config.json` (git-ignored); see [docs/voice.md](docs/voice.md
   and Speaking voice (only models already downloaded, and voices made for the current model), show
   or hide, dialogue box, hook reactions, mute, follow cursor, outfit, size, lock position, always
   click through, reset position, quit.
+- Right-click the avatar or open the tray menu and choose **Summary settings…** to set the model
+  for speech bubbles and voice by harness. **Reset** restores one row’s defaults. **Save** applies
+  changes to new replies.
 - Empty pixels let clicks pass through to the windows behind her.
 - Position, size, outfit, and switches are saved in `state.json` in the data folder.
 

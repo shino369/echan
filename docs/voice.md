@@ -444,7 +444,20 @@ select another harness. E-chan never downloads a missing CLI.
 After upgrading, refresh kyoten's copied hook (README), restart any running DSH sessions
 and run `node cli/echan.js daemon stop` once to reload the daemon on the next event.
 
-Merge the entries you want into `config.json`. Keys identify the **source** harness.
+Right-click the avatar or open the tray menu and choose **Summary settings…**.
+In **Choose by harness**, find the CLI that produced the reply in **Reply from**.
+Leave **Summarize with** on **Automatic** to keep that CLI, or pick another CLI.
+Enter a model ID or leave it blank for the displayed default. For example, enter
+`luna` on the DSH row to look it up on the reply's provider. Leave the DSH profile
+blank to follow the session. A different CLI or profile may send text to another service.
+The editor checks the format locally. Model availability is resolved when a reply arrives.
+
+**Reset** clears one override. **Save** applies the selection to new replies.
+**Cancel** or Escape discards edits. Selecting a global writer keeps previously saved
+per-harness settings for when you switch back. These settings are separate from the
+speech synthesis model and speaking voice.
+
+To configure the same settings by hand, merge the entries you want into `config.json`. Keys identify the **source** harness.
 A string selects a model on that harness. An object can route the summary to another CLI.
 
 ```json

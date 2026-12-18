@@ -8,6 +8,7 @@
  * (keyword rules, also the fallback for every failure). A tagger only selects
  * from `style.tags`, so a reply cannot make it emit anything else.
  */
+import { SUMMARY_MODELS } from '../shared/summary.js';
 import { spawn as spawnChild, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -356,7 +357,7 @@ export function agentCommand(harness, style, model) {
       [
         'exec',
         '-m',
-        model && model !== 'luna' ? model : 'gpt-6-luna',
+        model && model !== 'luna' ? model : SUMMARY_MODELS.codex,
         '-c',
         'model_reasoning_effort="low"',
         '-c',
@@ -384,7 +385,7 @@ export function agentCommand(harness, style, model) {
     [
       '-p',
       '--model',
-      model ?? 'haiku',
+      model ?? SUMMARY_MODELS.claude,
       '--effort',
       'low',
       '--tools',
@@ -535,7 +536,7 @@ async function cleanAgyConversation(bin, conversationId, options) {
  */
 export async function runAgy(prompt, agyConfig, options) {
   const bin = agyConfig?.bin ?? 'agy';
-  const model = agyConfig?.model ?? 'gemini-4-hydrogen-low';
+  const model = agyConfig?.model ?? SUMMARY_MODELS.agy;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kyoten-voice-agy-'));
   const settingsFile = path.join(dir, 'settings.json');
   const childEnv = {

@@ -1,3 +1,4 @@
+import { validDshProfile } from '../shared/summary.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -52,13 +53,7 @@ const overlay = [
  */
 export async function runDsh(prompt, route, model, profile, { env, timeoutMs, run }) {
   const selected = profile ?? route?.profile;
-  if (
-    typeof selected !== 'string' ||
-    selected === 'node_modules' ||
-    !/^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_. -]*$/u.test(selected) ||
-    /[. ]$/.test(selected)
-  )
-    throw new Error('Missing or invalid DSH profile');
+  if (!validDshProfile(selected)) throw new Error('Missing or invalid DSH profile');
   const main =
     route && selected === route.profile
       ? { provider: route.provider, model: route.model }

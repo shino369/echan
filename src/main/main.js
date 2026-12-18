@@ -58,6 +58,7 @@ import { openModelsFolder } from './folders.js';
 import { createReadiness } from './readiness.js';
 import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
+import { openSummarySettings } from './summary-window.js';
 import { readCatalog, voiceChoices } from './voices.js';
 import { loadConfig } from '../voice/config.js';
 
@@ -485,6 +486,7 @@ function menuTemplate() {
         buildMenu();
       },
     },
+    { label: 'Summary settings…', click: () => openSummarySettings(HIDDEN) },
     ...modelSubmenu(),
     ...voiceSubmenu('Voice model', 'model', voices.models),
     ...voiceSubmenu('Speaking voice', 'voice', voices.voices),

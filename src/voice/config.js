@@ -3,6 +3,7 @@
  * object (and top-level `progress` boolean) in `<dataDir>/config.json`. Paths starting with ~ are
  * under the home folder; other relative paths resolve against `voiceDir` (`src/voice/`).
  */
+import { SUMMARY_MODELS } from '../shared/summary.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -336,7 +337,7 @@ export const DEFAULTS = {
   style: STYLE_DEFAULTS,
   tagger: {
     jev: { url: 'https://api.typesafe.ai', model: 'jev-1.14.0' },
-    agy: { bin: 'agy', model: 'gemini-4-hydrogen-low' },
+    agy: { bin: 'agy', model: SUMMARY_MODELS.agy },
     local: {
       url: 'http://127.0.0.1:8198',
       server: 'llama-server',

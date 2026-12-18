@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Summary settings</title>
+    <link rel="stylesheet" href="summary.css" />
+  </head>
+  <body>
+    <form>
+      <main>
+        <header>
+          <svg viewBox="0 0 32 32" aria-hidden="true">
+            <path
+              d="M22 7H9a5 5 0 0 0-5 5v7a5 5 0 0 0 5 5h1v4l6-4h7a5 5 0 0 0 5-5v-5M10 14h10M10 18h6"
+            />
+            <path class="spark" d="m25 1 1.7 4.3L31 7l-4.3 1.7L25 13l-1.7-4.3L19 7l4.3-1.7Z" />
+          </svg>
+          <div>
+            <h1>Reply summaries</h1>
+            <p>Choose which model shortens replies for speech bubbles and voice.</p>
+          </div>
+        </header>
+        <section id="settings" hidden>
+          <div class="mode">
+            <label for="writer">Summary mode</label>
+            <select id="writer">
+              <option value="agent">Choose by harness</option>
+              <option value="local">Local server (llama-server)</option>
+              <option value="agy">Antigravity for all harnesses</option>
+            </select>
+          </div>
+          <p id="mode-info"></p>
+          <fieldset>
+            <legend hidden>Summary models by source</legend>
+            <div class="head grid" aria-hidden="true">
+              <span>Reply from</span><span>Summarize with</span><span>Model ID</span>
+            </div>
+            <div id="rows"></div>
+          </fieldset>
+        </section>
+        <p id="error" role="alert" hidden></p>
+      </main>
+      <footer>
+        <span id="notice" role="status">Applies to new replies</span>
+        <button type="button" id="cancel">Cancel</button>
+        <button type="submit" disabled>Save</button>
+      </footer>
+    </form>
+    <template id="route">
+      <div class="row grid">
+        <strong></strong>
+        <select>
+          <option value="">Automatic</option>
+        </select>
+        <input type="text" autocomplete="off" spellcheck="false" />
+        <button class="reset" type="button">Reset</button>
+        <label hidden>DSH profile</label>
+        <input type="text" autocomplete="off" spellcheck="false" hidden />
+      </div>
+    </template>
+    <script type="module" src="summary.js"></script>
+  </body>
+</html>
