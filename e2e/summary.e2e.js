@@ -79,3 +79,27 @@ test('keeps saved overrides when switching writers and rejects stale edits', asy
     await app.close();
   }
 });
+
+test('warns when leaving local or custom processing and explains DSH session inheritance', async () => {
+  const { app, home } = await launch();
+  const file = path.join(home, 'config.json');
+  try {
+    writeFileSync(file, JSON.stringify({ tts: { spoken: { writer: 'local' } } }));
+    const editor = await openEditor(app);
+    await editor.getByLabel('Summary mode').selectOption('agent');
+    await expect(editor.getByRole('status')).toContainText('another service');
+    await editor.getByLabel('DSH profile').fill('web');
+    await expect(editor.getByLabel('DSH model')).toHaveAttribute(
+      'placeholder',
+      'Reply or profile default'
+    );
+    await editor.close();
+    writeFileSync(file, JSON.stringify({ tts: { style: { command: ['custom'] } } }));
+    const custom = await openEditor(app);
+    await expect(custom.getByLabel('Codex model')).toHaveAttribute('placeholder', 'Custom command');
+    await custom.getByLabel('Codex model').fill('luna');
+    await expect(custom.getByRole('status')).toContainText('another service');
+  } finally {
+    await app.close();
+  }
+});

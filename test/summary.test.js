@@ -121,3 +121,30 @@ test('allows a DSCC override in its own shell and provider-specific DSH model ID
   saveSummary(file, initial, draft);
   expect(readSummary(file)).toEqual(draft);
 });
+
+test('keeps extra fields on an edited row and removes obsolete destination fields', () => {
+  const file = filePath();
+  const dsh = { harness: 'dsh', profile: 'web', model: 'qwen', extra: true };
+  writeFileSync(file, JSON.stringify({ tts: { spoken: { byHarness: { dsh } } } }));
+  const initial = readSummary(file);
+  const draft = structuredClone(initial);
+  draft.routes.dsh = { harness: '', model: 'luna', profile: '' };
+  saveSummary(file, initial, draft);
+  expect(loadConfig(file).spoken.byHarness.dsh).toEqual({ model: 'luna', extra: true });
+});
+
+test('an explicit empty object bypasses the custom command until reset', () => {
+  const file = filePath();
+  writeFileSync(
+    file,
+    JSON.stringify({
+      tts: { style: { command: ['custom'] }, spoken: { byHarness: { codex: {} } } },
+    })
+  );
+  const initial = readSummary(file);
+  expect(initial.routes.codex.harness).toBe('codex');
+  const draft = structuredClone(initial);
+  draft.routes.codex.harness = '';
+  saveSummary(file, initial, draft);
+  expect(loadConfig(file).spoken.byHarness).toEqual({});
+});

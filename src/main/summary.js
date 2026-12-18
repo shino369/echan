@@ -47,7 +47,12 @@ function project(config) {
       (harness && !allowed(source, harness))
     )
       throw new Error(invalid);
-    routes[source] = { harness, model, profile };
+    // Even {} explicitly bypasses style.command. Show it as a same-CLI choice.
+    routes[source] = {
+      harness: raw && !harness && !profile && !model ? source : harness,
+      model,
+      profile,
+    };
   }
   return {
     writer: /** @type {string} */ (writer),
@@ -97,15 +102,21 @@ export function saveSummary(file, initial, draft) {
       )
         throw new Error('Invalid summary route for ' + source + '.');
       const routes = (spoken.byHarness ??= {});
-      if (!harness && !profile) {
-        if (model) routes[source] = model;
-        else delete routes[source];
-      } else
-        routes[source] = {
-          ...(harness && { harness }),
-          ...(model && { model }),
-          ...(profile && { profile }),
-        };
+      if (!harness && !profile && !model) {
+        delete routes[source];
+        continue;
+      }
+      const previousEntry = routes[source];
+      if (!harness && !profile && !isObject(previousEntry)) {
+        routes[source] = model;
+        continue;
+      }
+      const entry = isObject(previousEntry) ? previousEntry : {};
+      for (const [key, value] of Object.entries({ harness, model, profile })) {
+        if (value) entry[key] = value;
+        else delete entry[key];
+      }
+      routes[source] = entry;
     }
     saveJson(file, config);
   });

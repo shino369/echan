@@ -36,6 +36,13 @@ function showError(message) {
   error.scrollIntoView({ block: 'nearest' });
 }
 
+/** @param {Settings} settings @param {string} source */
+function service(settings, source) {
+  const { harness, model, profile } = settings.routes[source];
+  if (settings.customCommand && !harness && !model && !profile) return 'custom';
+  return harness || source;
+}
+
 /** @param {Settings} initial */
 function edit(initial) {
   const draft = structuredClone(initial);
@@ -57,9 +64,14 @@ function edit(initial) {
     const redirect =
       writer.value === 'agy' ||
       (agent &&
-        Object.entries(draft.routes).some(
-          ([source, r]) => (r.harness && r.harness !== source) || r.profile
-        ));
+        (initial.writer !== 'agent' ||
+          Object.entries(draft.routes).some(
+            ([source, r]) =>
+              (r.harness && r.harness !== source) ||
+              r.profile ||
+              initial.routes[source].profile ||
+              service(initial, source) !== service(draft, source)
+          )));
     notice.classList.toggle('warning', Boolean(redirect || initial.disabled));
     notice.textContent =
       [
@@ -108,7 +120,9 @@ function edit(initial) {
         automatic && initial.customCommand
           ? 'Custom command'
           : target === 'dsh' && (source !== 'dsh' || route.profile)
-            ? 'Profile default'
+            ? source === 'dsh'
+              ? 'Reply or profile default'
+              : 'Profile default'
             : models[target];
       model.setCustomValidity(
         route.model && !validSummaryModel(target, route.model)
