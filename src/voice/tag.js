@@ -12,6 +12,7 @@ import { spawn as spawnChild, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { runWriter } from './writer.js';
 import { runDsh } from './dsh.js';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
@@ -156,7 +157,7 @@ export function untrustedBlock(text) {
  * }} Style
  * @typedef {{
  *   style: Style | null,
- *   spoken?: { dsh?: import('./dsh.js').DshRoute, writer?: string },
+ *   spoken?: { writerId?:string, dsh?: import('./dsh.js').DshRoute, writer?: string },
  *   tagger?: {
  *     jev?: { url: string, model: string },
  *     agy?: { bin?: string, model?: string },
@@ -716,45 +717,11 @@ export async function pickTags(requests, config, deps) {
         tagger,
       };
     }
-    if (
-      tagger === 'agy' ||
-      (tagger === 'agent' && deps.harness === 'agy' && !style.command?.length)
-    ) {
-      const result = await runAgy(promptFor(requests, style), config.tagger?.agy, {
-        env,
-        timeoutMs,
-        run: deps.run,
-      });
-      if (result.code !== 0) {
-        throw new Error(`${config.tagger?.agy?.bin ?? 'agy'} exit ${result.code}`);
-      }
-      return {
-        tags: merge(parseAgentAnswer(result.stdout, requests.length, style.tags)),
-        tagger,
-      };
-    }
-    if (deps.harness === 'dsh' && !style.command?.length) {
-      const output = await runDsh(
-        promptFor(requests, style),
-        config.spoken?.dsh,
-        undefined,
-        undefined,
-        { env, timeoutMs, run: deps.run ?? runProcess }
-      );
-      return { tags: merge(parseAgentAnswer(output, requests.length, style.tags)), tagger };
-    }
-    const [cmd, args] = agentCommand(deps.harness, style);
-    const result = await (deps.run ?? runProcess)(cmd, args, {
-      input: promptFor(requests, style),
-      env: { ...env, KYOTEN_VOICE_TAGGER: '1', KYOTEN_MEMORY_EXTRACT: '1' },
-      cwd: os.tmpdir(),
-      timeoutMs,
-    });
-    if (result.code !== 0) throw new Error(`${cmd} exit ${result.code}`);
-    return {
-      tags: merge(parseAgentAnswer(result.stdout, requests.length, style.tags)),
-      tagger,
-    };
+    const prompt = promptFor(requests, style);
+    const output = config.spoken?.writerId
+      ? await runWriter(config.spoken.writerId, 'tags', prompt, timeoutMs)
+      : await tagAgent(prompt, config, style, { harness: deps.harness, env, run: deps.run });
+    return { tags: merge(parseAgentAnswer(output, requests.length, style.tags)), tagger };
   } catch (error) {
     return {
       tags: rules(),
@@ -762,4 +729,38 @@ export async function pickTags(requests, config, deps) {
       error: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+/** @param {string} prompt @param {Config} config @param {Style} style
+ * @param {{harness:string,env:NodeJS.ProcessEnv,run?:Run}} deps */
+export async function tagAgent(prompt, config, style, deps) {
+  const { env } = deps;
+  const timeoutMs = style.timeoutMs ?? 10000;
+  if (style.tagger === 'agy' || (deps.harness === 'agy' && !style.command?.length)) {
+    const result = await runAgy(prompt, config.tagger?.agy, {
+      env,
+      timeoutMs,
+      run: deps.run,
+    });
+    if (result.code !== 0) {
+      throw new Error(`${config.tagger?.agy?.bin ?? 'agy'} exit ${result.code}`);
+    }
+    return result.stdout;
+  }
+  if (deps.harness === 'dsh' && !style.command?.length) {
+    return runDsh(prompt, config.spoken?.dsh, undefined, undefined, {
+      env,
+      timeoutMs,
+      run: deps.run ?? runProcess,
+    });
+  }
+  const [cmd, args] = agentCommand(deps.harness, style);
+  const result = await (deps.run ?? runProcess)(cmd, args, {
+    input: prompt,
+    env: { ...env, KYOTEN_VOICE_TAGGER: '1', KYOTEN_MEMORY_EXTRACT: '1' },
+    cwd: os.tmpdir(),
+    timeoutMs,
+  });
+  if (result.code !== 0) throw new Error(`${cmd} exit ${result.code}`);
+  return result.stdout;
 }

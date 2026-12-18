@@ -1,7 +1,8 @@
 // Real processes: the hook starts the daemon, the daemon asks a fake engine and plays through a
 // fake player that writes what it hears to a file.
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -215,4 +216,122 @@ describe('shared daemon provider isolation', () => {
     },
     20000
   );
+});
+
+describe('originating harness environment', () => {
+  it('uses each hook PATH even when a different shell owns playback', async () => {
+    const dir = fresh('ec-');
+    const env = {
+      ECHAN_HOME: dir,
+      PATH: path.dirname(process.execPath),
+      ...(process.platform === 'win32' && {
+        SystemRoot: process.env.SystemRoot,
+        ComSpec: process.env.ComSpec,
+        USERNAME: process.env.USERNAME,
+      }),
+    };
+    writeFileSync(
+      path.join(dir, 'config.json'),
+      JSON.stringify({
+        voice: true,
+        progress: true,
+        tts: {
+          port: /** @type {import('node:net').AddressInfo} */ (engine.address()).port,
+          style: { tagger: 'agent', firstWaitMs: 5000 },
+          spoken: { byHarness: { codex: 'gpt-6-sol' } },
+          asr: null,
+          verifyTakes: false,
+          player: [process.execPath, '-e', 'process.stdin.resume()'],
+        },
+      })
+    );
+    try {
+      // The first event boots playback with no harness executable on PATH.
+      const starter = spawn(
+        process.execPath,
+        [HOOK, '--harness', 'claude', '--event', 'pre_tool'],
+        { env }
+      );
+      starter.stdin.end('{}');
+      await until(() => existsSync(path.join(dir, 'daemon.log')), 5000);
+      // Codex can append the final item immediately after the hook returns.
+      const transcript = path.join(dir, 'rollout.jsonl');
+      writeFileSync(
+        transcript,
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            turn_id: '1',
+            type: 'item_completed',
+            item: {
+              type: 'AgentMessage',
+              phase: 'commentary',
+              id: 'm',
+              content: [{ type: 'Text', text: '進捗だよ。' }],
+            },
+          },
+        }) + '\n'
+      );
+      const offset = asked.length;
+      const progress = spawn(
+        process.execPath,
+        [HOOK, '--harness', 'codex', '--event', 'post_tool'],
+        { env }
+      );
+      progress.stdin.end(JSON.stringify({ turn_id: '1', transcript_path: transcript }));
+      await once(progress, 'close');
+      appendFileSync(transcript, '{"type":"event_msg","payload":{"type":"task_complete"}}\n');
+      await until(
+        () => readFileSync(path.join(dir, 'daemon.log'), 'utf8').includes('codex post_tool:'),
+        5000
+      );
+      expect(readFileSync(path.join(dir, 'daemon.log'), 'utf8')).toContain(
+        'codex post_tool: speaking'
+      );
+      await until(() => asked.length > offset, 5000);
+      expect(asked[offset]).toContain('進捗だよ。');
+      for (const [i, harness] of ['dsh', 'codex', 'claude', 'agy', 'dsh', 'claude'].entries()) {
+        const bin = fresh('ec-bin-');
+        const expected = ['公式版', 'ルナの代わり', 'ハイク', '水素', '別の公式版', '短文'][i];
+        const script = `
+          let text='';
+          process.stdin.on('data',b=>text+=b).on('end',()=>{
+            if(process.env.SOURCE_MARKER!=='${i}' || process.env.KYOTEN_VOICE_TAGGER!=='1')process.exit(1);
+            const output='${expected}だよ。';
+            if ('${harness}'==='dsh'){
+              const input=JSON.parse(text);
+              if(input.main?.model!=='qwen'||input.main.provider!=='splash'||!process.argv.includes('web'))process.exit(2);
+              console.log(JSON.stringify({output}));
+            } else if(text.startsWith('Pick the best')) console.log('1 [囁き]\\n2 [囁き]');
+            else if (process.argv.includes('${{ claude: 'haiku', codex: 'gpt-6-sol', agy: 'gemini-4-hydrogen-low', dsh: '' }[harness]}')) console.log(output);
+          });`;
+        writeFileSync(path.join(bin, harness), '#!/usr/bin/env node\n' + script, { mode: 0o755 });
+        writeFileSync(path.join(bin, 'cli.cjs'), script);
+        writeFileSync(path.join(bin, harness + '.cmd'), '@node "%~dp0cli.cjs" %*\r\n');
+        const raw = {
+          ...stop(i === 5 ? '短文だよ。次だよ。' : 'テストの長い返信だよ。'.repeat(32), String(i)),
+          ...(harness === 'dsh' && {
+            dsh_native: true,
+            dsh_model: { profile: 'web', provider: 'splash', model: 'qwen' },
+          }),
+        };
+        const before = asked.length;
+        const child = spawn(process.execPath, [HOOK, '--harness', harness, '--event', 'stop'], {
+          env: { ...env, PATH: bin + path.delimiter + env.PATH, SOURCE_MARKER: String(i) },
+        });
+        child.stdin.end(JSON.stringify(i % 2 ? { event: 'stop', harness, raw } : raw));
+        await until(() => asked.length > before, 8000);
+        expect(asked[before]).toContain(i === 5 ? '[囁き]短文' : expected + 'だよ。');
+      }
+    } finally {
+      const token = readAuthToken(dir);
+      await request({
+        socketPath: daemonSocketPath({ env, token }),
+        token,
+        method: 'POST',
+        path: '/v1/exit',
+        json: {},
+      }).catch(() => {});
+    }
+  }, 30000);
 });

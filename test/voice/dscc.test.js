@@ -4,10 +4,33 @@ import { toHookInput } from '../../src/daemon/events.js';
 import { ensureAuthToken } from '../../src/shared/paths.js';
 import { request } from '../../src/shared/client.js';
 import { loadConfig } from '../../src/voice/config.js';
-import { runDscc, startWriter } from '../../src/voice/dscc.js';
+import { runWriter, startWriter, releaseWriter } from '../../src/voice/writer.js';
 import { spokenParts } from '../../src/voice/spoken.js';
 import { fresh } from '../support.js';
 
+test('concurrent writers never exchange prompts and release independently', async () => {
+  const home = fresh('ec-');
+  vi.stubEnv('ECHAN_HOME', home);
+  const token = ensureAuthToken(home);
+  const a = await startWriter(token, async (kind, prompt) => 'A ' + kind + ' ' + prompt, 1000);
+  const b = await startWriter(token, async (kind, prompt) => 'B ' + kind + ' ' + prompt, 1000);
+  try {
+    expect(
+      await Promise.all([
+        runWriter(a.id, 'summary', 'first', 1000),
+        runWriter(b.id, 'tags', 'second', 1000),
+      ])
+    ).toEqual(['A summary first', 'B tags second']);
+    await releaseWriter(a.id);
+    expect(a.server.listening).toBe(false);
+    expect(await runWriter(b.id, 'summary', 'next', 1000)).toEqual('B summary next');
+    await expect(runWriter(a.id, 'summary', 'again', 1000)).rejects.toThrow();
+  } finally {
+    a.server.close();
+    b.server.close();
+    vi.unstubAllEnvs();
+  }
+});
 describe('DSCC', () => {
   test('identifies the launcher and standalone DeepSeek shells', () => {
     expect(deepSeekShell({ KYOTEN_AGENT: 'dscc' })).toBe(true);
@@ -42,7 +65,14 @@ describe('DSCC', () => {
     vi.stubEnv('ECHAN_HOME', home);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const token = ensureAuthToken(home);
-    const { server } = await startWriter(token, { PATH: home }, 20000, true);
+    const { server } = await startWriter(
+      token,
+      async () => {
+        throw new Error('unavailable');
+      },
+      20000,
+      true
+    );
     try {
       vi.advanceTimersByTime(360000);
       expect(server.listening).toBe(true);
@@ -54,11 +84,17 @@ describe('DSCC', () => {
       vi.unstubAllEnvs();
     }
   });
-  test('authenticates the private writer, validates model selection and reports CLI failure', async () => {
+  test('authenticates the private writer, validates operations and reports CLI failure', async () => {
     const home = fresh('ec-');
     vi.stubEnv('ECHAN_HOME', home);
     const token = ensureAuthToken(home);
-    const { id, server } = await startWriter(token, { PATH: home }, 1000);
+    const { id, server } = await startWriter(
+      token,
+      async () => {
+        throw new Error('unavailable');
+      },
+      1000
+    );
     try {
       const socketPath = String(server.address());
       expect((await request({ socketPath, path: '/', method: 'POST', json: {} })).status).toBe(401);
@@ -73,12 +109,10 @@ describe('DSCC', () => {
           })
         ).status
       ).toBe(400);
-      await expect(runDscc('../bad', 'text', undefined, 1000)).rejects.toThrow(
-        'Invalid DSCC writer'
+      await expect(runWriter('../bad', 'summary', 'text', 1000)).rejects.toThrow(
+        'Invalid event writer'
       );
-      await expect(runDscc(id, 'text', 'deepseek-flash', 1000)).rejects.toThrow(
-        'DSCC summary failed'
-      );
+      await expect(runWriter(id, 'summary', 'text', 1000)).rejects.toThrow('Event writer failed');
     } finally {
       server.closeAllConnections();
       server.close();

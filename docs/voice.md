@@ -436,6 +436,14 @@ DeepSeek V4.1 Flash (`deepseek-flash`). DSH uses the model that produced the mes
 including a model selected during the session. A local Qwen session therefore uses its
 own provider for summaries without a separate `"local"` configuration.
 
+The hook runs agent summaries and tone tagging in the environment of the CLI that
+sent the event. For example, when you start DSH with `npx @deepseek-ai/dsh`, E-chan
+uses that installation even if the desktop app or another CLI started playback first.
+The selected CLI must be on the hook's `PATH`. This also applies to overrides that
+select another harness. E-chan never downloads a missing CLI.
+After upgrading, refresh kyoten's copied hook (README), restart any running DSH sessions
+and run `node cli/echan.js daemon stop` once to reload the daemon on the next event.
+
 Merge the entries you want into `config.json`. Keys identify the **source** harness.
 A string selects a model on that harness. An object can route the summary to another CLI.
 
@@ -463,8 +471,6 @@ A string selects a model on that harness. An object can route the summary to ano
   `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic`. The hook starts a private
   writer in that environment for the event. Other sources cannot target DSCC.
   A missing HTTPS endpoint or unavailable writer falls back to the opening sentences.
-  After upgrading, refresh kyoten's copied hook (README) and stop the old daemon with
-  `node cli/echan.js daemon stop` so the next event starts the new version.
 - Stock DSH's Claude hooks omit the assistant text and transcript. Load the bundled
   Cordis plugin with `node cli/echan.js install --harness dsh --scope global` and restart
   DSH to forward visible text and the generating profile, provider and model
@@ -493,7 +499,7 @@ A string selects a model on that harness. An object can route the summary to ano
 - A custom bridge can supply `dsh_model` with `profile`, `provider` and `model`
   alongside `last_assistant_message`. For older bridges, set an explicit DSH
   `profile` to use its saved default. Without either, E-chan reads the opening sentences.
-  Another CLI targeting DSH defaults to the `headless` profile. DSH must be on PATH.
+  Another CLI targeting DSH defaults to the `headless` profile.
   E-chan starts a one-shot overlay of the named Web or headless profile with no tools.
   The profile and DSH home must be accessible from the daemon. Launch-only overlays and
   environment variables from the original DSH process are not replayed.

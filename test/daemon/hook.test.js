@@ -326,6 +326,7 @@ it('delivers native DSH turns over the private socket, skipping writers and disa
     expect(daemon.events[0]).toMatchObject({
       harness: 'dsh',
       event: 'stop',
+      writerId: expect.stringMatching(/^[a-f0-9]{10}$/),
       payload: {
         last_assistant_message: 'hello',
         dsh_model: { profile: 'headless', provider: 'local', model: 'test' },
@@ -385,14 +386,18 @@ describe('main', () => {
     expect(await hook.main({ argv: [], env, stdin: input(native), spawn })).toBe('started');
     expect(spawn).toHaveBeenCalledTimes(2);
     const codex = { ...payload, harness: 'codex' };
-    expect(await hook.main({ argv: [], env, stdin: input(codex), spawn })).toBe('ok');
-    expect(daemon.events).toEqual([{ harness: 'claude', payload: codex }]);
+    expect(await hook.main({ argv: [], env, stdin: input(codex), spawn })).toBe('started');
+    expect(JSON.parse(readFileSync(spawn.mock.calls[2][1][2], 'utf8'))).toEqual({
+      harness: 'claude',
+      payload: codex,
+    });
+    expect(daemon.events).toEqual([]);
     await daemon.close();
   });
 
-  it('posts to a running daemon', async () => {
+  it('posts directly to a running daemon when style is disabled', async () => {
     const dir = fresh();
-    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true}');
+    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true,"tts":{"style":null}}');
     const daemon = await fakeDaemon(dir);
     expect(
       await hook.main({

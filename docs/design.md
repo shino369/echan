@@ -65,7 +65,7 @@ long-lived process removes all of that:
 - A new reply cancels the current one inside the queue: no PID files, no kill, no generation token.
 - Audio, sentence text, and tags leave the daemon in one stream with sample offsets, so the bubble
   and the face are aligned by construction.
-- Tagger, Jev, and writer warm state (HTTP keep-alive, local llama-server handles) is reused.
+- The daemon reuses HTTP connections to Jev and the local model server.
 
 The hook starts the daemon (detached) when it is not running and voice or avatar is enabled; the
 daemon exits after 30 min idle. `echan daemon status` shows it.
@@ -138,10 +138,13 @@ daemon reads (`raw` slimmed), plus the harness and event the installer put on it
 
 - kyoten's dispatcher payload (`{event, harness, session, raw}`) passes as is, so the same
   `hook.js` serves both install paths.
-- DSCC events carry a source marker. A detached process inherits the invoking shell's
-  provider configuration and serves the event's prompts on a private authenticated socket
-  until idle. Only the writer ID reaches the shared daemon. If that process also starts
-  the daemon, it clears the DSCC overrides before handling other events.
+- For replies and spoken progress, a detached helper inherits the invoking CLI's environment.
+  It binds the event's harness, model route and user settings to a private authenticated socket.
+  The daemon receives a writer ID and sends redacted prompts for summaries or tone tags.
+  Neither the environment nor executable paths travel with the event. The helper closes its
+  socket after playback or cancellation, with an idle timeout if the daemon disappears.
+- DSCC events carry a source marker. Only their DeepSeek writer uses the provider overrides.
+  A helper that starts playback clears those overrides before serving other events.
 - The daemon (`src/daemon/events.js`) maps each CLI's own hook names to `stop`, `post_tool`, or
   `pre_tool`, reads the reply (or the transcript), and redacts secrets before any text reaches a
   model, the engine, or the app.

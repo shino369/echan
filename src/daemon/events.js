@@ -33,15 +33,14 @@ const isHarness = (v) => HARNESSES.includes(/** @type {any} */ (v));
 export function toHookInput(body) {
   if (!isObject(body) || !isObject(body.payload)) return null;
   const payload = body.payload;
-  // DSCC uses Claude's transcript format but owns a separate writer.
-  const claude =
-    body.dscc === true
-      ? { harness: 'dscc', writerId: typeof body.writerId === 'string' ? body.writerId : undefined }
-      : { harness: 'claude' };
+  // Only the outer envelope carries the private writer ID.
+  const writer = typeof body.writerId === 'string' ? { writerId: body.writerId } : {};
+  const claude = { harness: body.dscc === true ? 'dscc' : 'claude' };
   // kyoten's dispatcher already normalized the event and the harness.
   if (isEvent(payload.event) && isHarness(payload.harness) && isObject(payload.raw)) {
     return {
       event: payload.event,
+      ...writer,
       ...(payload.harness === 'claude' ? claude : { harness: payload.harness }),
       session: typeof payload.session === 'string' ? payload.session : null,
       raw: payload.raw,
@@ -63,6 +62,7 @@ export function toHookInput(body) {
   const session = payload.session_id ?? payload.conversationId;
   return {
     event,
+    ...writer,
     ...(harness === 'claude' ? claude : { harness }),
     session: typeof session === 'string' ? session : null,
     raw: payload,

@@ -5,6 +5,7 @@ import { listenPrivate } from '../shared/listen.js';
 import { validAuthToken } from '../shared/paths.js';
 import { redactSecrets } from '../agents/redact.js';
 import { handleStop, progressOf, replyOf, selectProgress, textHash } from '../voice/hook.js';
+import { releaseWriter } from '../voice/writer.js';
 import { dshRoute } from '../voice/dsh.js';
 import { bubbleLines, showLines, toolHook } from './avatar.js';
 import { toHookInput } from './events.js';
@@ -153,11 +154,19 @@ export function createDaemon(deps) {
       ...config,
       spoken: {
         ...config.spoken,
-        dscc: input.writerId,
+        writerId: input.writerId,
         dsh: input.harness === 'dsh' ? dshRoute(input.raw?.dsh_model) : undefined,
       },
       progress: { ...config.progress, enabled: progressOn },
     };
+
+    // Transfer the writer to playback. Skipped events release it in the queue.
+    /** @param {Task} task */
+    function start(task) {
+      const id = input.writerId;
+      input.writerId = undefined;
+      void runner.start(task).finally(() => releaseWriter(id));
+    }
 
     if (input.event === 'post_tool') {
       const session = `${input.harness}:${input.session ?? ''}`;
@@ -187,7 +196,7 @@ export function createDaemon(deps) {
       if (switches.voice) {
         if (await upOrStart(effectiveConfig.port)) {
           writeState({ lastId: picked.key, lastAt: picked.now });
-          void runner.start({
+          start({
             kind: 'speak',
             job: {
               requests: picked.requests,
@@ -207,7 +216,7 @@ export function createDaemon(deps) {
       }
       if (!toApp || !bubbleOn) return;
       writeState({ lastId: picked.key, lastAt: picked.now });
-      void runner.start({
+      start({
         kind: 'bubble',
         reply: picked.redacted,
         clean: picked.clean,
@@ -223,7 +232,7 @@ export function createDaemon(deps) {
     if (switches.voice) {
       const result = await handleStop(input, effectiveConfig, {
         up: upOrStart,
-        start: (job) => void runner.start({ kind: 'speak', job, config: effectiveConfig, toApp }),
+        start: (job) => start({ kind: 'speak', job, config: effectiveConfig, toApp }),
       });
       log(`${input.harness} ${input.event}: ${result.spoken ? 'speaking' : result.reason}`);
       if (result.spoken) return;
@@ -234,7 +243,7 @@ export function createDaemon(deps) {
     const reply = replyOf(input);
     if (!reply) return;
     const redacted = redactSecrets(reply);
-    void runner.start({
+    start({
       kind: 'bubble',
       reply: redacted,
       clean: redacted === reply,
@@ -255,7 +264,10 @@ export function createDaemon(deps) {
       if (!input) return { ok: false, error: 'not a hook event' };
       if (queued >= MAX_QUEUE) return { ok: false, error: 'daemon queue full' };
       // Pair at arrival, before a slow engine or avatar startup can delay playback.
-      if (pairedDshStop(input)) return { ok: true };
+      if (pairedDshStop(input)) {
+        void releaseWriter(input.writerId);
+        return { ok: true };
+      }
       // Codex can append a final reply or start another turn as soon as this event is acknowledged.
       if (input.harness === 'codex' && input.event === 'post_tool') {
         input.progressNote = progressOf(input);
@@ -267,6 +279,7 @@ export function createDaemon(deps) {
         .catch((error) => log(`event: ${error instanceof Error ? error.message : error}`))
         .finally(() => {
           queued--;
+          void releaseWriter(input.writerId);
         });
       return { ok: true };
     },

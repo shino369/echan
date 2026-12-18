@@ -13,7 +13,11 @@ import {
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deepSeekShell, post } from '../../hooks/echan/hook.js';
-import { startWriter } from '../voice/dscc.js';
+import { startWriter } from '../voice/writer.js';
+import { write } from '../voice/spoken.js';
+import { tagAgent } from '../voice/tag.js';
+import { dshRoute } from '../voice/dsh.js';
+import { toHookInput } from './events.js';
 import { request } from '../shared/client.js';
 import { AlreadyRunningError } from '../shared/listen.js';
 import {
@@ -100,26 +104,42 @@ async function main() {
     process.exit(0);
   };
   const configFile = settingsPath();
-  if (deepSeekShell(process.env)) {
-    const env = { ...process.env };
+  const dsccEnv = deepSeekShell(process.env) ? { ...process.env } : undefined;
+  if (dsccEnv) {
     // Never let DSCC's provider overrides become defaults for future
     // Claude events, or pass them to the avatar, player or TTS engine.
     for (const key of Object.keys(process.env)) {
       if (/^(ANTHROPIC_|DEEPSEEK_API_KEY$|CLAUDE_CODE_|KYOTEN_AGENT$|API_TIMEOUT_MS$)/i.test(key))
         delete process.env[key];
     }
-    if (
-      first &&
-      typeof first === 'object' &&
-      'dscc' in first &&
-      first.dscc === true &&
-      /^https:\/\//i.test(env.ANTHROPIC_BASE_URL ?? '')
-    ) {
-      const config = loadConfig(configFile);
+  }
+  const input = toHookInput(first);
+  if (input && input.event !== 'pre_tool' && first && typeof first === 'object') {
+    // Bind both the route and environment here. The shared daemon can request
+    // text, but cannot choose a command, profile or environment over the socket.
+    const config = loadConfig(configFile, { voiceDir: VOICE_DIR });
+    const harness = input.harness ?? 'claude';
+    const style = config.style;
+    if (style) {
+      const scoped = {
+        ...config,
+        spoken: {
+          ...config.spoken,
+          writerId: undefined,
+          dsh: harness === 'dsh' ? dshRoute(input.raw?.dsh_model) : undefined,
+        },
+      };
       const cold = loadFlags(configFile).voice && !(await engineUp(config.port));
-      const { id, server } = await startWriter(token, env, config.spoken.timeoutMs, cold);
+      const { id, server } = await startWriter(
+        token,
+        (kind, prompt) =>
+          kind === 'summary'
+            ? write(prompt, scoped, style, { harness, dsccEnv })
+            : tagAgent(prompt, scoped, style, { harness, env: process.env }),
+        Math.max(config.spoken.timeoutMs, style.timeoutMs ?? 10000),
+        cold
+      );
       Object.assign(first, { writerId: id });
-      // A warm playback daemon needs only the writer ID for this event.
       const sent = await post(socketPath, first, 800, token);
       if (sent === 'failed') server.close();
       if (sent !== 'down') return;
@@ -167,9 +187,13 @@ async function main() {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().catch((error) => {
-    fileLog(daemonLogPath())(`daemon: ${error instanceof Error ? error.message : error}`);
-    process.exit(1);
-  });
+  main()
+    .then(() => {
+      if (process.connected) process.disconnect?.();
+    })
+    .catch((error) => {
+      fileLog(daemonLogPath())(`daemon: ${error instanceof Error ? error.message : error}`);
+      process.exit(1);
+    });
 }
 /* c8 ignore stop */

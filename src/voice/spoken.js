@@ -9,7 +9,7 @@
 import os from 'node:os';
 import { redactSecrets } from '../agents/redact.js';
 import { toSpeech } from './speech.js';
-import { CLAUDE_MODEL_ID, runDscc } from './dscc.js';
+import { runWriter } from './writer.js';
 import { runDsh } from './dsh.js';
 import {
   agentCommand,
@@ -24,7 +24,7 @@ import {
 /**
  * @typedef {import('./tag.js').Style} Style
  * @typedef {import('./tag.js').Run} Run
- * @typedef {{ writer: string, minChars: number, maxChars: number, chunkChars: number, inputChars: number, timeoutMs: number, byHarness?: typeof import('./config.js').DEFAULTS.spoken.byHarness, dscc?:string, dsh?: import('./dsh.js').DshRoute }} Spoken
+ * @typedef {{ writer: string, minChars: number, maxChars: number, chunkChars: number, inputChars: number, timeoutMs: number, byHarness?: typeof import('./config.js').DEFAULTS.spoken.byHarness, writerId?:string, dsh?: import('./dsh.js').DshRoute }} Spoken
  * @typedef {{
  *   speak: string,
  *   maxChars: number,
@@ -212,9 +212,9 @@ function firstSentences(text, max, hard, chunkChars) {
  * @param {string} prompt
  * @param {SpokenConfig} config
  * @param {Style} style
- * @param {{ harness: string, env?: NodeJS.ProcessEnv, run?: Run, fetch?: typeof fetch }} deps
+ * @param {{ harness: string, env?: NodeJS.ProcessEnv, dsccEnv?: NodeJS.ProcessEnv, run?: Run, fetch?: typeof fetch }} deps
  */
-async function write(prompt, config, style, deps) {
+export async function write(prompt, config, style, deps) {
   const timeoutMs = config.spoken.timeoutMs;
   if (config.spoken.writer === 'local') {
     const url = config.tagger?.local?.url ?? 'http://127.0.0.1:8198';
@@ -234,6 +234,8 @@ async function write(prompt, config, style, deps) {
     );
     return body?.choices?.[0]?.message?.content ?? '';
   }
+  if (config.spoken.writerId)
+    return runWriter(config.spoken.writerId, 'summary', prompt, timeoutMs);
   const override =
     config.spoken.writer === 'agent' ? config.spoken.byHarness?.[deps.harness] : undefined;
   const target = typeof override === 'string' ? { model: override } : override;
@@ -250,9 +252,13 @@ async function write(prompt, config, style, deps) {
       { env: deps.env ?? process.env, timeoutMs, run: deps.run ?? runProcess }
     );
   }
-  if (harness === 'dscc' && !customCommand)
-    return runDscc(config.spoken.dscc, prompt, model, timeoutMs);
-  const modelId = harness === 'claude' ? CLAUDE_MODEL_ID : /^\w[\w.:/@-]*$/;
+  const dscc = harness === 'dscc' && !customCommand;
+  if (
+    dscc &&
+    (deps.harness !== 'dscc' || !/^https:\/\//i.test(deps.dsccEnv?.ANTHROPIC_BASE_URL ?? ''))
+  )
+    throw new Error('DSCC requires the originating DeepSeek shell');
+  const modelId = harness === 'claude' || dscc ? /^\w[\w.:/@-]*(?:\[1m\])?$/ : /^\w[\w.:/@-]*$/;
   if (model !== undefined && (typeof model !== 'string' || !modelId.test(model))) {
     throw new Error('Invalid summary model');
   }
@@ -272,14 +278,14 @@ async function write(prompt, config, style, deps) {
     return result.stdout;
   }
   const [cmd, args] = agentCommand(
-    harness,
+    dscc ? 'claude' : harness,
     target ? { ...style, command: undefined } : style,
-    model
+    dscc ? (model ?? 'deepseek-flash') : model
   );
   const result = await (deps.run ?? runProcess)(cmd, args, {
     input: prompt,
     env: {
-      ...(deps.env ?? process.env),
+      ...(dscc ? deps.dsccEnv : (deps.env ?? process.env)),
       KYOTEN_VOICE_TAGGER: '1',
       KYOTEN_MEMORY_EXTRACT: '1',
     },

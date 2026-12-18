@@ -95,13 +95,14 @@ const setSwitches = (switches) =>
     })
   );
 
-/** @param {unknown} payload @param {string} [harness] */
-function hook(payload, harness = 'claude') {
+/** @param {unknown} payload @param {string} [harness] @param {string} [bin] */
+function hook(payload, harness = 'claude', bin = '') {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, ['hooks/echan/hook.js', '--harness', harness], {
       env: {
         ...process.env,
-        PATH: voiceDir + path.delimiter + process.env.PATH,
+        // Only the originating hook can see the DSH fixture.
+        PATH: [bin, path.dirname(process.execPath)].filter(Boolean).join(path.delimiter),
         ECHAN_HOME: ctx.home,
         ECHAN_VOICE_DIR: voiceDir,
         KYOTEN_VOICE_TAGGER: '',
@@ -241,7 +242,7 @@ test('DSH sends its route and the per-harness override to both bubble and voice 
       })
     );
     // The standalone DSH bridge reuses the installed Claude command.
-    await hook(payload, 'claude');
+    await hook(payload, 'claude', voiceDir);
     if (voice) await expect.poll(() => asked.at(-1), { timeout: 8000 }).toContain('まとめたよ。');
     else await expect.poll(bubbleText, { timeout: 8000 }).toBe('まとめたよ。');
   }

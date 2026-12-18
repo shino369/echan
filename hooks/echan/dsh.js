@@ -73,7 +73,7 @@ export function apply(ctx) {
   observe(ctx, (body) => {
     const on = switches(dir);
     if (on.voice || on.avatar)
-      void deliver(body, { dir, env }).catch(() => {
+      void deliver(body, { dir, env, on }).catch(() => {
         /* fail open like the CLI hook */
       });
   });
