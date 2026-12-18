@@ -37,6 +37,23 @@ describe('DSCC', () => {
     expect(part.requests).toEqual(['原文だよ。']);
     expect(run).not.toHaveBeenCalled();
   });
+  test('allows cold speech and local tagger startup before the first prompt', async () => {
+    const home = fresh('ec-');
+    vi.stubEnv('ECHAN_HOME', home);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const token = ensureAuthToken(home);
+    const { server } = await startWriter(token, { PATH: home }, 20000, true);
+    try {
+      vi.advanceTimersByTime(360000);
+      expect(server.listening).toBe(true);
+      vi.advanceTimersByTime(60000);
+      expect(server.listening).toBe(false);
+    } finally {
+      server.close();
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
   test('authenticates the private writer, validates model selection and reports CLI failure', async () => {
     const home = fresh('ec-');
     vi.stubEnv('ECHAN_HOME', home);

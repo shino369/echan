@@ -20,19 +20,23 @@ function endpoint(id, token) {
 }
 
 /** @param {string} token @param {NodeJS.ProcessEnv} env @param {number} timeoutMs */
-export async function startWriter(token, env, timeoutMs) {
+export async function startWriter(token, env, timeoutMs, cold = false) {
   const id = randomBytes(5).toString('hex');
   // One event can contain several sequential chunks. Release the snapshot
   // after inactivity, including events cancelled before the first prompt.
-  const idle = setTimeout(() => server.close(), Math.max(timeoutMs + 1000, 30000));
-  idle.unref();
+  // A cold speech engine and optional local tagger each get three minutes
+  // to start. Only the first prompt needs that allowance.
+  const idleMs = Math.max(timeoutMs + 1000, 30000);
+  const expire = () => server.close();
+  let idle = setTimeout(expire, cold ? 360000 + idleMs : idleMs).unref();
   const server = http.createServer(async (req, res) => {
     if (req.method !== 'POST' || !validAuthToken(req.headers.authorization, token)) {
       req.resume();
       res.writeHead(401).end();
       return;
     }
-    idle.refresh();
+    clearTimeout(idle);
+    idle = setTimeout(expire, idleMs).unref();
     try {
       let data = '';
       req.setEncoding('utf8');

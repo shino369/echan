@@ -105,7 +105,7 @@ async function main() {
     // Never let DSCC's provider overrides become defaults for future
     // Claude events, or pass them to the avatar, player or TTS engine.
     for (const key of Object.keys(process.env)) {
-      if (/^(ANTHROPIC_|CLAUDE_CODE_|KYOTEN_AGENT$|API_TIMEOUT_MS$)/i.test(key))
+      if (/^(ANTHROPIC_|DEEPSEEK_API_KEY$|CLAUDE_CODE_|KYOTEN_AGENT$|API_TIMEOUT_MS$)/i.test(key))
         delete process.env[key];
     }
     if (
@@ -115,8 +115,9 @@ async function main() {
       first.dscc === true &&
       /^https:\/\//i.test(env.ANTHROPIC_BASE_URL ?? '')
     ) {
-      const timeoutMs = loadConfig(configFile).spoken.timeoutMs;
-      const { id, server } = await startWriter(token, env, timeoutMs);
+      const config = loadConfig(configFile);
+      const cold = loadFlags(configFile).voice && !(await engineUp(config.port));
+      const { id, server } = await startWriter(token, env, config.spoken.timeoutMs, cold);
       Object.assign(first, { writerId: id });
       // A warm playback daemon needs only the writer ID for this event.
       const sent = await post(socketPath, first, 800, token);

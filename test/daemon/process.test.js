@@ -146,7 +146,7 @@ describe('shared daemon provider isolation', () => {
       const deep = process.env.ANTHROPIC_BASE_URL === 'https://api.deepseek.com/anthropic';
       process.stdin.resume();
       process.stdin.on('end',()=>console.log(deep && model==='deepseek-flash'?'フラッシュだよ。':
-        !deep && model==='haiku'?'ハイクだよ。':'送信先が違うよ。'));
+        !deep && !process.env.DEEPSEEK_API_KEY && model==='haiku'?'ハイクだよ。':'送信先が違うよ。'));
     `;
       writeFileSync(fixture, script);
       writeFileSync(path.join(dir, 'claude'), '#!/usr/bin/env node\n' + script, { mode: 0o755 });
@@ -186,7 +186,12 @@ describe('shared daemon provider isolation', () => {
               env: {
                 ...env,
                 ...(standalone ? {} : { KYOTEN_AGENT: dscc ? 'dscc' : 'claude' }),
-                ...(dscc ? { ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic' } : {}),
+                ...(dscc
+                  ? {
+                      ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic',
+                      DEEPSEEK_API_KEY: 'fixture',
+                    }
+                  : {}),
               },
               stdio: ['pipe', 'ignore', 'ignore'],
             }
