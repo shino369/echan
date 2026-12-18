@@ -113,6 +113,11 @@ async function main() {
         delete process.env[key];
     }
   }
+  // A helper can hand off to an existing daemon and return before daemon startup.
+  await migrateLegacyConfigSafely(configFile, {
+    legacyVoiceFile: path.join(VOICE_DIR, 'config.json'),
+    stateFile: statePath(),
+  });
   const input = toHookInput(first);
   if (input && input.event !== 'pre_tool' && first && typeof first === 'object') {
     // Bind both the route and environment here. The shared daemon can request
@@ -143,10 +148,6 @@ async function main() {
       if (sent !== 'down') return;
     }
   }
-  await migrateLegacyConfigSafely(configFile, {
-    legacyVoiceFile: path.join(VOICE_DIR, 'config.json'),
-    stateFile: statePath(),
-  });
   const daemon = createDaemon({
     loadSwitches: () => loadFlags(configFile),
     loadVoiceConfig: () => loadConfig(configFile, { voiceDir: VOICE_DIR }),

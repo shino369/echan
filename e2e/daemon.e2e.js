@@ -106,6 +106,8 @@ function hook(payload, harness = 'claude', bin = '') {
         ECHAN_HOME: ctx.home,
         ECHAN_VOICE_DIR: voiceDir,
         KYOTEN_VOICE_TAGGER: '',
+        KYOTEN_AGENT: '',
+        ANTHROPIC_BASE_URL: '',
       },
       stdio: ['pipe', 'ignore', 'ignore'],
     });

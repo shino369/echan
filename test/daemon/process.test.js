@@ -81,7 +81,14 @@ function runHook(payload) {
   const started = performance.now();
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [HOOK, '--harness', 'claude'], {
-      env: { ...process.env, ECHAN_HOME: home, ECHAN_VOICE_DIR: voiceDir, KYOTEN_VOICE_TAGGER: '' },
+      env: {
+        ...process.env,
+        ECHAN_HOME: home,
+        ECHAN_VOICE_DIR: voiceDir,
+        KYOTEN_VOICE_TAGGER: '',
+        KYOTEN_AGENT: '',
+        ANTHROPIC_BASE_URL: '',
+      },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     let output = '';
@@ -335,3 +342,48 @@ describe('originating harness environment', () => {
     }
   }, 30000);
 });
+
+it('binds the first summary writer to the migrated voice settings', async () => {
+  const dir = fresh('ec-');
+  const legacy = fresh('voice-');
+  const env = {
+    ECHAN_HOME: dir,
+    ECHAN_VOICE_DIR: legacy,
+    PATH: path.dirname(process.execPath),
+    ...(process.platform === 'win32' && {
+      SystemRoot: process.env.SystemRoot,
+      ComSpec: process.env.ComSpec,
+      USERNAME: process.env.USERNAME,
+    }),
+  };
+  writeFileSync(path.join(dir, 'config.json'), JSON.stringify({ voice: true }));
+  writeFileSync(
+    path.join(legacy, 'config.json'),
+    JSON.stringify({
+      port: /** @type {import('node:net').AddressInfo} */ (engine.address()).port,
+      style: {
+        command: [process.execPath, '-e', "process.stdin.resume();console.log('移行できたよ。')"],
+      },
+      player: [process.execPath, '-e', 'process.stdin.resume()'],
+      asr: null,
+      verifyTakes: false,
+    })
+  );
+  const before = asked.length;
+  try {
+    const child = spawn(process.execPath, [HOOK, '--harness', 'claude'], { env });
+    child.stdin.end(JSON.stringify(stop('古い設定を使う長い返信だよ。'.repeat(30), 'migration')));
+    await until(() => asked.length > before, 8000);
+    expect(asked[before]).toContain('移行できたよ。');
+    expect(existsSync(path.join(legacy, 'config.json.migrated'))).toBe(true);
+  } finally {
+    const token = readAuthToken(dir);
+    await request({
+      socketPath: daemonSocketPath({ env, token }),
+      token,
+      method: 'POST',
+      path: '/v1/exit',
+      json: {},
+    }).catch(() => {});
+  }
+}, 15000);
