@@ -431,7 +431,8 @@ object. Paths starting with `~/` expand under your home directory; relative path
 
 With `tts.spoken.writer` set to `"agent"` (the default), E-chan chooses the writer by the
 harness that sent the reply. Claude Code uses Haiku, Codex uses GPT-6 Luna, and Antigravity
-uses its configured model (default Hydrogen). DSH uses the model that produced the message,
+uses its configured model (default Hydrogen). Claude Code on DeepSeek (DSCC) uses
+DeepSeek V4.1 Flash (`deepseek-flash`). DSH uses the model that produced the message,
 including a model selected during the session. A local Qwen session therefore uses its
 own provider for summaries without a separate `"local"` configuration.
 
@@ -445,6 +446,7 @@ A string selects a model on that harness. An object can route the summary to ano
       "writer": "agent",
       "byHarness": {
         "dsh": "luna",
+        "dscc": "deepseek-flash",
         "codex": { "harness": "claude", "model": "haiku" },
         "claude": { "harness": "dsh", "profile": "headless" }
       }
@@ -453,9 +455,20 @@ A string selects a model on that harness. An object can route the summary to ano
 }
 ```
 
-- Omit a source to keep its default. Supported harnesses are `claude`, `codex`, `agy` and
-  `dsh`. For example, `"dsh": { "harness": "codex", "model": "gpt-6-luna" }` sends DSH
+- Omit a source to keep its default. Supported sources are `claude`, `dscc`, `codex`,
+  `agy` and `dsh`. Claude model IDs can include a trailing `[1m]`. For example, `"dsh": { "harness": "codex", "model": "gpt-6-luna" }` sends DSH
   replies to Codex CLI. This can send local model output to a different service.
+- DSCC uses the Claude hook. In kyoten, the hook recognizes `KYOTEN_AGENT=dscc`.
+  Outside kyoten, start Claude with the DeepSeek shell settings, including
+  `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic`. The hook starts a private
+  writer in that environment for the event. Other sources cannot target DSCC.
+  A missing HTTPS endpoint or unavailable writer falls back to the opening sentences.
+  After upgrading, refresh kyoten's copied hook (README) and stop the old daemon with
+  `node cli/echan.js daemon stop` so the next event starts the new version.
+- Standalone DSH can share the installed Claude entries through the Claude hooks bridge.
+  E-chan recognizes `dsh_model` or a bridge reply with an empty `transcript_path`.
+  If your bridge supplies neither marker, point it at a separate copy of the hook
+  entries with `--harness dsh` in place of `--harness claude`.
 - DSH checks the generating provider's model list. Exact IDs take priority. A short
   name such as `luna` matches one unique ID ending in `-luna`. Missing or ambiguous
   names and rejected overrides fall back to the main model on that provider. Model lookup
@@ -471,7 +484,10 @@ A string selects a model on that harness. An object can route the summary to ano
 - These settings apply to spoken rewrites and long dialogue-box summaries. A per-harness
   choice takes precedence over `style.command` for summaries. Explicit global writers
   `"local"` and `"agy"` keep their existing behavior. Short-reply tagging is configured
-  separately. Set `tts.jev` to `false` to use the writer for all speech, including progress.
+  separately. Without a Jev key, automatic short tags use rules for DSCC and DSH.
+  Explicit `style.tagger: "agent"` uses DSH's active model for short tags and can
+  incur charges. DSCC uses rules for agent tags unless a custom command is configured.
+  Set `tts.jev` to `false` to use the writer for all speech, including progress.
 
 ### 6.2 Example `config.json` Profiles
 

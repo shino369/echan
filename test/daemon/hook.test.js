@@ -297,6 +297,39 @@ describe('main', () => {
     expect(await hook.main({ argv: [], env, stdin: input('nope') })).toBe('skipped');
   });
 
+  it('only hands off the DSCC source marker, including rewritten progress', async () => {
+    const dir = fresh();
+    const spawn = /** @type {any} */ (
+      vi.fn(() => Object.assign(new EventEmitter(), { unref() {} }))
+    );
+    writeFileSync(
+      path.join(dir, 'config.json'),
+      JSON.stringify({ voice: true, progress: true, tts: { jev: false } })
+    );
+    const env = {
+      ECHAN_HOME: dir,
+      KYOTEN_AGENT: 'dscc',
+      ANTHROPIC_BASE_URL: 'https://example.invalid/anthropic',
+    };
+    const payload = {
+      event: 'post_tool',
+      harness: 'claude',
+      raw: { hook_event_name: 'PostToolUse' },
+    };
+    expect(await hook.main({ argv: [], env, stdin: input(payload), spawn })).toBe('started');
+    const file = spawn.mock.calls[0][1][2];
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
+      harness: 'claude',
+      dscc: true,
+      payload,
+    });
+    const daemon = await fakeDaemon(dir);
+    const codex = { ...payload, harness: 'codex' };
+    expect(await hook.main({ argv: [], env, stdin: input(codex), spawn })).toBe('ok');
+    expect(daemon.events).toEqual([{ harness: 'claude', payload: codex }]);
+    await daemon.close();
+  });
+
   it('posts to a running daemon', async () => {
     const dir = fresh();
     writeFileSync(path.join(dir, 'config.json'), '{"avatar":true}');

@@ -134,3 +134,80 @@ describe('hook → daemon → engine → player', () => {
     expect(status.json).toMatchObject({ ok: true, switches: { voice: true, avatar: false } });
   }, 20_000);
 });
+
+describe('shared daemon provider isolation', () => {
+  it.each([true, false])(
+    'keeps DSCC and Claude separate (DSCC first=%s)',
+    async (first) => {
+      const dir = fresh('ec-');
+      const fixture = path.join(dir, 'claude.cjs');
+      const script = `
+      const model = process.argv[process.argv.indexOf('--model')+1];
+      const deep = process.env.ANTHROPIC_BASE_URL === 'https://api.deepseek.com/anthropic';
+      process.stdin.resume();
+      process.stdin.on('end',()=>console.log(deep && model==='deepseek-flash'?'フラッシュだよ。':
+        !deep && model==='haiku'?'ハイクだよ。':'送信先が違うよ。'));
+    `;
+      writeFileSync(fixture, script);
+      writeFileSync(path.join(dir, 'claude'), '#!/usr/bin/env node\n' + script, { mode: 0o755 });
+      writeFileSync(path.join(dir, 'claude.cmd'), '@node "%~dp0claude.cjs" %*\r\n');
+      writeFileSync(
+        path.join(dir, 'config.json'),
+        JSON.stringify({
+          voice: true,
+          tts: {
+            port: /** @type {import('node:net').AddressInfo} */ (engine.address()).port,
+            asr: null,
+            verifyTakes: false,
+            player: [process.execPath, '-e', 'process.stdin.resume()'],
+          },
+        })
+      );
+      const env = {
+        ECHAN_HOME: dir,
+        PATH: dir + path.delimiter + path.dirname(process.execPath),
+        ...(process.platform === 'win32'
+          ? {
+              SystemRoot: process.env.SystemRoot,
+              ComSpec: process.env.ComSpec,
+              USERNAME: process.env.USERNAME,
+            }
+          : {}),
+      };
+      try {
+        for (const [i, dscc] of [first, !first, first].entries()) {
+          const before = asked.length;
+          const raw = stop('テストの長い返信だよ。'.repeat(32), String(i));
+          const standalone = i === 2;
+          const child = spawn(
+            process.execPath,
+            [HOOK, ...(standalone ? ['--harness', 'claude', '--event', 'stop'] : [])],
+            {
+              env: {
+                ...env,
+                ...(standalone ? {} : { KYOTEN_AGENT: dscc ? 'dscc' : 'claude' }),
+                ...(dscc ? { ANTHROPIC_BASE_URL: 'https://api.deepseek.com/anthropic' } : {}),
+              },
+              stdio: ['pipe', 'ignore', 'ignore'],
+            }
+          );
+          child.stdin.end(
+            JSON.stringify(standalone ? raw : { event: 'stop', harness: 'claude', raw })
+          );
+          await until(() => asked.length > before, 5000);
+          expect(asked[before]).toContain(dscc ? 'フラッシュだよ。' : 'ハイクだよ。');
+        }
+      } finally {
+        const token = readAuthToken(dir);
+        await request({
+          socketPath: daemonSocketPath({ env, token }),
+          token,
+          method: 'POST',
+          path: '/v1/exit',
+          json: {},
+        }).catch(() => {});
+      }
+    },
+    20000
+  );
+});

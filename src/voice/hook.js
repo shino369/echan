@@ -15,6 +15,7 @@ import { toSpeech } from './speech.js';
  * @typedef {{
  *   event?: string,
  *   harness?: string,
+ *   writerId?: string,
  *   session?: string | null,
  *   progressNote?: ProgressNote | null,
  *   raw?: {
@@ -189,7 +190,7 @@ export function replyOf(input) {
   if (typeof raw.last_assistant_message === 'string') {
     return raw.last_assistant_message;
   }
-  if (input.harness === 'claude') {
+  if (input.harness === 'claude' || input.harness === 'dscc') {
     return lastReplyFromTranscript(raw.transcript_path);
   }
   if (input.harness === 'agy') {
@@ -230,7 +231,8 @@ export function progressOf(input) {
   if (input.harness === 'agy') {
     return lastProgressFromAgyTranscript(raw.transcriptPath ?? raw.transcript_path);
   }
-  if (input.harness === 'claude') return lastProgressFromClaudeTranscript(raw.transcript_path);
+  if (input.harness === 'claude' || input.harness === 'dscc')
+    return lastProgressFromClaudeTranscript(raw.transcript_path);
   if (input.harness === 'codex') {
     return lastProgressFromCodexTranscript(raw.transcript_path, raw.turn_id);
   }

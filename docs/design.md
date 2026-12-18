@@ -124,10 +124,9 @@ level of `<data>/config.json`, mirrored in the avatar menu (`Voice`, `Speech bub
   `tts.stopTimeoutMs` (15 s) for its port to stop answering and exits non-zero with a Fix line
   if it still answers. `bubble` and `progress` are left as they are.
 - Mute in the tray keeps lip sync and the bubble; it only silences output.
-- One low-tier model call per long reply at most: the writer (`spoken.writer`: Haiku, Luna,
-  Hydrogen, or a local model) returns tagged lines, spoken with voice on and shown as one or two
-  bubble lines with voice off. Each line's voice tag picks its cue through `motions.json` `tags`.
-  Short replies skip the call (Jev or rules).
+- Long replies use the same [per-harness writer](voice.md#summary-models-by-harness)
+  for speech and for one or two bubble lines with voice off. DSH can retry a rejected model
+  override on the original model. Each line's voice tag picks its cue through `motions.json` `tags`.
 
 ## 5. Events (the hook contract)
 
@@ -140,6 +139,10 @@ daemon reads (`raw` slimmed), plus the harness and event the installer put on it
 
 - kyoten's dispatcher payload (`{event, harness, session, raw}`) passes as is, so the same
   `hook.js` serves both install paths.
+- DSCC events carry a source marker. A detached process inherits the invoking shell's
+  provider configuration and serves the event's prompts on a private authenticated socket
+  until idle. Only the writer ID reaches the shared daemon. If that process also starts
+  the daemon, it clears the DSCC overrides before handling other events.
 - The daemon (`src/daemon/events.js`) maps each CLI's own hook names to `stop`, `post_tool`, or
   `pre_tool`, reads the reply (or the transcript), and redacts secrets before any text reaches a
   model, the engine, or the app.

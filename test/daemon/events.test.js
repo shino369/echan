@@ -1,7 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { toHookInput } from '../../src/daemon/events.js';
+import { hookCommand } from '../../install/hooks.js';
+import { envelope } from '../../hooks/echan/hook.js';
+import { progressOf } from '../../src/voice/hook.js';
 
 describe('toHookInput', () => {
+  it('recognizes DSH replies and progress through the installed Claude bridge', () => {
+    for (const event of ['stop', 'post_tool']) {
+      const argv = hookCommand('/clone', 'claude', event).split(' ');
+      for (const fields of [
+        { dsh_model: { profile: 'web', provider: 'local', model: 'qwen' } },
+        { transcript_path: '' },
+      ]) {
+        const input = toHookInput(
+          envelope({ ...fields, last_assistant_message: 'テストだよ。', session_id: 'local' }, argv)
+        );
+        expect(input).toMatchObject({ harness: 'dsh', event });
+        if (input && event === 'post_tool') expect(progressOf(input)?.text).toBe('テストだよ。');
+      }
+    }
+  });
   it('passes kyoten dispatcher payloads through', () => {
     const payload = { event: 'stop', harness: 'codex', session: 's1', raw: { a: 1 }, cwd: '/x' };
     expect(toHookInput({ payload })).toEqual({

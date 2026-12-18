@@ -33,16 +33,27 @@ const isHarness = (v) => HARNESSES.includes(/** @type {any} */ (v));
 export function toHookInput(body) {
   if (!isObject(body) || !isObject(body.payload)) return null;
   const payload = body.payload;
+  // DSCC uses Claude's transcript format but owns a separate writer.
+  const claude =
+    body.dscc === true
+      ? { harness: 'dscc', writerId: typeof body.writerId === 'string' ? body.writerId : undefined }
+      : { harness: 'claude' };
   // kyoten's dispatcher already normalized the event and the harness.
   if (isEvent(payload.event) && isHarness(payload.harness) && isObject(payload.raw)) {
     return {
       event: payload.event,
-      harness: payload.harness,
+      ...(payload.harness === 'claude' ? claude : { harness: payload.harness }),
       session: typeof payload.session === 'string' ? payload.session : null,
       raw: payload.raw,
     };
   }
-  const harness = isHarness(body.harness) ? body.harness : 'claude';
+  const source = isHarness(body.harness) ? body.harness : 'claude';
+  // Standalone DSH reuses the installed Claude command. Older bridges
+  // supply an empty transcript path instead of a model route.
+  const bridge =
+    Object.hasOwn(payload, 'dsh_model') ||
+    (payload.transcript_path === '' && typeof payload.last_assistant_message === 'string');
+  const harness = source === 'claude' && bridge ? 'dsh' : source;
   const name = payload.hook_event_name ?? payload.hookEventName;
   const native = typeof name === 'string' && Object.hasOwn(NATIVE, name) ? NATIVE[name] : null;
   // agy names its end-of-turn hook differently across versions; kyoten-voice treated every
@@ -52,7 +63,7 @@ export function toHookInput(body) {
   const session = payload.session_id ?? payload.conversationId;
   return {
     event,
-    harness,
+    ...(harness === 'claude' ? claude : { harness }),
     session: typeof session === 'string' ? session : null,
     raw: payload,
   };

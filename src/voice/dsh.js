@@ -52,7 +52,12 @@ const overlay = [
  */
 export async function runDsh(prompt, route, model, profile, { env, timeoutMs, run }) {
   const selected = profile ?? route?.profile;
-  if (typeof selected !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(selected))
+  if (
+    typeof selected !== 'string' ||
+    selected === 'node_modules' ||
+    !/^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_. -]*$/u.test(selected) ||
+    /[. ]$/.test(selected)
+  )
     throw new Error('Missing or invalid DSH profile');
   const main =
     route && selected === route.profile

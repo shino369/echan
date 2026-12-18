@@ -86,6 +86,6 @@ export function target(harness, scope, { project, home = os.homedir(), env = pro
   }
   return {
     refused:
-      'dsh: it runs the Claude Code entries through your Claude hooks bridge; install for claude and point the bridge at those settings.',
+      'dsh: point the Claude hooks bridge at the installed Claude settings. For a bridge without dsh_model or an empty transcript_path, use a separate copy with --harness dsh.',
   };
 }

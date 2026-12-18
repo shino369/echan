@@ -240,7 +240,8 @@ test('DSH sends its route and the per-harness override to both bubble and voice 
         tts: { port, asr: null, verifyTakes: false, spoken: { byHarness: { dsh: 'luna' } } },
       })
     );
-    await hook(payload, 'dsh');
+    // The standalone DSH bridge reuses the installed Claude command.
+    await hook(payload, 'claude');
     if (voice) await expect.poll(() => asked.at(-1), { timeout: 8000 }).toContain('まとめたよ。');
     else await expect.poll(bubbleText, { timeout: 8000 }).toBe('まとめたよ。');
   }

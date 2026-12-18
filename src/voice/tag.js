@@ -630,6 +630,15 @@ export async function pickTags(requests, config, deps) {
   }
   const key = chosen === 'jev' ? (deps.readKey ?? readJevKey)(env) : null;
   const tagger = resolveTagger(style, key);
+  // A missing Jev key must not opt a user into paid DSH or DSCC tag calls.
+  if (
+    tagger === 'rules' ||
+    (tagger === 'agent' &&
+      !style.command?.length &&
+      (deps.harness === 'dscc' || (deps.harness === 'dsh' && chosen === 'jev')))
+  ) {
+    return { tags: rules(), tagger: 'rules' };
+  }
   const timeoutMs = style.timeoutMs ?? 10000;
   /** @param {(string | null | undefined)[]} picks */
   const merge = (picks) =>

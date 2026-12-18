@@ -12,6 +12,8 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { deepSeekShell, post } from '../../hooks/echan/hook.js';
+import { startWriter } from '../voice/dscc.js';
 import { request } from '../shared/client.js';
 import { AlreadyRunningError } from '../shared/listen.js';
 import {
@@ -98,6 +100,30 @@ async function main() {
     process.exit(0);
   };
   const configFile = settingsPath();
+  if (deepSeekShell(process.env)) {
+    const env = { ...process.env };
+    // Never let DSCC's provider overrides become defaults for future
+    // Claude events, or pass them to the avatar, player or TTS engine.
+    for (const key of Object.keys(process.env)) {
+      if (/^(ANTHROPIC_|CLAUDE_CODE_|KYOTEN_AGENT$|API_TIMEOUT_MS$)/i.test(key))
+        delete process.env[key];
+    }
+    if (
+      first &&
+      typeof first === 'object' &&
+      'dscc' in first &&
+      first.dscc === true &&
+      /^https:\/\//i.test(env.ANTHROPIC_BASE_URL ?? '')
+    ) {
+      const timeoutMs = loadConfig(configFile).spoken.timeoutMs;
+      const { id, server } = await startWriter(token, env, timeoutMs);
+      Object.assign(first, { writerId: id });
+      // A warm playback daemon needs only the writer ID for this event.
+      const sent = await post(socketPath, first, 800, token);
+      if (sent === 'failed') server.close();
+      if (sent !== 'down') return;
+    }
+  }
   await migrateLegacyConfigSafely(configFile, {
     legacyVoiceFile: path.join(VOICE_DIR, 'config.json'),
     stateFile: statePath(),

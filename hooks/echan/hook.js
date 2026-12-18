@@ -97,11 +97,24 @@ const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 export function switches(dir) {
   try {
     const data = JSON.parse(readFileSync(path.join(dir, 'config.json'), 'utf8'));
-    if (isObject(data)) return { voice: data.voice === true, avatar: data.avatar === true };
+    if (isObject(data))
+      return {
+        voice: data.voice === true,
+        avatar: data.avatar === true,
+        ...(data.progress === true && data.tts?.jev === false && { rewriteProgress: true }),
+      };
   } catch {
     // missing or not JSON: both off
   }
   return { voice: false, avatar: false };
+}
+
+/** @param {NodeJS.ProcessEnv} env */
+export function deepSeekShell(env) {
+  return (
+    env.KYOTEN_AGENT === 'dscc' ||
+    /^https:\/\/api\.deepseek\.com(?::443)?(?:\/|$)/i.test(env.ANTHROPIC_BASE_URL ?? '')
+  );
 }
 
 /** @param {Record<string, any>} object @param {string[]} keys @param {number} max */
@@ -448,6 +461,25 @@ export async function main({
   }
   const body = envelope(payload, argv);
   if (!body) return 'skipped';
+  // A detached writer inherits this shell. No provider settings travel
+  // through the event file or the playback daemon's socket.
+  const dispatched =
+    isObject(payload) && isObject(payload.raw) && typeof payload.event === 'string';
+  const source = dispatched ? payload.harness : body.harness;
+  const event = dispatched ? payload.event : (body.event ?? payload?.hook_event_name);
+  if (source === 'claude' && deepSeekShell(env)) {
+    Object.assign(body, { dscc: true });
+    if (
+      event === 'stop' ||
+      event === 'Stop' ||
+      (on.rewriteProgress && on.voice && (event === 'post_tool' || event === 'PostToolUse'))
+    ) {
+      const entry = daemonEntry(hookDir, dir);
+      if (!entry) return 'down';
+      startDaemon(entry, body, dir, spawn);
+      return 'started';
+    }
+  }
   const token = readAuthToken(dir);
   // On Windows, never post unredacted events to a predictable unauthenticated pipe before auth.token exists.
   const sent =

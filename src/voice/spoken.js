@@ -9,6 +9,7 @@
 import os from 'node:os';
 import { redactSecrets } from '../agents/redact.js';
 import { toSpeech } from './speech.js';
+import { CLAUDE_MODEL_ID, runDscc } from './dscc.js';
 import { runDsh } from './dsh.js';
 import {
   agentCommand,
@@ -23,7 +24,7 @@ import {
 /**
  * @typedef {import('./tag.js').Style} Style
  * @typedef {import('./tag.js').Run} Run
- * @typedef {{ writer: string, minChars: number, maxChars: number, chunkChars: number, inputChars: number, timeoutMs: number, byHarness?: typeof import('./config.js').DEFAULTS.spoken.byHarness, dsh?: import('./dsh.js').DshRoute }} Spoken
+ * @typedef {{ writer: string, minChars: number, maxChars: number, chunkChars: number, inputChars: number, timeoutMs: number, byHarness?: typeof import('./config.js').DEFAULTS.spoken.byHarness, dscc?:string, dsh?: import('./dsh.js').DshRoute }} Spoken
  * @typedef {{
  *   speak: string,
  *   maxChars: number,
@@ -249,7 +250,10 @@ async function write(prompt, config, style, deps) {
       { env: deps.env ?? process.env, timeoutMs, run: deps.run ?? runProcess }
     );
   }
-  if (model !== undefined && (typeof model !== 'string' || !/^\w[\w.:/@-]*$/.test(model))) {
+  if (harness === 'dscc' && !customCommand)
+    return runDscc(config.spoken.dscc, prompt, model, timeoutMs);
+  const modelId = harness === 'claude' ? CLAUDE_MODEL_ID : /^\w[\w.:/@-]*$/;
+  if (model !== undefined && (typeof model !== 'string' || !modelId.test(model))) {
     throw new Error('Invalid summary model');
   }
   if (harness === 'agy' && !customCommand) {

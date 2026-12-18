@@ -4,6 +4,7 @@ import { Readable } from 'node:stream';
 import { dshRoute, runDsh } from '../../src/voice/dsh.js';
 import { loadConfig } from '../../src/voice/config.js';
 import { spokenParts } from '../../src/voice/spoken.js';
+import { pickTags } from '../../src/voice/tag.js';
 import { apply, complete } from '../../src/voice/dsh-provider.js';
 
 const source = { profile: 'codex-web', provider: 'gateway', model: 'gpt-6.3-astra' };
@@ -25,6 +26,7 @@ describe('summary routing', () => {
     ['dsh', { dsh: 'luna' }, 'dsh', 'codex-web'],
     ['dsh', { dsh: 'vendor-model@20241022' }, 'dsh', 'codex-web'],
     ['codex', { dsh: 'luna' }, 'codex', 'gpt-6-luna'],
+    ['claude', { claude: 'sonnet[1m]' }, 'claude', 'sonnet[1m]'],
     ['claude', { claude: 'sonnet' }, 'claude', 'sonnet'],
     ['dsh', { dsh: { harness: 'codex', model: 'gpt-6-sol' } }, 'codex', 'gpt-6-sol'],
     ['codex', { codex: { harness: 'claude' } }, 'claude', 'haiku'],
@@ -71,6 +73,38 @@ describe('summary routing', () => {
     expect(part.requests).toEqual(['原文。']);
   });
 });
+
+test.each(['ローカル', 'local Qwen', '_qwen'])(
+  'permits profile %s as one argument',
+  async (profile) => {
+    const run = vi.fn(async () => ({ code: 0, stdout: '{"output":"done"}' }));
+    expect(
+      await runDsh('prompt', source, undefined, profile, { run, env: {}, timeoutMs: 1000 })
+    ).toBe('done');
+    expect(run).toHaveBeenCalledWith(
+      'dsh',
+      ['--profile', profile, '--patch', expect.any(String)],
+      expect.any(Object)
+    );
+  }
+);
+
+test.each(['dsh', 'dscc'])(
+  'does not call a hosted %s writer for automatic or invalid short tags',
+  async (harness) => {
+    for (const tagger of ['jev', 'rule']) {
+      const c = config();
+      const run = vi.fn();
+      const result = await pickTags(
+        ['短いよ。', '次だよ。'],
+        { ...c, style: { ...c.style, tagger } },
+        { harness, run, readKey: () => null }
+      );
+      expect(run).not.toHaveBeenCalled();
+      expect(result.tagger).toBe('rules');
+    }
+  }
+);
 
 describe('DSH provider', () => {
   test.each(['discovery', 'inference'])('reserves main model time on stalled %s', async (stage) => {

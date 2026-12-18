@@ -127,6 +127,7 @@ export function createDaemon(deps) {
       ...config,
       spoken: {
         ...config.spoken,
+        dscc: input.writerId,
         dsh: input.harness === 'dsh' ? dshRoute(input.raw?.dsh_model) : undefined,
       },
       progress: { ...config.progress, enabled: progressOn },
