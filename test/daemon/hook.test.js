@@ -266,6 +266,38 @@ describe('daemonEntry', () => {
 });
 
 describe('startDaemon', () => {
+  it('resolves a relative home before changing the helper working directory', () => {
+    const dir = fresh();
+    vi.stubEnv('ECHAN_HOME', path.relative(process.cwd(), dir));
+    vi.stubEnv('DSH_HOME', './profiles');
+    const spawn = /** @type {any} */ (
+      vi.fn(() => Object.assign(new EventEmitter(), { unref() {} }))
+    );
+    try {
+      hook.startDaemon('/clone/src/daemon/main.js', {}, dir, spawn);
+      const options = spawn.mock.calls[0][2];
+      expect(options.env?.ECHAN_HOME === dir).toBe(true);
+      expect(options.env?.DSH_HOME === path.resolve('profiles')).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+  it('rejects oversized UTF-8 replies before leaving a private event file', async () => {
+    const dir = fresh();
+    writeFileSync(path.join(dir, 'config.json'), '{"voice":true}');
+    const spawn = /** @type {any} */ (
+      vi.fn(() => Object.assign(new EventEmitter(), { unref() {} }))
+    );
+    const status = await hook.main({
+      argv: ['--event', 'stop'],
+      env: { ECHAN_HOME: dir },
+      stdin: input({ last_assistant_message: 'あ'.repeat(750000) }),
+      spawn,
+    });
+    expect(readdirSync(dir).filter((f) => f.startsWith('event-'))).toEqual([]);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(status).toBe('failed');
+  });
   it('leaves a private event file and starts the daemon detached', () => {
     const dir = path.join(fresh(), 'data');
     const child = Object.assign(new EventEmitter(), { unref: vi.fn() });

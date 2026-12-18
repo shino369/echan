@@ -13,6 +13,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export const MAX_EVENT_BYTES = 2 * 1024 * 1024;
 export const MAX_INPUT = 8 * 1024 * 1024;
 const HARNESSES = ['claude', 'codex', 'dsh', 'agy'];
 const EVENTS = ['stop', 'post_tool', 'pre_tool'];
@@ -392,11 +393,18 @@ export function promptContext(harness, payload, hookDir, dir, env) {
  * @param {typeof nodeSpawn} [spawn]
  */
 export function startDaemon(entry, body, dir, spawn = nodeSpawn, acknowledge = false) {
+  const data = JSON.stringify(body);
+  if (Buffer.byteLength(data) > MAX_EVENT_BYTES) return null;
+  const env = { ...process.env };
+  // The helper starts in the data folder and runs CLI calls from a temporary directory.
+  if (env.ECHAN_HOME) env.ECHAN_HOME = dir;
+  if (env.DSH_HOME) env.DSH_HOME = path.resolve(env.DSH_HOME);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const file = path.join(dir, `event-${randomUUID()}.json`);
-  writeFileSync(file, JSON.stringify(body), { mode: 0o600 });
+  writeFileSync(file, data, { mode: 0o600 });
   const child = spawn(process.execPath, [entry, '--event', file], {
     cwd: dir,
+    env,
     detached: true,
     stdio: acknowledge ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
     windowsHide: true,
@@ -494,6 +502,7 @@ export async function deliver(
     const entry = daemonEntry(hookDir, dir);
     if (entry) {
       const child = startDaemon(entry, body, dir, spawn, progress);
+      if (!child) return 'failed';
       // Codex can append another item as soon as the hook returns. Wait for
       // the daemon to capture progress, never for generation or playback.
       if (child.connected)
@@ -519,8 +528,7 @@ export async function deliver(
   if (sent !== 'down') return sent;
   const entry = daemonEntry(hookDir, dir);
   if (!entry) return 'down';
-  startDaemon(entry, body, dir, spawn);
-  return 'started';
+  return startDaemon(entry, body, dir, spawn) ? 'started' : 'failed';
 }
 
 /* c8 ignore start -- process entry point */

@@ -1,6 +1,7 @@
 // The echan daemon: takes hook events, decides by the switches, and speaks replies one at a time.
 // The voice rules (dedupe, cooldown, engine check, reply shaping) are kyoten-voice's, unchanged.
 import http from 'node:http';
+import { MAX_EVENT_BYTES } from '../../hooks/echan/hook.js';
 import { listenPrivate } from '../shared/listen.js';
 import { validAuthToken } from '../shared/paths.js';
 import { redactSecrets } from '../agents/redact.js';
@@ -12,7 +13,7 @@ import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
 
 export const IDLE_MS = 30 * 60 * 1000;
-export const MAX_EVENT_BYTES = 2 * 1024 * 1024;
+export { MAX_EVENT_BYTES };
 export const MAX_QUEUE = 64;
 const MAX_PROGRESS_SESSIONS = 64;
 /** After a failed engine start, events wait this long before the daemon tries again. */
