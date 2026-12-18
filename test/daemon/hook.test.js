@@ -308,6 +308,8 @@ describe('main', () => {
     );
     const env = {
       ECHAN_HOME: dir,
+      // The fake daemon includes the Windows account in its named pipe.
+      USERNAME: process.env.USERNAME,
       KYOTEN_AGENT: 'dscc',
       ANTHROPIC_BASE_URL: 'https://example.invalid/anthropic',
     };
