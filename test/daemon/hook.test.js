@@ -324,6 +324,10 @@ describe('main', () => {
       payload,
     });
     const daemon = await fakeDaemon(dir);
+    // A direct invocation can use the same native alias accepted by the daemon.
+    const native = { hookEventName: 'Stop', last_assistant_message: 'テストだよ。' };
+    expect(await hook.main({ argv: [], env, stdin: input(native), spawn })).toBe('started');
+    expect(spawn).toHaveBeenCalledTimes(2);
     const codex = { ...payload, harness: 'codex' };
     expect(await hook.main({ argv: [], env, stdin: input(codex), spawn })).toBe('ok');
     expect(daemon.events).toEqual([{ harness: 'claude', payload: codex }]);

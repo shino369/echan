@@ -466,7 +466,9 @@ export async function main({
   const dispatched =
     isObject(payload) && isObject(payload.raw) && typeof payload.event === 'string';
   const source = dispatched ? payload.harness : body.harness;
-  const event = dispatched ? payload.event : (body.event ?? payload?.hook_event_name);
+  const event = dispatched
+    ? payload.event
+    : (body.event ?? payload?.hook_event_name ?? payload?.hookEventName);
   if (source === 'claude' && deepSeekShell(env)) {
     Object.assign(body, { dscc: true });
     if (
