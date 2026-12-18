@@ -18,7 +18,7 @@ export const MAX_QUEUE = 64;
 const MAX_PROGRESS_SESSIONS = 64;
 const DSH_ROUTE_WAIT_MS = 250;
 /** @typedef {import('./events.js').DaemonEvent} DaemonEvent */
-/** @typedef {{hash:string,native:boolean,at:number,replace?:(event:DaemonEvent)=>void}} DshStop */
+/** @typedef {{session:string,hash:string,native:boolean,at:number,replace?:(event:DaemonEvent)=>void}} DshStop */
 /** After a failed engine start, events wait this long before the daemon tries again. */
 export const ENGINE_RETRY_MS = 60 * 1000;
 
@@ -53,8 +53,8 @@ export function createDaemon(deps) {
   // sources and consume each pair, so repeated replies in one source still play.
   /** @type {Set<()=>void>} */
   const waiting = new Set();
-  /** @type {Map<string,DshStop>} */
-  const dshStops = new Map();
+  /** @type {DshStop[]} */
+  const dshStops = [];
   /** @type {number | undefined} */
   let lastProgressAt;
   /** @type {Promise<void>} */
@@ -154,19 +154,24 @@ export function createDaemon(deps) {
     const native = input.raw?.dsh_native === true;
     const routed = dshRoute(input.raw?.dsh_model);
     const at = now();
-    const prior = dshStops.get(input.session);
-    dshStops.delete(input.session);
-    if (prior && prior.native !== native && prior.hash === hash && at - prior.at < 10000) {
+    // Pair in arrival order. Two turns in the same session may finish before
+    // either native copy arrives, even when their visible text is identical.
+    const match = dshStops.findIndex(
+      (prior) =>
+        prior.session === input.session &&
+        prior.native !== native &&
+        prior.hash === hash &&
+        at - prior.at < 10000
+    );
+    if (match >= 0) {
+      const [prior] = dshStops.splice(match, 1);
       if (prior.replace && routed) prior.replace(input);
       else void releaseWriter(input.writerId);
       return null;
     }
-    const entry = { hash, native, at };
-    dshStops.set(input.session, entry);
-    if (dshStops.size > MAX_PROGRESS_SESSIONS) {
-      const oldest = dshStops.keys().next().value;
-      if (oldest !== undefined) dshStops.delete(oldest);
-    }
+    const entry = { session: input.session, hash, native, at };
+    dshStops.push(entry);
+    if (dshStops.length > MAX_QUEUE) dshStops.shift();
     return !native && !routed ? waitForRoute(entry, input) : input;
   }
 

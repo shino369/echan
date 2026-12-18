@@ -167,6 +167,30 @@ describe('createDaemon', () => {
     }
   );
 
+  it.each(['次の返事だよ。', '最初の返事だよ。'])(
+    'pairs both bridge replies when the second reply arrives before native delivery: %s',
+    async (second) => {
+      const { daemon, spoken, deps } = setup();
+      open.push(daemon);
+      const replies = ['最初の返事だよ。', second];
+      for (const text of replies) daemon.event({ harness: 'dsh', payload: stop(text).payload });
+      for (const [i, text] of replies.entries()) {
+        daemon.event({
+          harness: 'dsh',
+          payload: {
+            ...stop(text).payload,
+            dsh_native: true,
+            dsh_model: { profile: 'web', provider: 'local', model: 'qwen-' + i },
+          },
+        });
+      }
+      await flush(daemon);
+      expect(spoken).toEqual(replies);
+      expect(deps.speak.mock.calls[0][1].spoken.dsh?.model).toBe('qwen-0');
+      expect(deps.speak.mock.calls[1][1].spoken.dsh?.model).toBe('qwen-1');
+    }
+  );
+
   it('plays a legacy DSH stop alone after a bounded wait and suppresses a late native copy', async () => {
     vi.useFakeTimers();
     try {
