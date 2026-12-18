@@ -124,10 +124,17 @@ describe('echan install', () => {
     expect(t.err).toEqual([]);
   });
 
-  it('notes dsh without failing', async () => {
-    const t = io();
-    expect(await main(['install', '--harness', 'dsh', '--scope', 'global'], t.deps)).toBe(0);
-    expect(t.out[0]).toMatch(/^dsh: skipped: .*bridge/);
+  it('installs the native DSH plugin explicitly, including through kyoten', async () => {
+    const t = io({ env: { ECHAN_VIA_KYOTEN: '1', DSH_HOME: fresh() } });
+    mkdirSync(path.join(t.cwd, '.kyoten'));
+    const args = ['--harness', 'dsh', '--scope', 'global'];
+    expect(await main(['install', ...args], t.deps)).toBe(0);
+    expect(t.out[0]).toMatch(/^dsh: .*cordis.patch.yml updated/);
+    const patch = path.join(t.deps.env.DSH_HOME, 'cordis.patch.yml');
+    expect(readFileSync(patch, 'utf8')).toContain('echan-dsh');
+    expect(await main(['uninstall', ...args], t.deps)).toBe(0);
+    expect(readFileSync(patch, 'utf8')).not.toContain('echan-dsh');
+    expect(await main(['install', '--harness', 'dsh', '--scope', 'project'], t.deps)).toBe(1);
   });
 });
 

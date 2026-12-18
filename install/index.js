@@ -12,6 +12,7 @@ import {
 } from 'node:fs';
 import path from 'node:path';
 import { addAgy, addClaude, hookCommand, withoutAgy, withoutClaude } from './hooks.js';
+import { patchDsh } from './dsh.js';
 import { target } from './targets.js';
 
 /** The file inside a skill folder that says echan put it there. */
@@ -54,6 +55,11 @@ function save(file, before, next, now) {
   const text = JSON.stringify(next, null, 2) + '\n';
   if (existsSync(file) && JSON.stringify(before) === JSON.stringify(next))
     return { changed: false };
+  return writeConfig(file, text, now);
+}
+
+/** @param {string} file @param {string} text @param {Date} now */
+function writeConfig(file, text, now) {
   /** @type {string | undefined} */
   let backup;
   if (existsSync(file)) {
@@ -64,6 +70,20 @@ function save(file, before, next, now) {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, text);
   return { changed: true, ...(backup && { backup }) };
+}
+
+/** @param {string} hooksFile @param {Date} now @param {string} [clone] @returns {Result} */
+function updateDsh(hooksFile, now, clone) {
+  const before = existsSync(hooksFile) ? readFileSync(hooksFile, 'utf8') : '';
+  const next = patchDsh(before, clone);
+  if ('refused' in next) return { harness: 'dsh', refused: hooksFile + ' — ' + next.refused };
+  const result = next.text === before ? { changed: false } : writeConfig(hooksFile, next.text, now);
+  return {
+    harness: 'dsh',
+    hooksFile,
+    ...result,
+    note: 'Restart DSH to pick up the plugin change.',
+  };
 }
 
 /**
@@ -102,6 +122,7 @@ export function install({ clone, harnesses, scope, project, home, env, now = () 
   return harnesses.map((harness) => {
     const t = target(harness, scope, { project, home, env });
     if ('refused' in t) return { harness, refused: t.refused };
+    if (t.format === 'dsh') return updateDsh(t.hooksFile, now(), clone);
     const current = readConfig(t.hooksFile);
     if (!current.ok) return { harness, refused: current.error };
     const entries = /** @type {const} */ (['stop', 'post_tool', 'pre_tool', 'prompt']).map(
@@ -134,7 +155,8 @@ export function install({ clone, harnesses, scope, project, home, env, now = () 
 function skillUsers(skillDir, scope, where) {
   return /** @type {const} */ (['claude', 'codex', 'agy']).filter((harness) => {
     const t = target(harness, scope, where);
-    if ('refused' in t || t.skillDir !== skillDir || !existsSync(t.hooksFile)) return false;
+    if ('refused' in t || t.format === 'dsh' || t.skillDir !== skillDir || !existsSync(t.hooksFile))
+      return false;
     const current = readConfig(t.hooksFile);
     return (
       current.ok && (t.format === 'agy' ? withoutAgy : withoutClaude)(current.json).removed > 0
@@ -147,6 +169,7 @@ export function uninstall({ harnesses, scope, project, home, env, now = () => ne
   return harnesses.map((harness) => {
     const t = target(harness, scope, { project, home, env });
     if ('refused' in t) return { harness, refused: t.refused };
+    if (t.format === 'dsh') return updateDsh(t.hooksFile, now());
     /** @type {Result} */
     const result = { harness, hooksFile: t.hooksFile, changed: false };
     if (existsSync(t.hooksFile)) {

@@ -37,8 +37,7 @@ One GitHub repository, `shino369/echan`, gives a coding agent a voice and a body
   forwarding, a second rendering engine to verify, a Rust toolchain).
 - A plain Node daemon between the hooks and the app (§3.1, §3.2).
 - `echan install` asks for the scope, global or one project, for every CLI that has both.
-- dsh uses the Claude Code hook entries through the user's own bridge; `install` only prints the
-  note.
+- Stock DSH publishes session events to a native Cordis plugin. Custom Claude bridges that include reply text remain supported.
 - At most one low-tier model call per reply (§4).
 
 ## 3. Architecture
@@ -194,7 +193,7 @@ behind them:
 - Codex reads `hooks.json` from every config layer; project hooks also need the project trusted.
 - agy is offered at project scope only (`.agents/hooks.json`, verified live in kyoten) until its
   user-level hook point is verified.
-- dsh is not written: it runs the Claude Code entries through the user's bridge.
+- Explicit `--harness dsh --scope global` installs the native plugin in the DSH home overlay. A single launch can use `--patch` instead.
 - Skills are copied, not linked, so a moved clone leaves no dangling link; re-running
   `echan install` refreshes them. The copy's SKILL.md has kyoten's `pnpm plugin run echan` examples
   (and the lead sentence) rewritten to `node "<clone>/cli/echan.js"` with forward slashes; the repo

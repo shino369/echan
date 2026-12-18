@@ -96,6 +96,7 @@ Setup
                                   Add the echan hook and skill to each CLI (asks for the scope;
                                   every changed file is backed up first). In a kyoten workspace it
                                   warns first: use the kyoten plugin there (--yes installs anyway)
+                                  For stock DSH use --harness dsh --scope global (also in kyoten)
   uninstall [--harness …] [--scope …] [--project <dir>]
                                   Remove exactly what install added
   fetch [--file <archive>] [--force]
@@ -437,12 +438,6 @@ function kyotenWarning(project, scope) {
 async function runInstall(args, deps, mode) {
   /* c8 ignore next -- the real environment */
   const env = deps.env ?? process.env;
-  if (env.ECHAN_VIA_KYOTEN === '1') {
-    deps.err(
-      `Error: kyoten already runs the echan hook for every CLI it manages.\nFix: run ${mode} from the clone only for CLIs outside kyoten (node <clone>/cli/echan.js ${mode})`
-    );
-    return 1;
-  }
   const { values } = parseArgs({
     args,
     options: {
@@ -462,8 +457,17 @@ async function runInstall(args, deps, mode) {
     if (!HARNESSES.includes(/** @type {any} */ (h)))
       throw new UsageError(`unknown harness "${h}" (claude, codex, agy, dsh)`);
   }
+  const dshOnly = values.harness === 'dsh';
+  if (env.ECHAN_VIA_KYOTEN === '1' && !dshOnly) {
+    deps.err(
+      'Error: kyoten already runs the echan hook.\nFix: use --harness dsh --scope global for the native DSH plugin, or install other CLIs from the clone outside kyoten.'
+    );
+    return 1;
+  }
   if (harnesses.length === 0) {
-    throw new UsageError('no agent CLI found in your home folder; pass --harness claude,codex,agy');
+    throw new UsageError(
+      'no agent CLI found in your home folder; pass --harness claude,codex,agy,dsh'
+    );
   }
   let scope = values.scope;
   if (scope === undefined) {
@@ -483,7 +487,7 @@ async function runInstall(args, deps, mode) {
     throw new UsageError(`--scope is global or project, got "${scope}"`);
   }
   const project = path.resolve(values.project ?? cwd);
-  if (mode === 'install' && existsSync(path.join(project, '.kyoten'))) {
+  if (!dshOnly && mode === 'install' && existsSync(path.join(project, '.kyoten'))) {
     deps.err(kyotenWarning(project, scope));
     if (!values.yes) {
       if (!deps.ask) {
@@ -511,7 +515,7 @@ async function runInstall(args, deps, mode) {
   for (const r of results) {
     if (r.refused) {
       deps.out(`${r.harness}: skipped: ${r.refused}`);
-      failed ||= r.harness !== 'dsh';
+      failed = true;
       continue;
     }
     const file = r.changed

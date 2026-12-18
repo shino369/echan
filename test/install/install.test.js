@@ -41,7 +41,10 @@ describe('targets', () => {
       hooksFile: path.join('/p', '.agents', 'hooks.json'),
     });
     expect(target('agy', 'global', ctx)).toHaveProperty('refused');
-    expect(target('dsh', 'global', ctx)).toHaveProperty('refused', expect.stringMatching(/bridge/));
+    expect(target('dsh', 'global', ctx)).toEqual({
+      format: 'dsh',
+      hooksFile: path.join('/h', '.dsh', 'cordis.patch.yml'),
+    });
   });
 });
 
@@ -185,7 +188,7 @@ describe('install and uninstall', () => {
     expect(read(path.join(project, '.agents', 'hooks.json'))).toEqual({});
     const [again] = uninstall({ ...base, harnesses: ['codex', 'dsh'], scope: 'global' });
     expect(again).toMatchObject({ changed: false });
-    expect(uninstall({ ...base, harnesses: ['dsh'], scope: 'global' })[0].refused).toBeTruthy();
+    expect(uninstall({ ...base, harnesses: ['dsh'], scope: 'global' })[0].changed).toBe(false);
   });
 
   it('keeps a project skill copy that another harness still uses', () => {
@@ -207,5 +210,61 @@ describe('install and uninstall', () => {
     const rest = { clone: CLONE, home, project, env: {} };
     expect(install({ ...rest, harnesses: ['codex'], scope: 'global' })[0].changed).toBe(true);
     expect(uninstall({ ...rest, harnesses: ['codex'], scope: 'global' })[0].changed).toBe(true);
+  });
+});
+
+describe('native DSH home overlay', () => {
+  it('backs up and preserves tags and unrelated patches across install, relocation and removal', () => {
+    const { base, home } = setup();
+    const file = path.join(home, 'cordis.patch.yml');
+    const options = {
+      ...base,
+      env: { DSH_HOME: home },
+      harnesses: [/** @type {const} */ ('dsh')],
+      scope: /** @type {const} */ ('global'),
+    };
+    const original = '# keep\n- id: hmr\n  disabled: !!js "true"\n';
+    writeFileSync(file, original);
+    const [installed] = install(options);
+    expect(readFileSync(installed.backup ?? '', 'utf8')).toBe(original);
+    expect(readFileSync(file, 'utf8')).toContain('/hooks/echan/dsh.js');
+    expect(install(options)[0].changed).toBe(false);
+    const moved = path.join(home, 'New Clone');
+    install({ ...options, clone: moved, now: () => new Date(1) });
+    expect(readFileSync(file, 'utf8')).toContain('New Clone/hooks/echan/dsh.js');
+    expect(uninstall({ ...options, now: () => new Date(2) })[0].changed).toBe(true);
+    expect(readFileSync(file, 'utf8')).toBe(original);
+    expect(uninstall(options)[0].changed).toBe(false);
+  });
+
+  it.each(['- [', 'other: mapping', '- insert: [{id: echan-dsh, name: other}]'])(
+    'refuses an unsafe overlay %s',
+    (text) => {
+      const { base, home } = setup();
+      const file = path.join(home, 'cordis.patch.yml');
+      writeFileSync(file, text);
+      const options = {
+        ...base,
+        env: { DSH_HOME: home },
+        harnesses: [/** @type {const} */ ('dsh')],
+        scope: /** @type {const} */ ('global'),
+      };
+      expect(install(options)[0].refused).toBeTruthy();
+      expect(uninstall(options)[0].refused).toBeTruthy();
+      expect(readFileSync(file, 'utf8')).toBe(text);
+    }
+  );
+
+  it('keeps siblings when removing an entry from a shared insert list', () => {
+    const { base, home } = setup();
+    const file = path.join(home, 'cordis.patch.yml');
+    writeFileSync(
+      file,
+      '- insert: [{id: echan-dsh, name: /tmp/hooks/echan/dsh.js}, {id: other, name: keep}]'
+    );
+    uninstall({ ...base, env: { DSH_HOME: home }, harnesses: ['dsh'], scope: 'global' });
+    const next = readFileSync(file, 'utf8');
+    expect(next).toContain('keep');
+    expect(next).not.toContain('echan-dsh');
   });
 });

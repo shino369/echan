@@ -59,6 +59,7 @@ Setup
                                   Add the echan hook and skill to each CLI (asks for the scope;
                                   every changed file is backed up first). In a kyoten workspace it
                                   warns first: use the kyoten plugin there (--yes installs anyway)
+                                  For stock DSH use --harness dsh --scope global (also in kyoten)
   uninstall [--harness …] [--scope …] [--project <dir>]
                                   Remove exactly what install added
   fetch [--file <archive>] [--force]

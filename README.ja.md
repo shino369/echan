@@ -138,13 +138,15 @@ node cli/echan.js uninstall --scope global
 | Claude Code | `~/.claude/settings.json`、`~/.claude/skills` | `.claude/settings.local.json`、`.claude/skills`                |
 | Codex       | `$CODEX_HOME/hooks.json`、`skills`            | `.codex/hooks.json`、`.agents/skills`（`/hooks` で信頼を許可） |
 | agy         | 未提供                                        | `.agents/hooks.json`、`.agents/skills`                         |
-| dsh         | Claude フックブリッジ経由                     | 同上                                                           |
+| dsh         | `$DSH_HOME/cordis.patch.yml`                  | [起動時のオーバーレイ](docs/voice.md)を使用                    |
+
+公式版 DSH を使う場合は、`node cli/echan.js install --harness dsh --scope global` を明示的に実行し、DSH を再起動してください。`$DSH_HOME`（デフォルトは `~/.dsh`）内のすべてのプロファイルにネイティブプラグインが追加されます。Claude フックやカスタムビルドは不要です。削除するには `node cli/echan.js uninstall --harness dsh --scope global` を実行してください。
 
 `install` が編集するファイルはすべて事前にバックアップされ（`<file>.echan-backup-<time>`）、不正な JSON はそのまま残されます。また、`uninstall` は echan 自身の設定項目とスキルのコピーのみを削除します。
 
 インストールされたフックはクローンの `hooks/echan/hook.js` を実行するため、クローンで `git pull` と `pnpm install` を実行すれば更新されます。スキルはコピーで、コマンド例は `node "<clone>/cli/echan.js"` に書き換えられます。更新するには `install` をもう一度実行してください。
 
-[kyoten](https://github.com/shino369/kyoten) ワークスペース（`.kyoten/` があるフォルダー）では、代わりに kyoten プラグインとして echan を追加してください（後述）。`install` はまず警告を出し、確認するか `--yes` を指定した場合のみインストールを実行します。
+[kyoten](https://github.com/shino369/kyoten) ワークスペース（`.kyoten/` があるフォルダー）では、代わりに kyoten プラグインとして echan を追加してください（後述）。シェルフックをインストールする場合、`install` はまず警告を出し、確認するか `--yes` を指定した場合のみインストールを実行します。
 
 アバターがオンの間は、各プロンプトでもエージェントがエーちゃんにさせられる操作を通知します。現在有効なモーションセット（モデル独自の `motions.json`、なければクローン側のもの）のキュー名と状態オプション、`cue`・`state`・`text`・`params` コマンド、およびそれらを確認する `cues`・`rig` を 1 行で提示します（Claude Code と Codex では `UserPromptSubmit`、agy ではターンの最初の `PreInvocation`）。
 
@@ -157,7 +159,7 @@ pnpm plugin run echan fetch                 # the E-chan model (verified against
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
-kyoten 自身が各 CLI にフックを接続するため、この構成では `install` は実行を拒否します。プロンプト時の通知は kyoten の `prompt` プラグインイベント経由で行われ、`pnpm plugin run echan <command>` の形式でコマンドを案内します。このイベントに対応していない古いバージョンの kyoten では `hook.json` が拒否されるため、先に kyoten を更新してください。
+公式版 DSH を使う場合は、`pnpm plugin run echan install --harness dsh --scope global` を実行し、DSH を再起動してください。ほかの CLI のフックは kyoten が管理しているため、この構成では `install` はそれらのインストールを拒否します。プロンプト時の通知は kyoten の `prompt` プラグインイベント経由で行われ、`pnpm plugin run echan <command>` の形式でコマンドを案内します。このイベントに対応していない古いバージョンの kyoten では `hook.json` が拒否されるため、先に kyoten を更新してください。
 
 フックは静かに動作するフェイルオープン設計で、約 60 ms で終了します。スキルはエージェントにアバター操作コマンド（`pnpm plugin run echan <command>` として実行）の使い方を教えます。
 

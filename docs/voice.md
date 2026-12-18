@@ -466,7 +466,8 @@ A string selects a model on that harness. An object can route the summary to ano
   After upgrading, refresh kyoten's copied hook (README) and stop the old daemon with
   `node cli/echan.js daemon stop` so the next event starts the new version.
 - Stock DSH's Claude hooks omit the assistant text and transcript. Load the bundled
-  Cordis plugin to forward visible text and the generating profile, provider and model
+  Cordis plugin with `node cli/echan.js install --harness dsh --scope global` and restart
+  DSH to forward visible text and the generating profile, provider and model
   from live session events. Completed turns produce replies, tool results can produce
   progress, and aborted turns, side chats and subagents are ignored. For a one-off
   launch, put the following in a separate file and run `dsh web --patch /path/to/file.yml`

@@ -190,7 +190,12 @@ node cli/echan.js uninstall --scope global
 | Claude Code | `~/.claude/settings.json`, `~/.claude/skills` | `.claude/settings.local.json`, `.claude/skills`             |
 | Codex       | `$CODEX_HOME/hooks.json`, `skills`            | `.codex/hooks.json`, `.agents/skills` (trust with `/hooks`) |
 | agy         | not offered yet                               | `.agents/hooks.json`, `.agents/skills`                      |
-| dsh         | through your Claude hooks bridge              | same                                                        |
+| dsh         | `$DSH_HOME/cordis.patch.yml`                  | Use a [launch overlay](docs/voice.md)                       |
+
+For stock DSH, run `node cli/echan.js install --harness dsh --scope global` explicitly
+and restart DSH. This adds a native plugin to all profiles under `$DSH_HOME` (default
+`~/.dsh`). It works without Claude hooks or a custom build. Run
+`node cli/echan.js uninstall --harness dsh --scope global` to remove it.
 
 Every file `install` edits is backed up first (`<file>.echan-backup-<time>`), invalid JSON is left
 untouched, and `uninstall` removes only echan's own entries and skill copy.
@@ -201,7 +206,7 @@ the clone update them. The skill is a copy with its command examples rewritten t
 
 In a [kyoten](https://github.com/shino369/kyoten) workspace (a folder with `.kyoten/`), add echan
 as a kyoten plugin instead (below):
-`install` warns first and installs there only when you confirm or pass `--yes`.
+For shell hooks, `install` warns first and installs there only when you confirm or pass `--yes`.
 
 While the avatar is on, each prompt also reminds the agent what it can make her do: one line listing
 the cue names and state options of her active motion set (the model's own `motions.json`, else the
@@ -217,7 +222,9 @@ pnpm plugin run echan fetch                 # the E-chan model (verified against
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
-kyoten wires the hook into its CLIs itself, so `install` refuses on this path. The prompt reminder
+For stock DSH, run `pnpm plugin run echan install --harness dsh --scope global` and
+restart DSH. kyoten already manages the other CLI hooks, so `install` refuses those
+on this path. The prompt reminder
 comes through kyoten's `prompt` plugin event and names `pnpm plugin run echan <command>`; a kyoten
 version older than that event rejects `hook.json`, so update kyoten first.
 

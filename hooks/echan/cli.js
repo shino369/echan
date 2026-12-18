@@ -75,7 +75,7 @@ export async function forward(args, deps = {}) {
     return 1;
   }
   const rest = args[0] === 'setup' ? stripClone(args) : args;
-  // install refuses on this path: kyoten already wires the hook into every CLI it manages.
+  // kyoten manages shell hooks. The native DSH plugin uses a separate installer path.
   return run(spawn, process.execPath, [cli, ...rest], {
     env: { ...process.env, ECHAN_VIA_KYOTEN: '1' },
   });
