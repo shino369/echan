@@ -140,7 +140,7 @@ node cli/echan.js uninstall --scope global
 | agy         | 未提供                                        | `.agents/hooks.json`、`.agents/skills`                         |
 | dsh         | `$DSH_HOME/cordis.patch.yml`                  | [起動時のオーバーレイ](docs/voice.md)を使用                    |
 
-公式版 DSH を使う場合は、`node cli/echan.js install --harness dsh --scope global` を明示的に実行し、DSH を再起動してください。`$DSH_HOME`（デフォルトは `~/.dsh`）内のすべてのプロファイルにネイティブプラグインが追加されます。Claude フックやカスタムビルドは不要です。削除するには `node cli/echan.js uninstall --harness dsh --scope global` を実行してください。
+`$DSH_HOME`（デフォルトは `~/.dsh`）のディレクトリがある場合、グローバルで `install` または `uninstall` を実行すると、DSH も自動的に対象に含まれます。プロジェクト単位では DSH は対象外です。DSH の初回起動前にネイティブプラグインを登録する場合や、DSH だけを対象にする場合は、`node cli/echan.js install --harness dsh --scope global` を実行してください。DSH を再起動すると、すべてのプロファイルでプラグインが読み込まれます。Claude フックやカスタムビルドは不要です。プラグインを削除するには、`node cli/echan.js uninstall --harness dsh --scope global` を実行してください。
 
 `install` が編集するファイルはすべて事前にバックアップされ（`<file>.echan-backup-<time>`）、不正な JSON はそのまま残されます。また、`uninstall` は echan 自身の設定項目とスキルのコピーのみを削除します。
 

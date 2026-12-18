@@ -40,7 +40,7 @@ import {
 } from '../src/shared/models.js';
 import { startApp } from '../src/daemon/app.js';
 import { install, uninstall } from '../install/index.js';
-import { HARNESSES } from '../install/targets.js';
+import { dshHome, HARNESSES } from '../install/targets.js';
 import { recordClone, setup } from './setup.js';
 import { download, installModel, packModel, pinnedModel } from './assets.js';
 import { installSpeech } from './speech.js';
@@ -96,7 +96,8 @@ Setup
                                   Add the echan hook and skill to each CLI (asks for the scope;
                                   every changed file is backed up first). In a kyoten workspace it
                                   warns first: use the kyoten plugin there (--yes installs anyway)
-                                  For stock DSH use --harness dsh --scope global (also in kyoten)
+                                  Global scope detects an existing DSH home. In kyoten or before
+                                  DSH setup, use --harness dsh --scope global
   uninstall [--harness …] [--scope …] [--project <dir>]
                                   Remove exactly what install added
   fetch [--file <archive>] [--force]
@@ -402,20 +403,20 @@ async function runVoice(args, deps) {
 }
 
 /**
- * The CLIs that look installed: a config folder in the home folder.
+ * Detect installed CLIs by their config folders. DSH only accepts a home overlay.
  * @param {string} home @param {NodeJS.ProcessEnv} env
+ * @param {import('../install/targets.js').Scope} scope
  * @returns {import('../install/targets.js').Harness[]}
  */
-function detectHarnesses(home, env) {
-  return /** @type {const} */ (['claude', 'codex', 'agy']).filter((h) =>
-    existsSync(
-      h === 'claude'
-        ? path.join(home, '.claude')
-        : h === 'codex'
-          ? (env.CODEX_HOME ?? path.join(home, '.codex'))
-          : path.join(home, '.gemini')
-    )
-  );
+function detectHarnesses(home, env, scope) {
+  /** @type {import('../install/targets.js').Harness[]} */
+  const found = [];
+  if (existsSync(path.join(home, '.claude'))) found.push('claude');
+  if (existsSync(env.CODEX_HOME ?? path.join(home, '.codex'))) found.push('codex');
+  if (existsSync(path.join(home, '.gemini'))) found.push('agy');
+  if (scope === 'global' && statSync(dshHome(home, env), { throwIfNoEntry: false })?.isDirectory())
+    found.push('dsh');
+  return found;
 }
 
 /**
@@ -450,24 +451,17 @@ async function runInstall(args, deps, mode) {
   /* c8 ignore next 2 -- the real home and folder */
   const home = deps.home ?? os.homedir();
   const cwd = deps.cwd ?? process.cwd();
-  const harnesses = values.harness
-    ? values.harness.split(',').map((h) => h.trim())
-    : detectHarnesses(home, env);
-  for (const h of harnesses) {
+  const requested = values.harness?.split(',').map((h) => h.trim());
+  for (const h of requested ?? []) {
     if (!HARNESSES.includes(/** @type {any} */ (h)))
       throw new UsageError(`unknown harness "${h}" (claude, codex, agy, dsh)`);
   }
-  const dshOnly = values.harness === 'dsh';
-  if (env.ECHAN_VIA_KYOTEN === '1' && !dshOnly) {
+  const explicitDsh = values.harness === 'dsh';
+  if (env.ECHAN_VIA_KYOTEN === '1' && !explicitDsh) {
     deps.err(
       'Error: kyoten already runs the echan hook.\nFix: use --harness dsh --scope global for the native DSH plugin, or install other CLIs from the clone outside kyoten.'
     );
     return 1;
-  }
-  if (harnesses.length === 0) {
-    throw new UsageError(
-      'no agent CLI found in your home folder; pass --harness claude,codex,agy,dsh'
-    );
   }
   let scope = values.scope;
   if (scope === undefined) {
@@ -486,12 +480,27 @@ async function runInstall(args, deps, mode) {
   if (scope !== 'global' && scope !== 'project') {
     throw new UsageError(`--scope is global or project, got "${scope}"`);
   }
+  const harnesses = requested ?? detectHarnesses(home, env, scope);
+  if (harnesses.length === 0) {
+    throw new UsageError(
+      'no agent CLI found for this scope; pass --harness or use --scope global for DSH'
+    );
+  }
   const project = path.resolve(values.project ?? cwd);
-  if (!dshOnly && mode === 'install' && existsSync(path.join(project, '.kyoten'))) {
-    deps.err(kyotenWarning(project, scope));
+  if (!explicitDsh && mode === 'install' && existsSync(path.join(project, '.kyoten'))) {
+    const dshOnly = harnesses.length === 1 && harnesses[0] === 'dsh';
+    deps.err(
+      dshOnly
+        ? `Warning: ${project} is a kyoten workspace. This installs the native DSH plugin for all profiles.`
+        : kyotenWarning(project, scope)
+    );
     if (!values.yes) {
       if (!deps.ask) {
-        deps.err('Fix: add echan as a kyoten plugin, or pass --yes to install directly anyway');
+        deps.err(
+          dshOnly
+            ? 'Fix: run pnpm plugin run echan install --harness dsh --scope global'
+            : 'Fix: add echan as a kyoten plugin, or pass --yes to install directly anyway'
+        );
         return 1;
       }
       const answer = (await deps.ask('Install anyway? [y/N] ')).trim().toLowerCase();

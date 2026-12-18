@@ -7,6 +7,11 @@ export const HARNESSES = /** @type {const} */ (['claude', 'codex', 'agy', 'dsh']
 /** @typedef {(typeof HARNESSES)[number]} Harness */
 /** @typedef {'global' | 'project'} Scope */
 
+/** @param {string} home @param {NodeJS.ProcessEnv} env */
+export function dshHome(home, env) {
+  return env.DSH_HOME?.trim() ? path.resolve(env.DSH_HOME) : path.join(home, '.dsh');
+}
+
 /**
  * @typedef {{
  *   format: 'claude' | 'agy',
@@ -86,6 +91,5 @@ export function target(harness, scope, { project, home = os.homedir(), env = pro
   }
   if (scope !== 'global')
     return { refused: 'DSH reads a home overlay. Use --scope global or launch with --patch.' };
-  const root = env.DSH_HOME?.trim() ? path.resolve(env.DSH_HOME) : path.join(home, '.dsh');
-  return { format: 'dsh', hooksFile: path.join(root, 'cordis.patch.yml') };
+  return { format: 'dsh', hooksFile: path.join(dshHome(home, env), 'cordis.patch.yml') };
 }

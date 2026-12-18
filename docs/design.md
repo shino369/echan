@@ -193,7 +193,7 @@ behind them:
 - Codex reads `hooks.json` from every config layer; project hooks also need the project trusted.
 - agy is offered at project scope only (`.agents/hooks.json`, verified live in kyoten) until its
   user-level hook point is verified.
-- Explicit `--harness dsh --scope global` installs the native plugin in the DSH home overlay. A single launch can use `--patch` instead.
+- Standalone global install and uninstall detect an existing DSH home directory. Explicit `--harness dsh --scope global` also allows installation before the first DSH launch and through kyoten. A single launch can use `--patch` instead.
 - Skills are copied, not linked, so a moved clone leaves no dangling link; re-running
   `echan install` refreshes them. The copy's SKILL.md has kyoten's `pnpm plugin run echan` examples
   (and the lead sentence) rewritten to `node "<clone>/cli/echan.js"` with forward slashes; the repo

@@ -124,6 +124,63 @@ describe('echan install', () => {
     expect(t.err).toEqual([]);
   });
 
+  it('detects an existing DSH home for interactive global install and global uninstall', async () => {
+    const t = io();
+    const dir = path.join(t.home, '.dsh');
+    const patch = path.join(dir, 'cordis.patch.yml');
+    mkdirSync(dir);
+    expect(await main(['install'], { ...t.deps, ask: async () => 'global' })).toBe(0);
+    expect(readFileSync(patch, 'utf8')).toContain('echan-dsh');
+    expect(await main(['uninstall', '--scope', 'global'], t.deps)).toBe(0);
+    expect(readFileSync(patch, 'utf8')).not.toContain('echan-dsh');
+  });
+
+  it('respects DSH_HOME, explicit selections and project scope alongside other CLIs', async () => {
+    const t = io({ env: { DSH_HOME: fresh() } });
+    const patch = path.join(t.deps.env.DSH_HOME, 'cordis.patch.yml');
+    mkdirSync(path.join(t.home, '.dsh'));
+    mkdirSync(path.join(t.home, '.claude'));
+    expect(await main(['install', '--scope', 'project'], t.deps)).toBe(0);
+    expect(await main(['install', '--harness', 'claude', '--scope', 'global'], t.deps)).toBe(0);
+    expect(existsSync(patch)).toBe(false);
+    expect(await main(['install', '--scope', 'global'], t.deps)).toBe(0);
+    expect(readFileSync(patch, 'utf8')).toContain('echan-dsh');
+    expect(existsSync(path.join(t.home, '.dsh', 'cordis.patch.yml'))).toBe(false);
+    expect(await main(['uninstall'], { ...t.deps, ask: async () => 'project' })).toBe(0);
+    expect(readFileSync(patch, 'utf8')).toContain('echan-dsh');
+  });
+
+  it('only creates a missing DSH home on explicit request and ignores non-directories', async () => {
+    const t = io();
+    const dir = path.join(t.home, '.dsh');
+    mkdirSync(path.join(t.home, '.claude'));
+    expect(await main(['install', '--scope', 'global'], t.deps)).toBe(0);
+    expect(existsSync(dir)).toBe(false);
+    writeFileSync(dir, '');
+    expect(await main(['install', '--scope', 'global'], t.deps)).toBe(0);
+    const custom = path.join(t.home, 'custom');
+    const deps = { ...t.deps, env: { DSH_HOME: custom } };
+    expect(await main(['install', '--scope', 'global'], deps)).toBe(0);
+    expect(existsSync(custom)).toBe(false);
+    expect(await main(['install', '--harness', 'dsh', '--scope', 'global'], deps)).toBe(0);
+    expect(readFileSync(path.join(custom, 'cordis.patch.yml'), 'utf8')).toContain('echan-dsh');
+  });
+
+  it('requires confirmation for auto-detected DSH alone in a kyoten workspace', async () => {
+    const t = io();
+    mkdirSync(path.join(t.cwd, '.kyoten'));
+    mkdirSync(path.join(t.home, '.dsh'));
+    const patch = path.join(t.home, '.dsh', 'cordis.patch.yml');
+    const args = ['install', '--scope', 'global'];
+    expect(await main(args, t.deps)).toBe(1);
+    expect(t.err.at(-1)).toContain('--harness dsh --scope global');
+    expect(await main(args, { ...t.deps, ask: async () => 'no' })).toBe(1);
+    expect(t.err[0]).toMatch(/kyoten workspace.*DSH/);
+    expect(existsSync(patch)).toBe(false);
+    expect(await main([...args, '--yes'], t.deps)).toBe(0);
+    expect(readFileSync(patch, 'utf8')).toContain('echan-dsh');
+  });
+
   it('installs the native DSH plugin explicitly, including through kyoten', async () => {
     const t = io({ env: { ECHAN_VIA_KYOTEN: '1', DSH_HOME: fresh() } });
     mkdirSync(path.join(t.cwd, '.kyoten'));

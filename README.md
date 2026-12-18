@@ -192,9 +192,11 @@ node cli/echan.js uninstall --scope global
 | agy         | not offered yet                               | `.agents/hooks.json`, `.agents/skills`                      |
 | dsh         | `$DSH_HOME/cordis.patch.yml`                  | Use a [launch overlay](docs/voice.md)                       |
 
-For stock DSH, run `node cli/echan.js install --harness dsh --scope global` explicitly
-and restart DSH. This adds a native plugin to all profiles under `$DSH_HOME` (default
-`~/.dsh`). It works without Claude hooks or a custom build. Run
+Global `install` and `uninstall` automatically include DSH when `$DSH_HOME` (default
+`~/.dsh`) is an existing directory. Project scope skips DSH. To register the native
+plugin before the first DSH launch or target DSH alone, run
+`node cli/echan.js install --harness dsh --scope global`. Restart DSH to load the
+plugin for all profiles. No Claude hooks or custom build are needed. Run
 `node cli/echan.js uninstall --harness dsh --scope global` to remove it.
 
 Every file `install` edits is backed up first (`<file>.echan-backup-<time>`), invalid JSON is left

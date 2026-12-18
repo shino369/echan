@@ -140,7 +140,7 @@ node cli/echan.js uninstall --scope global
 | agy         | 尚未提供                                      | `.agents/hooks.json`、`.agents/skills`                        |
 | dsh         | `$DSH_HOME/cordis.patch.yml`                  | 使用[啟動時的覆寫設定](docs/voice.md)                         |
 
-如果使用官方版 DSH，請明確執行 `node cli/echan.js install --harness dsh --scope global`，然後重新啟動 DSH。這會在 `$DSH_HOME`（預設為 `~/.dsh`）下的所有設定檔中加入原生外掛，無須使用 Claude hooks 或自行建置客製版 DSH。若要移除外掛，請執行 `node cli/echan.js uninstall --harness dsh --scope global`。
+如果 `$DSH_HOME`（預設為 `~/.dsh`）目錄已存在，在全域範圍執行 `install` 或 `uninstall` 時，系統會自動將 DSH 納入處理範圍。在專案範圍執行時，系統會略過 DSH。若要在首次啟動 DSH 前註冊原生外掛，或只為 DSH 安裝外掛，請執行 `node cli/echan.js install --harness dsh --scope global`。重新啟動 DSH 後，所有設定檔都會載入此外掛。無須使用 Claude hooks 或自行建置客製版 DSH。若要移除外掛，請執行 `node cli/echan.js uninstall --harness dsh --scope global`。
 
 `install` 在修改任何檔案前都會先建立備份（`<file>.echan-backup-<time>`），遇到無效的 JSON 檔案會保持原樣不修改，而 `uninstall` 只會移除 echan 自己的設定項目與技能複本。
 
