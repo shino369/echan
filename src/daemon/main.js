@@ -129,15 +129,13 @@ async function main() {
           dsh: harness === 'dsh' ? dshRoute(input.raw?.dsh_model) : undefined,
         },
       };
-      const cold = loadFlags(configFile).voice && !(await engineUp(config.port));
       const { id, server } = await startWriter(
         token,
         (kind, prompt) =>
           kind === 'summary'
             ? write(prompt, scoped, style, { harness, dsccEnv })
             : tagAgent(prompt, scoped, style, { harness, env: process.env }),
-        Math.max(config.spoken.timeoutMs, style.timeoutMs ?? 10000),
-        cold
+        Math.max(config.spoken.timeoutMs, style.timeoutMs ?? 10000)
       );
       Object.assign(first, { writerId: id });
       const sent = await post(socketPath, first, 800, token);

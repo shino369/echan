@@ -60,7 +60,7 @@ describe('DSCC', () => {
     expect(part.requests).toEqual(['原文だよ。']);
     expect(run).not.toHaveBeenCalled();
   });
-  test('allows cold speech and local tagger startup before the first prompt', async () => {
+  test('allows queued speech and local tagger startup before every writer’s first prompt', async () => {
     const home = fresh('ec-');
     vi.stubEnv('ECHAN_HOME', home);
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -70,8 +70,7 @@ describe('DSCC', () => {
       async () => {
         throw new Error('unavailable');
       },
-      20000,
-      true
+      20000
     );
     try {
       vi.advanceTimersByTime(360000);

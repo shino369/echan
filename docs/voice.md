@@ -501,8 +501,8 @@ A string selects a model on that harness. An object can route the summary to ano
   `profile` to use its saved default. Without either, E-chan reads the opening sentences.
   Another CLI targeting DSH defaults to the `headless` profile.
   E-chan starts a one-shot overlay of the named Web or headless profile with no tools.
-  The profile and DSH home must be accessible from the daemon. Launch-only overlays and
-  environment variables from the original DSH process are not replayed.
+  The helper inherits the hook's environment, including `DSH_HOME`. Its profile must be
+  available there. Launch-only overlays are not replayed.
 - These settings apply to spoken rewrites and long dialogue-box summaries. A per-harness
   choice takes precedence over `style.command` for summaries. Explicit global writers
   `"local"` and `"agy"` keep their existing behavior. Short-reply tagging is configured

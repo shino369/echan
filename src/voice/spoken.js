@@ -24,7 +24,7 @@ import {
 /**
  * @typedef {import('./tag.js').Style} Style
  * @typedef {import('./tag.js').Run} Run
- * @typedef {{ writer: string, minChars: number, maxChars: number, chunkChars: number, inputChars: number, timeoutMs: number, byHarness?: typeof import('./config.js').DEFAULTS.spoken.byHarness, writerId?:string, dsh?: import('./dsh.js').DshRoute }} Spoken
+ * @typedef {{ writer: string, minChars: number, maxChars: number, chunkChars: number, inputChars: number, timeoutMs: number, byHarness?: typeof import('./config.js').DEFAULTS.spoken.byHarness, writerId?:string|null, dsh?: import('./dsh.js').DshRoute }} Spoken
  * @typedef {{
  *   speak: string,
  *   maxChars: number,
@@ -234,7 +234,7 @@ export async function write(prompt, config, style, deps) {
     );
     return body?.choices?.[0]?.message?.content ?? '';
   }
-  if (config.spoken.writerId)
+  if (config.spoken.writerId !== undefined)
     return runWriter(config.spoken.writerId, 'summary', prompt, timeoutMs);
   const override =
     config.spoken.writer === 'agent' ? config.spoken.byHarness?.[deps.harness] : undefined;

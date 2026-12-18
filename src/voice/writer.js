@@ -14,15 +14,15 @@ function endpoint(id, token) {
 }
 
 /** @param {string} token @param {(kind:"summary"|"tags", prompt:string)=>Promise<string>} write @param {number} timeoutMs */
-export async function startWriter(token, write, timeoutMs, cold = false) {
+export async function startWriter(token, write, timeoutMs) {
   const id = randomBytes(5).toString('hex');
   // One event can contain several sequential chunks. Release the snapshot
   // after inactivity, including events cancelled before the first prompt.
-  // A cold speech engine and optional local tagger each get three minutes
-  // to start. Only the first prompt needs that allowance.
+  // A previous event may still be starting the engine and local tagger
+  // (three minutes each) even after the engine begins answering probes.
   const idleMs = Math.max(timeoutMs + 1000, 30000);
   const expire = () => server.close();
-  let idle = setTimeout(expire, cold ? 360000 + idleMs : idleMs).unref();
+  let idle = setTimeout(expire, 360000 + idleMs).unref();
   const server = http.createServer(async (req, res) => {
     res.setHeader('Connection', 'close');
     if (req.method !== 'POST' || !validAuthToken(req.headers.authorization, token)) {
@@ -59,8 +59,9 @@ export async function startWriter(token, write, timeoutMs, cold = false) {
   return { id, server };
 }
 
-/** @param {string} id @param {'summary'|'tags'} kind @param {string} prompt @param {number} timeoutMs */
+/** @param {string|null} id @param {'summary'|'tags'} kind @param {string} prompt @param {number} timeoutMs */
 export async function runWriter(id, kind, prompt, timeoutMs) {
+  if (!id) throw new Error('Missing originating writer');
   const token = readAuthToken(dataDir());
   if (!token) throw new Error('Missing event writer token');
   const response = await request({

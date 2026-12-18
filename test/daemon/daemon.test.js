@@ -8,6 +8,8 @@ import {
   MAX_QUEUE,
   startDaemonServer,
 } from '../../src/daemon/daemon.js';
+import { spokenParts } from '../../src/voice/spoken.js';
+import { pickTags } from '../../src/voice/tag.js';
 import { loadConfig } from '../../src/voice/config.js';
 import { daemonSocketPath } from '../../src/shared/paths.js';
 import { request } from '../../src/shared/client.js';
@@ -85,6 +87,24 @@ describe('createDaemon', () => {
   /** @type {ReturnType<typeof createDaemon>[]} */
   const open = [];
   afterEach(() => open.splice(0).forEach((d) => d.close()));
+
+  it('never runs an agent in the playback account for a hook without a writer', async () => {
+    const { daemon, deps } = setup();
+    open.push(daemon);
+    daemon.event(stop('動作確認だよ。'));
+    await flush(daemon);
+    const effective = deps.speak.mock.calls[0][1];
+    const run = vi.fn(async () => ({ code: 0, stdout: '別のアカウントだよ。' }));
+    const options = { harness: 'claude', run };
+    const [part] = await Promise.all(spokenParts('原文だよ。', effective, options));
+    await pickTags(
+      ['原文だよ。', '続きだよ。'],
+      { ...effective, style: { ...effective.style, tagger: 'agent' } },
+      options
+    );
+    expect(run).not.toHaveBeenCalled();
+    expect(part.requests).toEqual(['原文だよ。']);
+  });
 
   it.each([true, false])(
     'pairs native and fork DSH replies once (native first %s)',
@@ -178,7 +198,10 @@ describe('createDaemon', () => {
       { hook: 'post_tool_error' },
       { hook: 'stop' },
     ]);
-    expect(makeSink).toHaveBeenCalledWith(config, true);
+    expect(makeSink).toHaveBeenCalledWith(
+      { ...config, spoken: { ...config.spoken, writerId: null } },
+      true
+    );
     expect(deps.speak.mock.calls[0][2].onLine).toBeTypeOf('function');
     expect(deps.bubble).not.toHaveBeenCalled();
   });
@@ -193,7 +216,10 @@ describe('createDaemon', () => {
     open.push(daemon);
     daemon.event(stop('できたよ。'));
     await flush(daemon);
-    expect(makeSink).toHaveBeenCalledWith(config, false);
+    expect(makeSink).toHaveBeenCalledWith(
+      { ...config, spoken: { ...config.spoken, writerId: null } },
+      false
+    );
     expect(deps.app.send).not.toHaveBeenCalled();
   });
 

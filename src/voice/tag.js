@@ -157,7 +157,7 @@ export function untrustedBlock(text) {
  * }} Style
  * @typedef {{
  *   style: Style | null,
- *   spoken?: { writerId?:string, dsh?: import('./dsh.js').DshRoute, writer?: string },
+ *   spoken?: { writerId?:string|null, dsh?: import('./dsh.js').DshRoute, writer?: string },
  *   tagger?: {
  *     jev?: { url: string, model: string },
  *     agy?: { bin?: string, model?: string },
@@ -718,9 +718,10 @@ export async function pickTags(requests, config, deps) {
       };
     }
     const prompt = promptFor(requests, style);
-    const output = config.spoken?.writerId
-      ? await runWriter(config.spoken.writerId, 'tags', prompt, timeoutMs)
-      : await tagAgent(prompt, config, style, { harness: deps.harness, env, run: deps.run });
+    const output =
+      config.spoken?.writerId !== undefined
+        ? await runWriter(config.spoken.writerId, 'tags', prompt, timeoutMs)
+        : await tagAgent(prompt, config, style, { harness: deps.harness, env, run: deps.run });
     return { tags: merge(parseAgentAnswer(output, requests.length, style.tags)), tagger };
   } catch (error) {
     return {

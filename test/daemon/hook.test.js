@@ -16,6 +16,7 @@ import { parse } from 'yaml';
 import { install } from '../../install/index.js';
 import * as hook from '../../hooks/echan/hook.js';
 import { daemonSocketPath, dataDir, ensureAuthToken } from '../../src/shared/paths.js';
+import { releaseWriter } from '../../src/voice/writer.js';
 import { fresh } from '../support.js';
 
 /** @param {unknown} value */
@@ -333,6 +334,7 @@ it('delivers native DSH turns over the private socket, skipping writers and disa
       },
     });
   } finally {
+    await releaseWriter(/** @type {{writerId?:string}|undefined} */ (daemon.events[0])?.writerId);
     vi.unstubAllEnvs();
     await daemon.close();
   }

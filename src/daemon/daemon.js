@@ -154,7 +154,9 @@ export function createDaemon(deps) {
       ...config,
       spoken: {
         ...config.spoken,
-        writerId: input.writerId,
+        // Null disables CLI calls for old or incomplete hook deliveries.
+        // Undefined is reserved for the process that owns the CLI environment.
+        writerId: input.writerId ?? null,
         dsh: input.harness === 'dsh' ? dshRoute(input.raw?.dsh_model) : undefined,
       },
       progress: { ...config.progress, enabled: progressOn },
