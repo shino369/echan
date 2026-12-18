@@ -145,8 +145,8 @@ export function createDaemon(deps) {
     });
   }
 
-  /** @param {DaemonEvent} input */
-  function selectEvent(input) {
+  /** @param {DaemonEvent} input @param {boolean} full */
+  function selectEvent(input, full) {
     if (input.harness !== 'dsh' || input.event !== 'stop' || !input.session) return input;
     const reply = replyOf(input);
     if (!reply) return input;
@@ -169,6 +169,8 @@ export function createDaemon(deps) {
       else void releaseWriter(input.writerId);
       return null;
     }
+    // Only an accepted event may reserve a match or start a timer.
+    if (full) return input;
     const entry = { session: input.session, hash, native, at };
     dshStops.push(entry);
     if (dshStops.length > MAX_QUEUE) dshStops.shift();
@@ -302,10 +304,11 @@ export function createDaemon(deps) {
     event(body) {
       const input = toHookInput(body);
       if (!input) return { ok: false, error: 'not a hook event' };
-      if (queued >= MAX_QUEUE) return { ok: false, error: 'daemon queue full' };
-      // Pair at arrival, before a slow engine or avatar startup can delay playback.
-      const selected = selectEvent(input);
+      // A matching native reply takes the bridge's existing place in the queue.
+      const full = queued >= MAX_QUEUE;
+      const selected = selectEvent(input, full);
       if (!selected) return { ok: true };
+      if (full) return { ok: false, error: 'daemon queue full' };
       // Codex can append a final reply or start another turn as soon as this event is acknowledged.
       if (input.harness === 'codex' && input.event === 'post_tool') {
         input.progressNote = progressOf(input);

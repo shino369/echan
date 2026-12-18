@@ -191,6 +191,26 @@ describe('createDaemon', () => {
     }
   );
 
+  it('uses a routed replacement in the last queue slot and rejects unrelated replies', async () => {
+    const { daemon, deps } = setup();
+    open.push(daemon);
+    for (let i = 1; i < MAX_QUEUE; i++) {
+      daemon.event({ harness: 'claude', payload: { hook_event_name: 'PreToolUse' } });
+    }
+    const payload = stop('最後の返事だよ。').payload;
+    const route = { profile: 'web', provider: 'local', model: 'qwen' };
+    expect(daemon.event({ harness: 'dsh', payload })).toEqual({ ok: true });
+    expect(
+      daemon.event({ harness: 'dsh', payload: stop('新しい返事だよ。').payload })
+    ).toMatchObject({ ok: false });
+    expect(
+      daemon.event({ harness: 'dsh', payload: { ...payload, dsh_native: true, dsh_model: route } })
+    ).toEqual({ ok: true });
+    await flush(daemon);
+    expect(deps.speak).toHaveBeenCalledOnce();
+    expect(deps.speak.mock.calls[0][1].spoken.dsh).toEqual(route);
+  });
+
   it('plays a legacy DSH stop alone after a bounded wait and suppresses a late native copy', async () => {
     vi.useFakeTimers();
     try {
