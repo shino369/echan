@@ -103,3 +103,29 @@ test('warns when leaving local or custom processing and explains DSH session inh
     await app.close();
   }
 });
+
+test('does not rewrite an untouched route with a dormant profile', async () => {
+  const { app, home } = await launch();
+  const file = path.join(home, 'config.json');
+  const codex = { profile: 'web', extra: true };
+  try {
+    writeFileSync(
+      file,
+      JSON.stringify({ tts: { style: { command: ['custom'] }, spoken: { byHarness: { codex } } } })
+    );
+    const editor = await openEditor(app);
+    const save = editor.getByRole('button', { name: 'Save' });
+    await expect(editor.getByLabel('Codex model')).toBeVisible();
+    await expect(save).toBeDisabled();
+    await expect(editor.getByLabel('Codex model')).toHaveAttribute('placeholder', 'gpt-6-luna');
+    await editor.getByLabel('Claude Code model').fill('sonnet');
+    await save.click();
+    await expect.poll(() => editor.isClosed()).toBe(true);
+    expect(JSON.parse(readFileSync(file, 'utf8')).tts.spoken.byHarness).toEqual({
+      claude: 'sonnet',
+      codex,
+    });
+  } finally {
+    await app.close();
+  }
+});

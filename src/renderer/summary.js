@@ -108,12 +108,10 @@ function edit(initial) {
     destination.value = route.harness;
     model.value = route.model;
     profile.value = route.profile;
-    function update() {
-      route.harness = destination.value;
+    function render() {
       const target = /** @type {keyof typeof models} */ (route.harness || source);
       profile.hidden = profileLabel.hidden = target !== 'dsh';
-      route.profile = profile.hidden ? '' : profile.value.trim();
-      route.model = model.value.trim();
+      profile.disabled = profile.hidden;
       const automatic = !route.harness && !route.profile && !route.model;
       reset.disabled = automatic;
       model.placeholder =
@@ -138,6 +136,14 @@ function edit(initial) {
       );
       refresh();
     }
+    // Only user input may change a draft. Unused fields in a hand-written
+    // route must survive saving another row.
+    function update() {
+      route.harness = destination.value;
+      route.model = model.value.trim();
+      route.profile = (route.harness || source) === 'dsh' ? profile.value.trim() : '';
+      render();
+    }
     destination.onchange = () => {
       model.value = profile.value = '';
       update();
@@ -149,7 +155,7 @@ function edit(initial) {
       destination.focus();
     };
     byId('rows').append(row);
-    update();
+    render();
   }
   writer.onchange = refresh;
   byId('settings').hidden = false;
