@@ -5,6 +5,7 @@ import { listenPrivate } from '../shared/listen.js';
 import { validAuthToken } from '../shared/paths.js';
 import { redactSecrets } from '../agents/redact.js';
 import { handleStop, progressOf, replyOf, selectProgress } from '../voice/hook.js';
+import { dshRoute } from '../voice/dsh.js';
 import { bubbleLines, showLines, toolHook } from './avatar.js';
 import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
@@ -124,6 +125,10 @@ export function createDaemon(deps) {
         : Boolean(config.progress?.enabled);
     const effectiveConfig = {
       ...config,
+      spoken: {
+        ...config.spoken,
+        dsh: input.harness === 'dsh' ? dshRoute(input.raw?.dsh_model) : undefined,
+      },
       progress: { ...config.progress, enabled: progressOn },
     };
 

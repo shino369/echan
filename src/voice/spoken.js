@@ -9,6 +9,7 @@
 import os from 'node:os';
 import { redactSecrets } from '../agents/redact.js';
 import { toSpeech } from './speech.js';
+import { runDsh } from './dsh.js';
 import {
   agentCommand,
   assertLoopbackUrl,
@@ -22,7 +23,7 @@ import {
 /**
  * @typedef {import('./tag.js').Style} Style
  * @typedef {import('./tag.js').Run} Run
- * @typedef {{ writer: string, minChars: number, maxChars: number, chunkChars: number, inputChars: number, timeoutMs: number }} Spoken
+ * @typedef {{ writer: string, minChars: number, maxChars: number, chunkChars: number, inputChars: number, timeoutMs: number, byHarness?: typeof import('./config.js').DEFAULTS.spoken.byHarness, dsh?: import('./dsh.js').DshRoute }} Spoken
  * @typedef {{
  *   speak: string,
  *   maxChars: number,
@@ -232,21 +233,45 @@ async function write(prompt, config, style, deps) {
     );
     return body?.choices?.[0]?.message?.content ?? '';
   }
-  if (
-    config.spoken.writer === 'agy' ||
-    (config.spoken.writer === 'agent' && deps.harness === 'agy' && !style.command?.length)
-  ) {
-    const result = await runAgy(prompt, config.tagger?.agy, {
-      env: deps.env ?? process.env,
-      timeoutMs,
-      run: deps.run,
-    });
+  const override =
+    config.spoken.writer === 'agent' ? config.spoken.byHarness?.[deps.harness] : undefined;
+  const target = typeof override === 'string' ? { model: override } : override;
+  const harness = config.spoken.writer === 'agy' ? 'agy' : (target?.harness ?? deps.harness);
+  const model = target?.model;
+  if (model !== undefined && (typeof model !== 'string' || !/^[\w][\w.:/-]*$/.test(model))) {
+    throw new Error('Invalid summary model');
+  }
+  const customCommand = !target && config.spoken.writer !== 'agy' && style.command?.length;
+  if (harness === 'dsh' && !customCommand) {
+    const fromDsh = deps.harness === 'dsh';
+    return runDsh(
+      prompt,
+      fromDsh ? config.spoken.dsh : undefined,
+      model,
+      target?.profile ?? (fromDsh ? undefined : 'headless'),
+      { env: deps.env ?? process.env, timeoutMs, run: deps.run ?? runProcess }
+    );
+  }
+  if (harness === 'agy' && !customCommand) {
+    const result = await runAgy(
+      prompt,
+      { ...config.tagger?.agy, ...(model ? { model } : {}) },
+      {
+        env: deps.env ?? process.env,
+        timeoutMs,
+        run: deps.run,
+      }
+    );
     if (result.code !== 0) {
       throw new Error(`${config.tagger?.agy?.bin ?? 'agy'} exit ${result.code}`);
     }
     return result.stdout;
   }
-  const [cmd, args] = agentCommand(deps.harness, style);
+  const [cmd, args] = agentCommand(
+    harness,
+    target ? { ...style, command: undefined } : style,
+    model
+  );
   const result = await (deps.run ?? runProcess)(cmd, args, {
     input: prompt,
     env: {

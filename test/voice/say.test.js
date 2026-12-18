@@ -73,6 +73,7 @@ describe('loadConfig', () => {
     expect(config.speak).toBe('chunks');
     expect(config.spoken).toEqual({
       writer: 'agent',
+      byHarness: {},
       minChars: 300,
       maxChars: 200,
       chunkChars: 200,

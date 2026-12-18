@@ -305,6 +305,8 @@ export const DEFAULTS = {
   spoken: {
     /** "agent" (follows harness), "agy" (Antigravity CLI stream-json), or "local" (llama-server). */
     writer: 'agent',
+    byHarness:
+      /** @type {Record<string, string | { harness?: string, model?: string, profile?: string }>} */ ({}),
     minChars: 200,
     maxChars: 200,
     chunkChars: 200,

@@ -37,7 +37,7 @@ flowchart TD
     H -- "No (jev: true, short reply / progress)" --> I["pickTags(): Jev (~0.3s) -> agent / agy / local -> rules fallback"]
     I --> J["packPart() AFTER tagging: pack <= 45ch, chunk <= 50ch, first <= 35ch"]
 
-    H -- "Yes" --> K["spokenParts(): rewrite into tagged lines (Haiku / Luna / Hydrogen / local)"]
+    H -- "Yes" --> K["spokenParts(): rewrite into tagged lines (per-harness writer or local)"]
     K --> L["parseSpoken() + packPart() (first <= 35ch)"]
 
     J --> M["Per chunk: POST /v1/audio/speech (Drama-3-Japanese + voice.gguf)"]
@@ -187,7 +187,7 @@ short replies). Without a key, echan falls back automatically to the headless ag
 
 > **No key, or want file paths and commands spoken as words?** Set `"jev": false` in
 > `config.json`. Jev is then never called, and every reply and progress note is rewritten by the
-> harness's low-tier model (Claude Code → Haiku, Codex → Luna, `agy` → `gemini-4-hydrogen-low`).
+> configured writer (Claude Code → Haiku, Codex → Luna, DSH → active model, `agy` → `gemini-4-hydrogen-low`).
 > Slower (an LLM call per reply: ~1–3 s for Haiku/Luna, ~4–10 s for `agy` on Windows), but
 > `utils/plugins/hooks.js に cli を足すよ` is spoken as 「プラグインのファイルに cli を足すね」
 > instead of a sentence with a hole in it. See §6.2.
@@ -413,9 +413,10 @@ object. Paths starting with `~/` expand under your home directory; relative path
 | `asr`                                        | `"qwen3-asr-0.6b"`                                                                                       | ASR model loaded alongside the TTS model to check takes: `"qwen3-asr-0.6b"`, `"cohere-transcribe-2.0"`, or `null` / `false` (off); set with `echan voice asr` (§6.3)                                                                                                                                                                                                              |
 | `asrTimeoutMs`                               | `3000`                                                                                                   | Per-take ASR timeout in ms (timed-out checks fail open)                                                                                                                                                                                                                                                                                                                           |
 | `asrMinCoverage`                             | `0.65`                                                                                                   | Minimum normalized character ratio (`heard / expected`) for takes `>= 8` chars                                                                                                                                                                                                                                                                                                    |
-| `jev`                                        | `true`                                                                                                   | When `true`, short replies and progress notes use Jev for fast direct speech. When `false`, Jev is disabled and every reply/progress note is rewritten into natural spoken Japanese by `spoken.writer` (`agent` = Haiku on Claude Code, Luna on Codex, Hydrogen on `agy`)                                                                                                         |
+| `jev`                                        | `true`                                                                                                   | When `true`, short replies and progress notes use Jev for fast direct speech. When `false`, Jev is disabled and every reply/progress note is rewritten into natural spoken Japanese by `spoken.writer` (`agent` = Haiku on Claude Code, Luna on Codex, the active model on DSH, Hydrogen on `agy`)                                                                                |
 | `speak`                                      | `"summary"`                                                                                              | Long-reply mode (`> spoken.minChars`): `"summary"`, `"chunks"`, or `"full"`                                                                                                                                                                                                                                                                                                       |
 | `spoken.writer`                              | `"agent"`                                                                                                | Summarizer backend: `"agent"` (follows harness), `"agy"` (Antigravity CLI `stream-json`), or `"local"` (`llama-server`)                                                                                                                                                                                                                                                           |
+| `spoken.byHarness`                           | `{}`                                                                                                     | Summary model or headless writer by source CLI (see below)                                                                                                                                                                                                                                                                                                                        |
 | `spoken.minChars` / `maxChars` / `timeoutMs` | `200` / `200` / `20000`                                                                                  | Long-reply threshold, target length, and writer timeout                                                                                                                                                                                                                                                                                                                           |
 | `progress` (top-level) / `tts.progress`      | `false` / `{ cooldownMs: 4000, skipWhilePlaying: true, maxChars: 140 }`                                  | Top-level `"progress": true` enables opt-in mid-task progress notes (`PostToolUse` / `PostInvocation`) for voice and/or speech bubble; `tts.progress` tunes cooldown, `skipWhilePlaying`, and `maxChars`                                                                                                                                                                          |
 | `style.tagger`                               | `"jev"`                                                                                                  | `"jev"`, `"agent"`, `"agy"`, `"local"`, or `"rules"` (`style: null` disables tags)                                                                                                                                                                                                                                                                                                |
@@ -425,6 +426,51 @@ object. Paths starting with `~/` expand under your home directory; relative path
 | `tagger.agy`                                 | `{ bin: "agy", model: "gemini-4-hydrogen-low" }`                                                         | Antigravity CLI binary and low-tier model (`gemini-4-hydrogen-low` recommended; `medium` is slower)                                                                                                                                                                                                                                                                               |
 | `tagger.local`                               | `{ url: "http://127.0.0.1:8198", server: "llama-server", model: "~/Models/llm/Qwen3.5-4B-Q4_K_M.gguf" }` | Local OpenAI-compatible server (loopback only)                                                                                                                                                                                                                                                                                                                                    |
 | `player`                                     | `null`                                                                                                   | Custom PCM player argv array (`{rate}` replaced), e.g. explicit `ffplay.exe` path                                                                                                                                                                                                                                                                                                 |
+
+#### Summary models by harness
+
+With `tts.spoken.writer` set to `"agent"` (the default), E-chan chooses the writer by the
+harness that sent the reply. Claude Code uses Haiku, Codex uses GPT-6 Luna, and Antigravity
+uses its configured model (default Hydrogen). DSH uses the model that produced the message,
+including a model selected during the session. A local Qwen session therefore uses its
+own provider for summaries without a separate `"local"` configuration.
+
+Merge the entries you want into `config.json`. Keys identify the **source** harness.
+A string selects a model on that harness. An object can route the summary to another CLI.
+
+```json
+{
+  "tts": {
+    "spoken": {
+      "writer": "agent",
+      "byHarness": {
+        "dsh": "luna",
+        "codex": { "harness": "claude", "model": "haiku" },
+        "claude": { "harness": "dsh", "profile": "headless" }
+      }
+    }
+  }
+}
+```
+
+- Omit a source to keep its default. Supported harnesses are `claude`, `codex`, `agy` and
+  `dsh`. For example, `"dsh": { "harness": "codex", "model": "gpt-6-luna" }` sends DSH
+  replies to Codex CLI. This can send local model output to a different service.
+- DSH checks the generating provider's model list. Exact IDs take priority. A short
+  name such as `luna` matches one unique ID ending in `-luna`. Missing or ambiguous
+  names and rejected overrides fall back to the main model on that provider. A failed
+  main request uses the opening sentences of the reply.
+- DSH needs a bridge that supplies `dsh_model` with `profile`, `provider` and `model`
+  alongside `last_assistant_message`. For older bridges, set an explicit DSH
+  `profile` to use its saved default. Without either, E-chan reads the opening sentences.
+  Another CLI targeting DSH defaults to the `headless` profile. DSH must be on PATH.
+  E-chan starts a one-shot overlay of the named Web or headless profile with no tools.
+  The profile and DSH home must be accessible from the daemon. Launch-only overlays and
+  environment variables from the original DSH process are not replayed.
+- These settings apply to spoken rewrites and long dialogue-box summaries. A per-harness
+  choice takes precedence over `style.command` for summaries. Explicit global writers
+  `"local"` and `"agy"` keep their existing behavior. Short-reply tagging is configured
+  separately. Set `tts.jev` to `false` to use the writer for all speech, including progress.
 
 ### 6.2 Example `config.json` Profiles
 
@@ -453,7 +499,7 @@ A full profile, Windows RTX 5090 with Jev tagging, long-reply summaries by `agy`
 Other common changes, each a key or two on top of the defaults:
 
 - **Jev off:** `"jev": false` (no Jev key needed). Every reply and progress note is rewritten by
-  the harness's low-tier model (Claude Code → Haiku, Codex → Luna, `agy` → Hydrogen), which says
+  the configured writer (Claude Code → Haiku, Codex → Luna, DSH → active model, `agy` → Hydrogen), which says
   file paths and commands as words.
 - **Custom voice and persona:** `"voice"` and `"voiceFile"` (§5.4), plus `style.speaker` (the
   persona description) and `style.default` (the default tag, such as `"[優しく]"`).
@@ -625,4 +671,4 @@ engine starts) is in `daemon.log` in the data folder (`node cli/echan.js daemon 
   is, Windows is only keeping the model file in its standby cache, which is freed as soon as
   another program needs it.
 - **File names and commands are skipped mid-sentence:** `toSpeech()` drops paths and commands on
-  the fast path. Set `"jev": false` to have the harness's low-tier model say them as words.
+  the fast path. Set `"jev": false` to have the configured writer say them as words.

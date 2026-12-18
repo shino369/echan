@@ -19,6 +19,7 @@ import { toSpeech } from './speech.js';
  *   progressNote?: ProgressNote | null,
  *   raw?: {
  *     last_assistant_message?: unknown,
+ *     dsh_model?: unknown,
  *     transcript_path?: unknown,
  *     transcriptPath?: unknown,
  *     turn_id?: unknown,

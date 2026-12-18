@@ -12,6 +12,7 @@ import { spawn as spawnChild, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { runDsh } from './dsh.js';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const MAX_PROCESS_STDOUT = 1024 * 1024;
@@ -155,6 +156,7 @@ export function untrustedBlock(text) {
  * }} Style
  * @typedef {{
  *   style: Style | null,
+ *   spoken?: { dsh?: import('./dsh.js').DshRoute, writer?: string },
  *   tagger?: {
  *     jev?: { url: string, model: string },
  *     agy?: { bin?: string, model?: string },
@@ -342,9 +344,10 @@ export function parseAgyStreamJson(raw) {
  *
  * @param {string} harness
  * @param {Style} style
+ * @param {string} [model]
  * @returns {[string, string[]]}
  */
-export function agentCommand(harness, style) {
+export function agentCommand(harness, style, model) {
   if (style.command?.length) return [style.command[0], style.command.slice(1)];
   if (harness === 'codex') {
     return [
@@ -352,7 +355,7 @@ export function agentCommand(harness, style) {
       [
         'exec',
         '-m',
-        'gpt-6-luna',
+        model && model !== 'luna' ? model : 'gpt-6-luna',
         '-c',
         'model_reasoning_effort="low"',
         '-c',
@@ -371,6 +374,7 @@ export function agentCommand(harness, style) {
       ],
     ];
   }
+  if (harness !== 'claude') throw new Error('Unknown headless agent');
   // An argument after --tools "" is read as the tool list, so the prompt goes on stdin.
   // User settings carry the login (e.g. Bedrock env); project settings, with the
   // workspace hooks, stay off, and the cwd is the temp folder.
@@ -379,7 +383,7 @@ export function agentCommand(harness, style) {
     [
       '-p',
       '--model',
-      'haiku',
+      model ?? 'haiku',
       '--effort',
       'low',
       '--tools',
@@ -719,6 +723,16 @@ export async function pickTags(requests, config, deps) {
         tags: merge(parseAgentAnswer(result.stdout, requests.length, style.tags)),
         tagger,
       };
+    }
+    if (deps.harness === 'dsh' && !style.command?.length) {
+      const output = await runDsh(
+        promptFor(requests, style),
+        config.spoken?.dsh,
+        undefined,
+        undefined,
+        { env, timeoutMs, run: deps.run ?? runProcess }
+      );
+      return { tags: merge(parseAgentAnswer(output, requests.length, style.tags)), tagger };
     }
     const [cmd, args] = agentCommand(deps.harness, style);
     const result = await (deps.run ?? runProcess)(cmd, args, {

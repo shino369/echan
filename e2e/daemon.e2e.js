@@ -55,6 +55,22 @@ test.beforeAll(async () => {
   port = /** @type {import('node:net').AddressInfo} */ (engine.address()).port;
   voiceDir = path.join(ctx.home, 'voice');
   mkdirSync(voiceDir, { recursive: true });
+  const fixture = path.join(voiceDir, 'dsh.cjs');
+  writeFileSync(
+    fixture,
+    `
+    const input = JSON.parse(require('node:fs').readFileSync(0,'utf8'));
+    if (process.argv[3] !== 'fixture-web' || input.main.provider !== 'fixture' ||
+        input.main.model !== 'astra' || input.model !== 'luna') process.exit(2);
+    console.log(JSON.stringify({output:'まとめたよ。'}));
+  `
+  );
+  writeFileSync(
+    path.join(voiceDir, 'dsh'),
+    '#!/usr/bin/env node\n' + readFileSync(fixture, 'utf8'),
+    { mode: 0o755 }
+  );
+  writeFileSync(path.join(voiceDir, 'dsh.cmd'), '@node "%~dp0dsh.cjs" %*\r\n');
 });
 
 test.afterAll(async () => {
@@ -79,12 +95,13 @@ const setSwitches = (switches) =>
     })
   );
 
-/** Runs the hook as Claude Code would. @param {unknown} payload */
-function hook(payload) {
+/** @param {unknown} payload @param {string} [harness] */
+function hook(payload, harness = 'claude') {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ['hooks/echan/hook.js', '--harness', 'claude'], {
+    const child = spawn(process.execPath, ['hooks/echan/hook.js', '--harness', harness], {
       env: {
         ...process.env,
+        PATH: voiceDir + path.delimiter + process.env.PATH,
         ECHAN_HOME: ctx.home,
         ECHAN_VOICE_DIR: voiceDir,
         KYOTEN_VOICE_TAGGER: '',
@@ -204,6 +221,29 @@ test('voice and avatar: the reply is spoken through her, with its line in the bo
   expect(asked).toEqual(['おはよう、おじさん。']);
   await expect.poll(bubbleText, { timeout: 3000 }).toBe('おはよう、おじさん。');
   await expect.poll(async () => (await state()).speaking, { timeout: 5000 }).toBe(false);
+});
+
+test('DSH sends its route and the per-harness override to both bubble and voice summaries', async () => {
+  // Playback ends before the renderer dismisses the previous speech bubble.
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('');
+  const payload = {
+    ...stop('これは長い返事だよ。'.repeat(35), 'summary'),
+    dsh_model: { profile: 'fixture-web', provider: 'fixture', model: 'astra' },
+  };
+  for (const voice of [false, true]) {
+    writeFileSync(
+      path.join(ctx.home, 'config.json'),
+      JSON.stringify({
+        voice,
+        avatar: true,
+        bubble: true,
+        tts: { port, asr: null, verifyTakes: false, spoken: { byHarness: { dsh: 'luna' } } },
+      })
+    );
+    await hook(payload, 'dsh');
+    if (voice) await expect.poll(() => asked.at(-1), { timeout: 8000 }).toContain('まとめたよ。');
+    else await expect.poll(bubbleText, { timeout: 8000 }).toBe('まとめたよ。');
+  }
 });
 
 test('quitting from the CLI turns the avatar off and closes the app', async () => {
