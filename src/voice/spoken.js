@@ -238,9 +238,6 @@ async function write(prompt, config, style, deps) {
   const target = typeof override === 'string' ? { model: override } : override;
   const harness = config.spoken.writer === 'agy' ? 'agy' : (target?.harness ?? deps.harness);
   const model = target?.model;
-  if (model !== undefined && (typeof model !== 'string' || !/^[\w][\w.:/-]*$/.test(model))) {
-    throw new Error('Invalid summary model');
-  }
   const customCommand = !target && config.spoken.writer !== 'agy' && style.command?.length;
   if (harness === 'dsh' && !customCommand) {
     const fromDsh = deps.harness === 'dsh';
@@ -251,6 +248,9 @@ async function write(prompt, config, style, deps) {
       target?.profile ?? (fromDsh ? undefined : 'headless'),
       { env: deps.env ?? process.env, timeoutMs, run: deps.run ?? runProcess }
     );
+  }
+  if (model !== undefined && (typeof model !== 'string' || !/^\w[\w.:/@-]*$/.test(model))) {
+    throw new Error('Invalid summary model');
   }
   if (harness === 'agy' && !customCommand) {
     const result = await runAgy(

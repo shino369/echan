@@ -52,20 +52,20 @@ const overlay = [
  */
 export async function runDsh(prompt, route, model, profile, { env, timeoutMs, run }) {
   const selected = profile ?? route?.profile;
-  if (!selected || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(selected))
+  if (typeof selected !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(selected))
     throw new Error('Missing or invalid DSH profile');
   const main =
     route && selected === route.profile
       ? { provider: route.provider, model: route.model }
       : undefined;
-  const dir = fs.mkdtempDisposableSync(path.join(os.tmpdir(), 'echan-dsh-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'echan-dsh-'));
   try {
-    const patch = path.join(dir.path, 'summary.yml');
+    const patch = path.join(dir, 'summary.yml');
     fs.writeFileSync(patch, JSON.stringify(overlay), { mode: 0o600 });
     const result = await run('dsh', ['--profile', selected, '--patch', patch], {
-      input: JSON.stringify({ main, model, prompt }),
+      input: JSON.stringify({ main, model, prompt, deadline: Date.now() + timeoutMs }),
       env: { ...env, KYOTEN_VOICE_TAGGER: '1', KYOTEN_MEMORY_EXTRACT: '1' },
-      cwd: dir.path,
+      cwd: dir,
       timeoutMs,
     });
     if (result.code !== 0) throw new Error('DSH summary failed');
@@ -73,6 +73,6 @@ export async function runDsh(prompt, route, model, profile, { env, timeoutMs, ru
     if (typeof answer.output !== 'string') throw new Error('Missing DSH output');
     return answer.output;
   } finally {
-    dir.remove();
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }

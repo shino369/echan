@@ -23,6 +23,7 @@ describe('summary routing', () => {
   test.each([
     ['dsh', {}, 'dsh', 'codex-web'],
     ['dsh', { dsh: 'luna' }, 'dsh', 'codex-web'],
+    ['dsh', { dsh: 'vendor-model@20241022' }, 'dsh', 'codex-web'],
     ['codex', { dsh: 'luna' }, 'codex', 'gpt-6-luna'],
     ['claude', { claude: 'sonnet' }, 'claude', 'sonnet'],
     ['dsh', { dsh: { harness: 'codex', model: 'gpt-6-sol' } }, 'codex', 'gpt-6-sol'],
@@ -35,6 +36,7 @@ describe('summary routing', () => {
         expect(fs.readFileSync(args.at(-1), 'utf8')).toContain('dsh-provider.js');
         const request = JSON.parse(options.input);
         expect(request.prompt).toContain('原文');
+        expect(request.deadline).toBeGreaterThan(Date.now());
         expect(request.main).toEqual(
           harness === 'dsh' ? { provider: source.provider, model: source.model } : undefined
         );
@@ -71,6 +73,35 @@ describe('summary routing', () => {
 });
 
 describe('DSH provider', () => {
+  test.each(['discovery', 'inference'])('reserves main model time on stalled %s', async (stage) => {
+    vi.useFakeTimers();
+    try {
+      const stalled = new Promise(() => {});
+      const llm = {
+        listModels: async () => {
+          if (stage === 'discovery') await stalled;
+          return [{ id: 'luna' }];
+        },
+        stream: vi.fn(async function* (request) {
+          if (request.model === 'luna') await stalled;
+          yield { type: 'text-delta', text: 'main' };
+          yield { type: 'finish', reason: { kind: 'stop' } };
+        }),
+      };
+      const result = complete(llm, {
+        main: source,
+        model: 'luna',
+        prompt: 'test',
+        deadline: Date.now() + 1000,
+      });
+      await vi.advanceTimersByTimeAsync(501);
+      expect(llm.stream.mock.calls.at(-1)?.[0].model).toBe(source.model);
+      if (stage === 'inference') expect(llm.stream.mock.calls[0][0].signal.aborted).toBe(true);
+      expect(await result).toBe('main');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   test('keeps only route fields from the hook and rejects malformed input', () => {
     expect(dshRoute({ ...source, extra: 'unused' })).toEqual(source);
     for (const bad of [
@@ -151,7 +182,9 @@ describe('DSH provider', () => {
         yield { type: 'finish', reason: { kind: 'stop' } };
       }),
     };
-    expect(await complete(llm, { main: source, model, prompt: 'test' })).toBe('summary');
+    expect(
+      await complete(llm, { main: source, model, prompt: 'test', deadline: Date.now() + 10000 })
+    ).toBe('summary');
     expect(llm.stream.mock.calls.map(([c]) => c.model)).toEqual(expected);
     for (const [c] of llm.stream.mock.calls) {
       expect(c.provider).toBe('gateway');

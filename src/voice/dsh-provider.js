@@ -3,7 +3,7 @@
 
 /**
  * @typedef {{provider: string, model: string}} Main
- * @typedef {{main: Main, model?: string, prompt: string}} Request
+ * @typedef {{main: Main, model?: string, prompt: string, deadline: number}} Request
  * @typedef {{
  *   listModels: (provider: string) => Promise<{id: string}[]>,
  *   stream: (options: object) => AsyncIterable<{type:string, text?:string, reason?:{kind:string}}>
@@ -19,23 +19,40 @@ async function resolveOverride(llm, main, wanted) {
 }
 
 /** @param {Llm} llm @param {Request} request */
-export async function complete(llm, { main, model, prompt }) {
-  /** @param {string} id */
-  async function ask(id) {
+export async function complete(llm, { main, model, prompt, deadline }) {
+  /** @param {string} id @param {AbortSignal} [signal] */
+  async function ask(id, signal) {
     const messages = [{ role: 'user', content: [{ type: 'text', text: prompt }] }];
     let text = '';
-    for await (const chunk of llm.stream({ provider: main.provider, model: id, messages })) {
+    for await (const chunk of llm.stream({
+      provider: main.provider,
+      model: id,
+      messages,
+      signal,
+    })) {
       if (chunk.type === 'text-delta') text += chunk.text;
       if (chunk.type === 'finish' && chunk.reason?.kind === 'stop' && text.trim()) return text;
     }
     throw new Error('DSH summary did not finish');
   }
-  if (model && model !== main.model) {
+  // Discovery has no cancellation parameter. Share half the remaining time
+  // with the override, reserving the other half for the original model.
+  const remaining = deadline - Date.now();
+  if (typeof model === 'string' && model.trim() && model !== main.model && remaining > 0) {
+    const controller = new AbortController();
+    const expired = Promise.withResolvers();
+    const timer = setTimeout(() => {
+      controller.abort();
+      expired.reject(new Error('DSH override timed out'));
+    }, remaining / 2);
     try {
-      const selected = await resolveOverride(llm, main, model);
-      if (selected !== main.model) return await ask(selected);
+      const selected = await Promise.race([resolveOverride(llm, main, model), expired.promise]);
+      if (selected !== main.model)
+        return await Promise.race([ask(selected, controller.signal), expired.promise]);
     } catch {
       // Discovery or inference may fail even for a listed model. Use the original route once.
+    } finally {
+      clearTimeout(timer);
     }
   }
   return ask(main.model);

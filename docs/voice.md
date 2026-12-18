@@ -458,8 +458,9 @@ A string selects a model on that harness. An object can route the summary to ano
   replies to Codex CLI. This can send local model output to a different service.
 - DSH checks the generating provider's model list. Exact IDs take priority. A short
   name such as `luna` matches one unique ID ending in `-luna`. Missing or ambiguous
-  names and rejected overrides fall back to the main model on that provider. A failed
-  main request uses the opening sentences of the reply.
+  names and rejected overrides fall back to the main model on that provider. Model lookup
+  and the override share half of the time left after startup, leaving the other half for
+  the main model. A failed main request uses the opening sentences of the reply.
 - DSH needs a bridge that supplies `dsh_model` with `profile`, `provider` and `model`
   alongside `last_assistant_message`. For older bridges, set an explicit DSH
   `profile` to use its saved default. Without either, E-chan reads the opening sentences.
