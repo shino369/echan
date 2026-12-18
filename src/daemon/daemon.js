@@ -115,7 +115,7 @@ export function createDaemon(deps) {
   }
 
   /** @param {import('./events.js').DaemonEvent} input */
-  async function handle(input) {
+  function pairedDshStop(input) {
     if (input.harness === 'dsh' && input.event === 'stop' && input.session) {
       const reply = replyOf(input);
       if (reply) {
@@ -125,7 +125,7 @@ export function createDaemon(deps) {
         const prior = dshStops.get(input.session);
         dshStops.delete(input.session);
         if (prior && prior.native !== native && prior.hash === hash && at - prior.at < 10000)
-          return;
+          return true;
         dshStops.set(input.session, { hash, native, at });
         if (dshStops.size > MAX_PROGRESS_SESSIONS) {
           const oldest = dshStops.keys().next().value;
@@ -133,6 +133,11 @@ export function createDaemon(deps) {
         }
       }
     }
+    return false;
+  }
+
+  /** @param {import('./events.js').DaemonEvent} input */
+  async function handle(input) {
     const switches = deps.loadSwitches();
     const toApp = switches.avatar ? await deps.app.ensure() : false;
     const hook = toApp ? toolHook(input) : null;
@@ -249,6 +254,8 @@ export function createDaemon(deps) {
       const input = toHookInput(body);
       if (!input) return { ok: false, error: 'not a hook event' };
       if (queued >= MAX_QUEUE) return { ok: false, error: 'daemon queue full' };
+      // Pair at arrival, before a slow engine or avatar startup can delay playback.
+      if (pairedDshStop(input)) return { ok: true };
       // Codex can append a final reply or start another turn as soon as this event is acknowledged.
       if (input.harness === 'codex' && input.event === 'post_tool') {
         input.progressNote = progressOf(input);

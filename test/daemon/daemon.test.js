@@ -109,6 +109,29 @@ describe('createDaemon', () => {
     }
   );
 
+  it('pairs simultaneous DSH stops even when the engine takes more than ten seconds to start', async () => {
+    let clock = 0;
+    const { daemon, spoken } = setup({
+      now: () => clock,
+      engineUp: async () => clock > 0,
+      startEngine: async () => {
+        clock += 11000;
+        return true;
+      },
+    });
+    open.push(daemon);
+    const payload = stop('同じ返事だよ。').payload;
+    daemon.event({ harness: 'dsh', payload });
+    daemon.event({ harness: 'dsh', payload: { ...payload, dsh_native: true } });
+    await flush(daemon);
+    expect(spoken).toEqual(['同じ返事だよ。']);
+    daemon.event({ harness: 'dsh', payload });
+    clock += 11000;
+    daemon.event({ harness: 'dsh', payload: { ...payload, dsh_native: true } });
+    await flush(daemon);
+    expect(spoken).toHaveLength(3);
+  });
+
   it('speaks a reply through the sink and drains it', async () => {
     const { daemon, deps, sinks, spoken } = setup();
     open.push(daemon);
