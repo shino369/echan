@@ -13,8 +13,9 @@ export function patchDsh(text, clone) {
   // Other CLI commands also run from a fresh clone before pnpm install.
   /** @type {typeof import('yaml')} */
   const { parseDocument, isMap, isSeq } = createRequire(import.meta.url)('yaml');
+  // Treat scalars as strings so unrelated numeric IDs retain every digit.
   /** @type {import('yaml').Document} */
-  const doc = parseDocument(text);
+  const doc = parseDocument(text, { schema: 'failsafe' });
   if (!doc.contents) doc.contents = doc.createNode([]);
   if (doc.errors.length || !isSeq(doc.contents))
     return { refused: 'Expected a valid YAML patch list. Fix the file and retry.' };

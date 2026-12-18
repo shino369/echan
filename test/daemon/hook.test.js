@@ -11,7 +11,9 @@ import {
 import http from 'node:http';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { apply as applyDsh } from '../../hooks/echan/dsh.js';
+import { pathToFileURL } from 'node:url';
+import { parse } from 'yaml';
+import { install } from '../../install/index.js';
 import * as hook from '../../hooks/echan/hook.js';
 import { daemonSocketPath, dataDir, ensureAuthToken } from '../../src/shared/paths.js';
 import { fresh } from '../support.js';
@@ -286,6 +288,16 @@ describe('startDaemon', () => {
 
 it('delivers native DSH turns over the private socket, skipping writers and disabled output', async () => {
   const dir = fresh();
+  const [result] = install({
+    clone: path.resolve('.'),
+    project: dir,
+    env: { DSH_HOME: dir },
+    scope: 'global',
+    harnesses: ['dsh'],
+  });
+  expect(result.changed).toBe(true);
+  const overlay = parse(readFileSync(path.join(dir, 'cordis.patch.yml'), 'utf8'));
+  const { apply: applyDsh } = await import(pathToFileURL(overlay[0].insert[0].name).href);
   const daemon = await fakeDaemon(dir);
   const ctx = { get: () => ({ name: 'headless' }), on: vi.fn() };
   try {

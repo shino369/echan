@@ -223,7 +223,8 @@ describe('native DSH home overlay', () => {
       harnesses: [/** @type {const} */ ('dsh')],
       scope: /** @type {const} */ ('global'),
     };
-    const original = '# keep\n- id: hmr\n  disabled: !!js "true"\n';
+    const original =
+      '# keep\n- id: hmr\n  disabled: !!js "true"\n  config:\n    channel: 1234567890123456789\n    ratio: 0.1234567890123456789\n';
     writeFileSync(file, original);
     const [installed] = install(options);
     expect(readFileSync(installed.backup ?? '', 'utf8')).toBe(original);
