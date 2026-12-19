@@ -121,8 +121,8 @@ at the top level of `<data>/config.json`, mirrored in the avatar menu (`Voice`, 
   `post_tool`, `pre_tool`, and `approval` only log `control mode` — so no automatic replies,
   summaries, progress notes, dialogue box, or avatar hook cues run; the hook skips delivery too.
   The agent drives everything itself with `echan say "[tag]line" [--cue <name>|none] [--wait]`
-  (`POST /v1/say`): the line is shaped and split as written with its leading voice tag applied to
-  every sentence (no tagger, no summary), streamed through the runner to the app, and at each
+  (`POST /v1/say`). Only a configured leading voice tag repeats on every sentence. Native tags
+  stay where written. The runner streams the line to the app without a tagger or summary. At each
   take's audio offset its tagless text goes in the bubble and its tag's cue plays (`--cue`
   overrides it, `none` plays none; `POST /v1/chunk` carries the override). `--wait` holds the
   response until playback ends and reports `spoken`. `say` needs `control` and `voice` on, starts
@@ -168,9 +168,10 @@ daemon reads (`raw` slimmed), plus the harness and event the installer put on it
   is off, the engine is starting, or synthesis ends without audio, the enabled dialogue box shows
   the full line. The daemon shares one engine startup and never replays a displayed notice.
 - The `prompt` event never reaches the daemon. While the avatar is on, the hook answers it with a
-  one-line reminder of her cue names, state options, and commands, read from her motion set (only
+  one-line reminder of the voice and control switches, the `asmr` skill, how to start and end
+  a scripted reading, and her cue names, state options and commands. The motion set supplies only
   plain one-word names, each list capped, since a downloaded model's `motions.json` must not be
-  able to slip instructions into the agent's context). Installed directly, the hook prints it in
+  able to slip instructions into the agent's context. Installed directly, the hook prints it in
   the CLI's own format (`UserPromptSubmit` context; agy: a turn's first `PreInvocation`); under
   kyoten it answers `{"context": …}` and kyoten's dispatcher formats it.
 - The daemon decides everything else (modes, rate limits, the "busy" and "speaking" gates in the

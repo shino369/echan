@@ -422,6 +422,10 @@ describe('main', () => {
       })
     ).toBe('context');
     expect(out.join('')).toContain('hookSpecificOutput');
+    const reminder = JSON.parse(out.join('')).hookSpecificOutput.additionalContext;
+    expect(reminder).toContain('Full control is on');
+    expect(reminder).not.toContain('react to your work');
+    expect(reminder).toContain('control off');
     // The native DSH observer shares deliver(), which also skips in control mode.
     expect(
       await hook.deliver(
@@ -547,6 +551,7 @@ describe('prompt reminder', () => {
     expect(text).toContain('cues and rig list them.');
     expect(text).toMatch(/text "<line>"/);
     expect(text).toMatch(/params <Id>=<value>/);
+    expect(text).toMatch(/Full control.*asmr skill.*control on.*say --wait "\[囁き\].*control off/);
   });
 
   it('drops names that are not plain words, so a motion set cannot slip in instructions', () => {
@@ -730,6 +735,10 @@ describe('prompt reminder', () => {
     expect(daemon.events).toEqual([]);
     const { context } = JSON.parse(out);
     expect(context).toMatch(/^\[E-chan\] .*with pnpm plugin run echan <command>/);
+    expect(context).toContain('voice is off');
+    expect(context).toMatch(/asmr skill.*control on.*say --wait.*control off/);
+    writeFileSync(path.join(dir, 'config.json'), '{"avatar":true,"voice":true,"control":true}');
+    expect(JSON.parse((await run(kyoten)).out).context).toContain('Full control is on');
   });
 
   it('subscribes to the prompt and approval events as a kyoten plugin', () => {

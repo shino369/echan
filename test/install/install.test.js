@@ -143,6 +143,12 @@ describe('install and uninstall', () => {
     expect(asmr).toContain(`Run every command as \`${cli} <command>\`.`);
     expect(asmr).toContain(`${cli} control on`);
     expect(asmr).toContain(`${cli} control off`);
+    expect(asmr).toContain(`${cli} voice stop`);
+    expect(asmr).toContain('say done');
+    const examples = asmr.split('\n').filter((line) => line.startsWith(cli + ' say '));
+    expect(examples.length).toBeGreaterThanOrEqual(3);
+    for (const line of examples) expect(line).toContain('say --wait ');
+    expect(parseDocument(asmr.split('---')[1]).errors).toEqual([]);
     expect(asmr).not.toContain('pnpm plugin run echan');
     expect(asmr).not.toContain('<clone>');
   });

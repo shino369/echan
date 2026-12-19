@@ -35,7 +35,7 @@ own result · `sigh` a repeated problem · `whisper` · `worried` · `think` · 
 States: `outfit` default / kareshirt / pop · `arms` down / up · `paws` off / on (needs arms=up and
 outfit=kareshirt; set together) · `tongue` in / out · `ears` normal / droop.
 
-## Direct level (full control)
+## Direct rig controls
 
 Values are clamped to the rig's ranges; `rig` lists all 77 parameters.
 
@@ -56,34 +56,22 @@ easeInOut step. `define … save` makes a pose one cue name for later turns.
 
 ## Full control mode (ASMR, readings, manual lines)
 
-When you want exact control of voice, bubble, and cue line by line (the automatic tagger suits
-daily work, not whispered scripts), pause the hooks and drive each line yourself. For a whole
-whispered or reading script — one `say --wait` line per turn, with the tagless line as the chat
-reply — follow the `asmr` skill. The raw commands:
+For requested ASMR, readings and timed speech, **follow the `asmr` skill**. For one spoken
+line with voice already on, run these commands in order, one at a time.
 
 ```bash
-pnpm plugin run echan control on                                  # hooks go silent
-pnpm plugin run echan say "[囁き]しーっ……お耳元でお話ししてあげるね。" --wait
-pnpm plugin run echan say "[囁き]ねえ、聞こえてる？" --cue pat       # override the tag's cue
-pnpm plugin run echan control off                                 # back to automatic mode
+pnpm plugin run echan voice status
+pnpm plugin run echan control on
+pnpm plugin run echan say --wait "[囁き]ねえ、聞こえてる？" --cue pat
+pnpm plugin run echan control off
 ```
 
-- `control on` stops automatic replies, summaries, progress notes, dialogue box, and hook cues;
-  `control off` (or `echan off`) brings them back. While it is on, reply in chat with the plain
-  line and let `say` do the voice, bubble, and cue.
-- `say` speaks the line exactly as written with its leading `[tag]` on every sentence — no
-  tagger, no summary. The tagless text appears in the bubble and the tag's cue plays when the
-  line's audio starts; `--cue <name>` overrides the cue, `--cue none` plays none. The tag must be
-  one of the configured voice tags (`[囁き]`, `[優しく]`, `[甘えるように]`, …) or, on Irodori-TTS
-  v5, a lower-case English free-form tag (`[gentle, breathy]`); an unknown tag is refused with
-  the valid list. Inside the line, Irodori-TTS v5 takes its lower-case English
-  free-form tags (`[gentle, breathy]`, `[soft inhalation]`, `[pause]`) and scoped tags
-  (`<soft>…</soft>`, `<slow>…</slow>`, `<emphasis>…</emphasis>`), and Drama-3-Japanese its
-  Japanese inline tags (`[吐息]`, `[照れながら]`, `[くすくす笑い]`); the bubble shows only the
-  spoken words. The `asmr` skill has the per-engine tag lists and the session loop.
-- `--wait` returns when the line finishes speaking (use it as the timer between lines). `say`
-  needs `control` and `voice` on and starts a stopped daemon or engine by itself; a new `say`
-  interrupts the line playing.
+While control is on, automatic speech and hook cues pause. Send the words alone in chat,
+then run `say --wait` with the tags. The avatar handles the bubble and cue. A configured
+leading voice tag repeats each sentence. Native engine tags stay where written. Omit
+`--cue pat` to use the tag's cue, or use `--cue none` to suppress it. Wait for `say done`
+before the next line. On cancellation run `pnpm plugin run echan voice stop`. Always finish
+with `pnpm plugin run echan control off`, including on error.
 
 ## Check what you did
 

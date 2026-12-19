@@ -301,8 +301,9 @@ const names = (v) =>
 /**
  * The line that tells the agent what it can make E-chan do, from her motion set.
  * @param {unknown} motions the parsed motions.json, or null @param {string} cli how to run the CLI
+ * @param {{ voice: boolean, control: boolean }} [on]
  */
-export function reminder(motions, cli) {
+export function reminder(motions, cli, on = { voice: false, control: false }) {
   const set = isObject(motions) ? motions : {};
   const cues = fit(names(set.cues), ' ');
   const states = isObject(set.states)
@@ -315,7 +316,11 @@ export function reminder(motions, cli) {
     : [];
   const stateList = fit(states, ' ');
   return [
-    `[E-chan] Her desktop avatar is on; react to your work with ${cli} <command> (the echan skill has more).`,
+    `[E-chan] Her desktop avatar is on and voice is ${on.voice ? 'on' : 'off'}. ${on.control ? 'Use' : 'React to your work with'} ${cli} <command> (echan skill).`,
+    on.control
+      ? 'Full control is on. Automatic speech and cues are paused. For readings follow the asmr skill.'
+      : 'Full control mode is available. For requested speech or ASMR, read the asmr skill and run control on to pause automatic speech and cues.',
+    'With voice on, run say --wait "[囁き]おやすみ。" per line. Wait for say done. Run control off when finished or on error.',
     cues ? `cue <name> [--for <s>]: ${cues}.` : 'cue <name> [--for <s>].',
     ...(stateList ? [`state <group>=<option>: ${stateList}.`] : []),
     'text "<line>" shows a line in her bubble; params <Id>=<value> poses any rig parameter;',
@@ -375,14 +380,15 @@ function motionSet(hookDir, dir, env) {
  * agy runs PreInvocation before every model call, so only a turn's first one answers.
  * @param {string} harness @param {unknown} payload @param {string} hookDir @param {string} dir
  * @param {NodeJS.ProcessEnv} env
+ * @param {ReturnType<typeof switches>} [on]
  */
-export function promptContext(harness, payload, hookDir, dir, env) {
+export function promptContext(harness, payload, hookDir, dir, env, on) {
   if (harness === 'agy' && isObject(payload) && typeof payload.invocationNum === 'number') {
     if (payload.invocationNum !== 0) return null;
   }
   const cliFile = cloneFile(hookDir, dir, 'cli', 'echan.js');
   const safeCli = cliFile && !/[\r\n\0"`$%]/.test(cliFile) ? `node "${cliFile}"` : 'echan';
-  const text = reminder(motionSet(hookDir, dir, env), safeCli);
+  const text = reminder(motionSet(hookDir, dir, env), safeCli, on);
   return harness === 'agy'
     ? { injectSteps: [{ systemMessage: { systemMessage: text } }] }
     : { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text } };
@@ -458,7 +464,7 @@ export async function main({
   if (flag(argv, '--event') === 'prompt') {
     if (!on.avatar) return 'off';
     const harness = flag(argv, '--harness') ?? 'claude';
-    const output = promptContext(harness, await readInput(stdin), hookDir, dir, env);
+    const output = promptContext(harness, await readInput(stdin), hookDir, dir, env, on);
     if (!output) return 'skipped';
     write(JSON.stringify(output));
     return 'context';
@@ -468,7 +474,7 @@ export async function main({
   // kyoten's prompt event: the dispatcher formats the context for each CLI (and picks agy's turn).
   if (isObject(payload) && payload.event === 'prompt' && isObject(payload.raw)) {
     if (!on.avatar) return 'off';
-    const context = reminder(motionSet(hookDir, dir, env), 'pnpm plugin run echan');
+    const context = reminder(motionSet(hookDir, dir, env), 'pnpm plugin run echan', on);
     write(JSON.stringify({ context }));
     return 'context';
   }
