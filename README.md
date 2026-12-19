@@ -144,12 +144,21 @@ a new reply stops the one playing. With voice on and the engine stopped, it star
 using the dialogue box meanwhile). `node cli/echan.js daemon status` inspects it. Voice settings
 live in `src/voice/config.json` (git-ignored); see [docs/voice.md](docs/voice.md).
 
-When Claude Code or Codex shows an approval prompt for a tool call (`PermissionRequest`), E-chan
-says a short line chosen from the tool's kind — such as 「おじさん、コマンドの許可待ちだよ」 — with
-no model call, or shows it in the dialogue box when voice is off or the engine is down, and plays
-her `approval` cue. Claude Code and Codex get that hook entry when `install` runs (trust the new
-Codex hook with `/hooks`): run `node cli/echan.js install` again after updating echan. In DSH, the
-native plugin says the same lines from DSH's own approval prompt; agy has no approval hook.
+When Claude Code or Codex sends `PermissionRequest`, E-chan plays her `approval` cue and says a
+fixed line for the tool type without a model call. Codex can review a request automatically
+without showing a prompt, so she says 「おじさん、コマンドの許可を確認中だよ」 for a command.
+Claude Code and the native DSH plugin use 「おじさん、コマンドの許可待ちだよ」. agy has no
+approval hook. With the avatar and dialogue box enabled, the full line appears even if voice
+is off, the engine is starting, or synthesis fails before playback.
+
+### Upgrading to approval notifications
+
+1. For standalone hooks, repeat your original `node cli/echan.js install` command with the same
+   scope and harnesses. For kyoten, update kyoten first, then refresh the copied hook and skill
+   as described below. Trust the new Codex hook with `/hooks` and restart DSH if you use it.
+2. In the updated echan clone, run `node cli/echan.js daemon stop`. The next event starts the new daemon.
+3. If the avatar is running, run `node cli/echan.js avatar off`, wait for it to quit, then run
+   `node cli/echan.js avatar on` to load the new cue.
 
 ## Using her
 

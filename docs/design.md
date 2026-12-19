@@ -149,11 +149,13 @@ daemon reads (`raw` slimmed), plus the harness and event the installer put on it
   `pre_tool`, or `approval` (Claude Code and Codex `PermissionRequest`), reads the reply (or the
   transcript), and redacts secrets before any text reaches a model, the engine, or the app. DSH's
   native plugin (`hooks/echan/dsh.js`) sends `approval` itself from DSH's `approval/request` event.
-- The `approval` event speaks one fixed line for the tool's kind (`src/daemon/approval.js`: no model
-  call, never the tool input), or shows it in the dialogue box when voice is off or the engine is
-  down, and sends the `approval` hook cue (`surprised`). Claude Code and Codex send `PermissionRequest`
-  as soon as the prompt appears, unlike the delayed `Notification`; DSH announces from its own
-  approval event; agy has no approval hook.
+- The `approval` job chooses a fixed line by tool type and harness without using tool input or a
+  model. Codex can send `PermissionRequest` before automatic review, so its line describes a check
+  without assuming a user prompt. DSH announces its own requests. agy has no approval hook.
+  The cancellable job retries the avatar health check for up to five seconds before falling back
+  to voice alone. When available, the avatar receives the `approval` cue (`surprised`). If voice
+  is off, the engine is starting, or synthesis ends without audio, the enabled dialogue box shows
+  the full line. The daemon shares one engine startup and never replays a displayed notice.
 - The `prompt` event never reaches the daemon. While the avatar is on, the hook answers it with a
   one-line reminder of her cue names, state options, and commands, read from her motion set (only
   plain one-word names, each list capped, since a downloaded model's `motions.json` must not be

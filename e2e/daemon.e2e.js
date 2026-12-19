@@ -19,6 +19,7 @@ let engine;
 const asked = [];
 let voiceDir = '';
 let port = 0;
+let failSynthesis = false;
 
 /** A buzzy 1.5 s tone: loud enough to open her mouth. */
 function tone() {
@@ -46,6 +47,7 @@ test.beforeAll(async () => {
     for await (const part of req) text += part;
     if (req.url === '/v1/models') return res.end('{"data":[]}');
     asked.push(JSON.parse(text).input);
+    if (failSynthesis) return res.writeHead(503).end('unavailable');
     res.writeHead(200, {
       'content-type': 'application/octet-stream',
       'x-sample-rate': String(RATE),
@@ -316,6 +318,21 @@ test('voice and avatar: an approval prompt is spoken with no model call', async 
   await expect.poll(async () => (await state()).speaking, { timeout: 5000 }).toBe(false);
 });
 
+test('approval falls back to fixed text when synthesis fails after a healthy probe', async () => {
+  setSwitches({ voice: true, avatar: true, bubble: true });
+  failSynthesis = true;
+  const before = asked.length;
+  try {
+    await hook({ hook_event_name: 'PermissionRequest', session_id: 'down', tool_name: 'Read' });
+    await expect
+      .poll(bubbleText, { timeout: 5000 })
+      .toBe('おじさん、ファイル読み込みの許可待ちだよ');
+    expect(asked.length).toBe(before + 1);
+  } finally {
+    failSynthesis = false;
+  }
+});
+
 test('avatar only: a Codex approval prompt plays her cue and shows the fixed line', async () => {
   await expect.poll(bubbleText, { timeout: 5000 }).toBe('');
   setSwitches({ voice: false, avatar: true, bubble: true });
@@ -330,7 +347,7 @@ test('avatar only: a Codex approval prompt plays her cue and shows the fixed lin
     'codex'
   );
   await expect.poll(async () => (await state()).cue, { timeout: 5000 }).toBe('surprised');
-  await expect.poll(bubbleText, { timeout: 5000 }).toBe('おじさん、ネット検索の許可待ちだよ');
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('おじさん、ネット検索の許可を確認中だよ');
   expect(asked.length).toBe(before);
 });
 

@@ -25,20 +25,14 @@ async function load() {
   );
   /** @type {ReturnType<typeof createAvatar> | null} */
   let ref = null;
-  /** @type {ReturnType<typeof setTimeout> | undefined} */
-  let hideLater;
   const audio = createAudio({
     muted: () => ref?.mixer.ui.mute === true,
     // A sentence is heard now: its line goes in the bubble and its tag's cue plays.
     onChunk: (chunk) => {
-      clearTimeout(hideLater);
       if (chunk.cue) ref?.run({ cue: chunk.cue });
-      if (chunk.text) bubble.say(chunk.text, 600);
+      if (chunk.text) bubble.say(chunk.text, 600, true);
     },
-    onEnd: () => {
-      clearTimeout(hideLater);
-      hideLater = setTimeout(() => bubble.hide(), 1500);
-    },
+    onEnd: bubble.endSpeech,
   });
   host.onAudio((/** @type {any} */ msg) => {
     if (msg.type === 'start') audio.start(msg.id, msg.rate, msg.generation ?? null);

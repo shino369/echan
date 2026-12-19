@@ -22,6 +22,7 @@ const BELOW_TOP = 0.42;
 /** @param {HTMLElement} el */
 export function createBubble(el) {
   let enabled = true;
+  let spoken = false;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
   let hideTimer;
   /** @type {ReturnType<typeof setInterval> | undefined} */
@@ -151,6 +152,7 @@ export function createBubble(el) {
     el.textContent = '';
     chars = [];
     shown = 0;
+    spoken = false;
   }
 
   return {
@@ -170,11 +172,12 @@ export function createBubble(el) {
     /**
      * Types [text] out (at most 60 ms a character, done within a third of [seconds] and 1.5 s),
      * keeps it, then hides.
-     * @param {string} text @param {number} seconds
+     * @param {string} text @param {number} seconds @param {boolean} [fromAudio]
      */
-    say(text, seconds) {
+    say(text, seconds, fromAudio = false) {
       if (!enabled) return;
       hide();
+      spoken = fromAudio;
       chars = [...text];
       const step = Math.min(60, Math.min(1500, (seconds * 1000) / 3) / Math.max(1, chars.length));
       el.hidden = false;
@@ -188,6 +191,12 @@ export function createBubble(el) {
         if (shown >= chars.length) clearInterval(typeTimer);
       }, step);
       hideTimer = setTimeout(hide, seconds * 1000);
+    },
+    // A replacement line owns its own timer, even if the previous audio ends late.
+    endSpeech() {
+      if (!spoken) return;
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(hide, 1500);
     },
     hide,
     get visible() {

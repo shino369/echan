@@ -18,6 +18,7 @@ export { MAX_EVENT_BYTES };
 export const MAX_QUEUE = 64;
 const MAX_PROGRESS_SESSIONS = 64;
 const DSH_ROUTE_WAIT_MS = 250;
+const AVATAR_WAIT_MS = 5000;
 /** @typedef {import('./events.js').DaemonEvent} DaemonEvent */
 /** @typedef {{session:string,hash:string,native:boolean,at:number,replace?:(event:DaemonEvent)=>void}} DshStop */
 /** After a failed engine start, events wait this long before the daemon tries again. */
@@ -61,35 +62,128 @@ export function createDaemon(deps) {
   /** @type {Promise<void>} */
   let queue = Promise.resolve();
   let queued = 0;
+  let queuedApprovals = 0;
+  /** @type {(() => void) | undefined} */
+  let interruptReply;
   const now = deps.now ?? Date.now;
   let engineFailedAt = -Infinity;
+  /** @type {Promise<boolean> | undefined} */
+  let startingEngine;
 
   /**
    * The engine is up, or voice is on and the daemon starts it (once per ENGINE_RETRY_MS after a
    * failure), so a stopped engine does not leave every reply in the dialogue box.
    * @param {number} port
+   * @param {boolean} [wait] An approval with a dialogue box can be delivered immediately.
    */
-  async function upOrStart(port) {
+  async function upOrStart(port, wait = true) {
     if (await deps.engineUp(port)) return true;
     if (!deps.startEngine || now() - engineFailedAt < ENGINE_RETRY_MS) return false;
-    log('engine down: starting it');
-    // voice on exits non-zero when only the local tagger failed; the port is authoritative.
-    await deps.startEngine().catch(() => false);
-    const up = await deps.engineUp(port);
-    if (!up) {
-      engineFailedAt = now();
-      log(`engine did not start; next try in ${ENGINE_RETRY_MS / 1000} s`);
+    if (!startingEngine) {
+      log('engine down: starting it');
+      // The CLI can fail just because the local tagger failed. Check the port.
+      startingEngine = deps
+        .startEngine()
+        .catch(() => false)
+        .then(() => deps.engineUp(port))
+        .catch(() => false)
+        .then((up) => {
+          startingEngine = undefined;
+          if (!up) {
+            engineFailedAt = now();
+            log(`engine did not start; next try in ${ENGINE_RETRY_MS / 1000} s`);
+          }
+          return up;
+        });
     }
-    return up;
+    return wait ? startingEngine : false;
+  }
+
+  /**
+   * Only one queued reply can be waiting here. An approval supersedes that reply,
+   * but the engine keeps starting for the next job.
+   * @param {number} port
+   */
+  async function replyEngine(port) {
+    if (queuedApprovals) return false;
+    const interrupted = Promise.withResolvers();
+    interruptReply = () => interrupted.resolve(false);
+    try {
+      return await Promise.race([upOrStart(port), interrupted.promise]);
+    } finally {
+      interruptReply = undefined;
+    }
   }
 
   /**
    * @typedef {{ kind: 'speak', job: Job, config: VoiceConfig, toApp: boolean }
+   *   | { kind: 'approval', line: string, harness: string, switches: ReturnType<DaemonDeps['loadSwitches']> }
    *   | { kind: 'bubble', reply: string, clean?: boolean, harness: string, config: VoiceConfig, progress?: boolean }} Task
+   * @typedef {import('./runner.js').RunContext<Task>} RunContext
    */
+
+  /**
+   * speakJob logs synthesis errors and returns normally. Only a PCM write means playback began.
+   * @param {Job} job @param {VoiceConfig} config @param {boolean} toApp @param {RunContext} ctx
+   */
+  async function play(job, config, toApp, ctx) {
+    const sink = deps.makeSink(config, toApp);
+    ctx.onCancel(() => sink.stop());
+    let played = false;
+    await deps.speak(job, config, {
+      play: (pcm, rate) => {
+        if (pcm.length) played = true;
+        sink.play(pcm, rate);
+      },
+      onLine: sink.line,
+      isAlive: ctx.isAlive,
+      log,
+    });
+    if (ctx.isAlive()) await sink.finish();
+    return played;
+  }
+
+  /** @param {Extract<Task, {kind:'approval'}>} task @param {RunContext} ctx */
+  async function announce({ line, harness, switches }, ctx) {
+    // Wait inside the cancellable job so the event queue can still accept newer replies.
+    let toApp = false;
+    if (switches.avatar) {
+      const deadline = Date.now() + AVATAR_WAIT_MS;
+      while (ctx.isAlive() && Date.now() < deadline) {
+        if (await deps.app.ensure()) {
+          toApp = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (!ctx.isAlive()) return;
+      if (toApp) void deps.app.send({ hook: 'approval' });
+    }
+    const bubble = toApp && switches.bubble !== false;
+    if (switches.voice && deps.loadSwitches().voice) {
+      const config = { ...deps.loadVoiceConfig(), style: null };
+      if (await upOrStart(config.port, !bubble)) {
+        if (!ctx.isAlive()) return;
+        if (deps.loadSwitches().voice) {
+          log(`${harness} approval: speaking`);
+          if (await play({ requests: [line], harness }, config, toApp, ctx)) return;
+        }
+      } else {
+        log(`${harness} approval: engine down`);
+      }
+    }
+    if (bubble && ctx.isAlive()) {
+      const current = deps.loadSwitches();
+      if (!current.avatar || current.bubble === false) return;
+      log(`${harness} approval: dialogue box`);
+      await showLines([{ text: line, tag: null }], { send: deps.app.send, isAlive: ctx.isAlive });
+    }
+  }
+
   const runner = createRunner({
     /** @param {Task} task */
     run: async (task, ctx) => {
+      if (task.kind === 'approval') return announce(task, ctx);
       if (task.kind === 'bubble') {
         const lines = await (deps.bubble ?? bubbleLines)(task.reply, task.config, {
           harness: task.harness,
@@ -100,15 +194,7 @@ export function createDaemon(deps) {
         await showLines(lines, { send: deps.app.send, isAlive: ctx.isAlive });
         return;
       }
-      const sink = deps.makeSink(task.config, task.toApp);
-      ctx.onCancel(() => sink.stop());
-      await deps.speak(task.job, task.config, {
-        play: sink.play,
-        onLine: sink.line,
-        isAlive: ctx.isAlive,
-        log,
-      });
-      if (ctx.isAlive()) await sink.finish();
+      await play(task.job, task.config, task.toApp, ctx);
     },
     log,
     onIdle: () => armIdle(),
@@ -181,10 +267,21 @@ export function createDaemon(deps) {
   /** @param {import('./events.js').DaemonEvent} input */
   async function handle(input) {
     const switches = deps.loadSwitches();
+    if (input.event === 'approval') {
+      if (!switches.voice && !switches.avatar) return;
+      const harness = input.harness ?? 'claude';
+      void runner.start({
+        kind: 'approval',
+        line: approvalLine(input.raw, harness),
+        harness,
+        switches,
+      });
+      return;
+    }
     const toApp = switches.avatar ? await deps.app.ensure() : false;
     const hook = toApp ? toolHook(input) : null;
     if (hook) void deps.app.send({ hook });
-    if (input.event === 'pre_tool' || (!switches.voice && !toApp)) return;
+    if (input.event === 'pre_tool' || queuedApprovals || (!switches.voice && !toApp)) return;
     const config = deps.loadVoiceConfig();
     const bubbleOn = switches.bubble !== false;
     const progressOn =
@@ -209,38 +306,6 @@ export function createDaemon(deps) {
       const id = input.writerId;
       input.writerId = undefined;
       void runner.start(task).finally(() => releaseWriter(id));
-    }
-
-    if (input.event === 'approval') {
-      // The agent is blocked until the user answers: say one fixed line at
-      // once, with no model call, or show it in the dialogue box. No style
-      // tag: the approval cue belongs to the hook event, and a rules tag would
-      // replace it with another cue as soon as the line plays.
-      const line = approvalLine(input.raw);
-      const approvalConfig = { ...effectiveConfig, style: null };
-      if (switches.voice) {
-        if (await upOrStart(effectiveConfig.port)) {
-          start({
-            kind: 'speak',
-            job: { requests: [line], harness: input.harness ?? 'claude' },
-            config: approvalConfig,
-            toApp,
-          });
-          log(`${input.harness} approval: speaking`);
-          return;
-        }
-        log(`${input.harness} approval: engine down`);
-      }
-      if (!toApp || !bubbleOn) return;
-      start({
-        kind: 'bubble',
-        reply: line,
-        clean: true,
-        harness: input.harness ?? 'claude',
-        config: approvalConfig,
-      });
-      log(`${input.harness} approval: dialogue box`);
-      return;
     }
 
     if (input.event === 'post_tool') {
@@ -269,7 +334,9 @@ export function createDaemon(deps) {
         return;
       }
       if (switches.voice) {
-        if (await upOrStart(effectiveConfig.port)) {
+        const up = await replyEngine(effectiveConfig.port);
+        if (queuedApprovals) return;
+        if (up) {
           writeState({ lastId: picked.key, lastAt: picked.now });
           start({
             kind: 'speak',
@@ -306,9 +373,10 @@ export function createDaemon(deps) {
     let reason = 'voice off';
     if (switches.voice) {
       const result = await handleStop(input, effectiveConfig, {
-        up: upOrStart,
+        up: replyEngine,
         start: (job) => start({ kind: 'speak', job, config: effectiveConfig, toApp }),
       });
+      if (queuedApprovals) return;
       log(`${input.harness} ${input.event}: ${result.spoken ? 'speaking' : result.reason}`);
       if (result.spoken) return;
       reason = result.reason ?? '';
@@ -342,6 +410,10 @@ export function createDaemon(deps) {
       const selected = selectEvent(input, full);
       if (!selected) return { ok: true };
       if (full) return { ok: false, error: 'daemon queue full' };
+      if (input.event === 'approval') {
+        queuedApprovals++;
+        interruptReply?.();
+      }
       // Codex can append a final reply or start another turn as soon as this event is acknowledged.
       if (input.harness === 'codex' && input.event === 'post_tool') {
         input.progressNote = progressOf(input);
@@ -352,6 +424,7 @@ export function createDaemon(deps) {
         .then(async () => {
           const event = await selected;
           if (!event) return;
+          if (event.event === 'approval') queuedApprovals--;
           try {
             await handle(event);
           } finally {

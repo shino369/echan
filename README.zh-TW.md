@@ -99,7 +99,13 @@ node cli/echan.js voice off    # or avatar off; any of the four mixes works
 
 Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon），一次只朗讀一則回覆：當新回覆到來時，會中斷正在播放的內容。若已開啟語音但引擎尚未啟動，常駐程式會先啟動語音引擎（該則回覆會等待模型載入完成；若啟動失敗，則會等待一分鐘後再重試，期間先以對話框顯示內容）。可透過 `node cli/echan.js daemon status` 檢查其狀態。語音設定位於 `src/voice/config.json`（已由 git 忽略），詳見 [docs/voice.md](docs/voice.md)。
 
-當 Claude Code 或 Codex 顯示工具呼叫的核准提示（`PermissionRequest`）時，E-chan 會依工具類型朗讀一句固定短句（例如「おじさん、コマンドの許可待ちだよ」），不呼叫模型；若語音關閉或引擎未啟動，則改在對話框顯示，並播放 `approval` 動作提示。此 hook 會在執行 `install` 時加入（Codex 的新 hook 請以 `/hooks` 設為信任），更新 echan 後請再執行一次 `node cli/echan.js install`。在 DSH 中，原生外掛會從 DSH 本身的核准提示朗讀相同的短句；agy 則沒有核准 hook。
+當 Claude Code 或 Codex 送出 `PermissionRequest` 時，E-chan 會播放 `approval` 動作提示，並依工具類型朗讀固定短句，不會呼叫模型。Codex 有時會自動審查請求而不顯示提示，因此遇到指令時，E-chan 會說「おじさん、コマンドの許可を確認中だよ」。使用 Claude Code 或 DSH 原生外掛時，她會說「おじさん、コマンドの許可待ちだよ」。agy 沒有核准 hook。只要開啟桌面角色和對話框，即使語音已關閉、引擎正在啟動，或語音合成在播放前失敗，對話框仍會顯示完整的句子。
+
+### 更新後啟用核准通知的步驟
+
+1. 如果是獨立安裝的 hook，請指定與上次相同的安裝範圍和目標 CLI，再次執行 `node cli/echan.js install`。如果使用 kyoten，請先更新 kyoten，再依照下方說明更新 hook 和技能的複本。在 Codex 中，請以 `/hooks` 將新的 hook 設為信任。如果使用 DSH，請重新啟動 DSH。
+2. 在更新後的 echan clone 中執行 `node cli/echan.js daemon stop`。下次觸發事件時，新的常駐程式就會啟動。
+3. 如果桌面角色正在執行，請先執行 `node cli/echan.js avatar off`，等桌面角色結束後再執行 `node cli/echan.js avatar on`，以載入新的動作提示。
 
 ## 操作方式
 
