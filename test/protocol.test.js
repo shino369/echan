@@ -236,7 +236,7 @@ describe('batch', () => {
 
 describe('hook events', () => {
   it('accepts the kyoten hook events', () => {
-    for (const event of ['pre_tool', 'post_tool', 'post_tool_error', 'stop'])
+    for (const event of ['pre_tool', 'post_tool', 'post_tool_error', 'stop', 'approval'])
       expect(parse({ hook: event }).ops).toEqual([{ kind: 'hook', event }]);
   });
 

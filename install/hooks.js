@@ -11,10 +11,10 @@ export const AGY_TOOLS =
   'run_command|read_file|view_file|edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content';
 
 /** @typedef {Record<string, any>} Json */
-/** @typedef {{ event: 'stop' | 'post_tool' | 'pre_tool' | 'prompt', name: string, command: string }} Entry */
+/** @typedef {{ event: 'stop' | 'post_tool' | 'pre_tool' | 'prompt' | 'approval', name: string, command: string }} Entry */
 
 const HARNESS_SET = new Set(['claude', 'codex', 'dsh', 'agy']);
-const EVENT_SET = new Set(['stop', 'post_tool', 'pre_tool', 'prompt']);
+const EVENT_SET = new Set(['stop', 'post_tool', 'pre_tool', 'prompt', 'approval']);
 const UNSAFE_SHELL_RE = /[\r\n\0"'`$%!]/;
 
 /**

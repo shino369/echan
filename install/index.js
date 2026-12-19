@@ -125,13 +125,11 @@ export function install({ clone, harnesses, scope, project, home, env, now = () 
     if (t.format === 'dsh') return updateDsh(t.hooksFile, now(), clone);
     const current = readConfig(t.hooksFile);
     if (!current.ok) return { harness, refused: current.error };
-    const entries = /** @type {const} */ (['stop', 'post_tool', 'pre_tool', 'prompt']).map(
-      (event) => ({
-        event,
-        name: t.events[event],
-        command: hookCommand(clone, harness, event),
-      })
-    );
+    const events = /** @type {const} */ (['stop', 'post_tool', 'pre_tool', 'prompt', 'approval']);
+    const entries = events.flatMap((event) => {
+      const name = t.events[event];
+      return name ? [{ event, name, command: hookCommand(clone, harness, event) }] : [];
+    });
     const next =
       t.format === 'agy'
         ? addAgy(withoutAgy(current.json).config, entries)

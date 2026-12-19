@@ -119,7 +119,13 @@ async function main() {
     stateFile: statePath(),
   });
   const input = toHookInput(first);
-  if (input && input.event !== 'pre_tool' && first && typeof first === 'object') {
+  if (
+    input &&
+    input.event !== 'pre_tool' &&
+    input.event !== 'approval' &&
+    first &&
+    typeof first === 'object'
+  ) {
     // Bind both the route and environment here. The shared daemon can request
     // text, but cannot choose a command, profile or environment over the socket.
     const config = loadConfig(configFile, { voiceDir: VOICE_DIR });

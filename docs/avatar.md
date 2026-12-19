@@ -244,8 +244,8 @@ exit codes (README, Control).
 - `state`: persistent props, each a closed set of options; the `requires` rules apply (`paws: on`
   needs `arms: up` and `outfit: kareshirt`).
 - `look`: `cursor` or a name from `motions.json` `looks` (`user screen left right up down away`).
-- `hook`: `pre_tool`, `post_tool`, `post_tool_error`, or `stop`, mapped through `motions.json`
-  `hooks` (§6).
+- `hook`: `pre_tool`, `post_tool`, `post_tool_error`, `approval`, or `stop`, mapped through
+  `motions.json` `hooks` (§6).
 
 ### 4.4 Direct level
 
@@ -334,8 +334,9 @@ every run.
 ## 6. Hook reactions
 
 The daemon turns tool and stop events into `{"hook":"<event>"}` (`post_tool_error` when the tool
-reports a failure); `motions.json` `hooks` maps them to cues (`pre_tool` → `focus`,
-`post_tool_error` → `worried`, `stop` → `idle`). The mixer skips a hook cue when hooks are
+reports a failure, `approval` for a permission prompt); `motions.json` `hooks` maps them to cues
+(`pre_tool` → `focus`, `post_tool_error` → `worried`, `approval` → `surprised`, `stop` → `idle`).
+The mixer skips a hook cue when hooks are
 switched off (menu or `ui hooks=off`), while she is speaking (voice tags lead then), within 2 s of
 the last one, or, for `pre_tool`, while another cue plays; a repeat of the playing cue extends it.
 `stop` is never rate-limited.

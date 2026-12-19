@@ -17,7 +17,7 @@ export function dshHome(home, env) {
  *   format: 'claude' | 'agy',
  *   hooksFile: string,
  *   skillDir: string,
- *   events: { stop: string, post_tool: string, pre_tool: string, prompt: string },
+ *   events: { stop: string, post_tool: string, pre_tool: string, prompt: string, approval?: string },
  *   note?: string,
  * }} Target
  */
@@ -29,7 +29,16 @@ export function dshHome(home, env) {
  * @returns {Target | {format:'dsh',hooksFile:string} | { refused: string }}
  */
 export function target(harness, scope, { project, home = os.homedir(), env = process.env }) {
+  // Claude Code only: PermissionRequest asks for the user's approval of a tool call.
   const claudeEvents = {
+    stop: 'Stop',
+    post_tool: 'PostToolUse',
+    pre_tool: 'PreToolUse',
+    prompt: 'UserPromptSubmit',
+    approval: 'PermissionRequest',
+  };
+  // Codex has no approval-prompt hook yet.
+  const codexEvents = {
     stop: 'Stop',
     post_tool: 'PostToolUse',
     pre_tool: 'PreToolUse',
@@ -59,14 +68,14 @@ export function target(harness, scope, { project, home = os.homedir(), env = pro
           format: 'claude',
           hooksFile: path.join(codexHome, 'hooks.json'),
           skillDir: path.join(codexHome, 'skills', 'echan'),
-          events: claudeEvents,
+          events: codexEvents,
           note,
         }
       : {
           format: 'claude',
           hooksFile: path.join(project, '.codex', 'hooks.json'),
           skillDir: path.join(project, '.agents', 'skills', 'echan'),
-          events: claudeEvents,
+          events: codexEvents,
           note: `${note} The project must be trusted too.`,
         };
   }

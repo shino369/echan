@@ -12,10 +12,11 @@ const BUBBLE_LINES = 2;
 /**
  * The app's hook event for a daemon event. A failed tool call is `post_tool_error`.
  * @param {import('./events.js').DaemonEvent} input
- * @returns {'pre_tool' | 'post_tool' | 'post_tool_error' | 'stop'}
+ * @returns {'pre_tool' | 'post_tool' | 'post_tool_error' | 'approval' | 'stop'}
  */
 export function toolHook(input) {
-  if (input.event === 'pre_tool' || input.event === 'stop') return input.event;
+  if (input.event === 'pre_tool' || input.event === 'stop' || input.event === 'approval')
+    return input.event;
   const raw = /** @type {Record<string, any>} */ (input.raw ?? {});
   const r = raw.tool_response;
   const code = r?.exit_code ?? r?.exitCode;

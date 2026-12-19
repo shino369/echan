@@ -48,7 +48,7 @@ export const LIMITS = {
 const OPS = ['params', 'timeline', 'release', 'expression', 'clip', 'behaviors', 'define', 'ui'];
 const CUE_FORMS = ['cue', 'cues', 'state', 'look', 'text', 'hook', 'op', 'batch'];
 /** kyoten hook events; `motions.json` `hooks` maps them to cues. */
-export const HOOK_EVENTS = ['pre_tool', 'post_tool', 'post_tool_error', 'stop'];
+export const HOOK_EVENTS = ['pre_tool', 'post_tool', 'post_tool_error', 'approval', 'stop'];
 
 /** @param {unknown} x @param {number} min @param {number} max */
 const inRange = (x, min, max) =>

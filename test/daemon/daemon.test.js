@@ -23,6 +23,18 @@ const stop = (reply, session = 's') => ({
   payload: { hook_event_name: 'Stop', session_id: session, last_assistant_message: reply },
 });
 
+/** @param {Record<string, any>} [raw] @param {string} [session] */
+const approval = (raw = {}, session = 's') => ({
+  harness: 'claude',
+  event: 'approval',
+  payload: {
+    hook_event_name: 'PermissionRequest',
+    session_id: session,
+    tool_name: 'Bash',
+    ...raw,
+  },
+});
+
 /** @param {string} session @param {string} text */
 function codexProgress(session, text) {
   const transcript_path = path.join(fresh(), 'rollout.jsonl');
@@ -284,10 +296,104 @@ describe('createDaemon', () => {
     open.push(daemon);
     daemon.event(stop('おわったよ。'));
     daemon.event({ harness: 'claude', payload: { hook_event_name: 'PreToolUse' } });
+    daemon.event(approval());
     await flush(daemon);
     expect(deps.speak).not.toHaveBeenCalled();
     expect(deps.app.ensure).not.toHaveBeenCalled();
     expect(deps.app.send).not.toHaveBeenCalled();
+  });
+
+  it('speaks a short approval line directly, with no writer', async () => {
+    const { daemon, deps, spoken } = setup();
+    open.push(daemon);
+    expect(daemon.event(approval())).toEqual({ ok: true });
+    await flush(daemon);
+    expect(spoken).toEqual(['おじさん、コマンドの許可待ちだよ']);
+    const job = deps.speak.mock.calls[0][0];
+    expect(job.reply).toBeUndefined();
+    expect(job.progress).toBeUndefined();
+    expect(deps.log).toHaveBeenCalledWith('claude approval: speaking');
+    expect(deps.app.send).not.toHaveBeenCalled();
+  });
+
+  it('reads the tool from a kyoten approval payload', async () => {
+    const { daemon, spoken } = setup();
+    open.push(daemon);
+    daemon.event({
+      harness: 'claude',
+      payload: {
+        event: 'approval',
+        harness: 'claude',
+        session: 'k',
+        raw: { hook_event_name: 'PermissionRequest', tool_name: 'Edit' },
+      },
+    });
+    await flush(daemon);
+    expect(spoken).toEqual(['おじさん、ファイル編集の許可待ちだよ']);
+  });
+
+  it('sends the approval hook cue and speaks through the app when the avatar is on', async () => {
+    const makeSink = vi.fn(() => ({
+      play: vi.fn(),
+      line: vi.fn(),
+      finish: vi.fn(async () => {}),
+      stop: vi.fn(),
+    }));
+    const { daemon, deps, spoken } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true }),
+      makeSink,
+    });
+    open.push(daemon);
+    daemon.event(approval());
+    await flush(daemon);
+    expect(deps.app.send).toHaveBeenCalledWith({ hook: 'approval' });
+    expect(makeSink).toHaveBeenCalledWith(expect.anything(), true);
+    expect(spoken).toEqual(['おじさん、コマンドの許可待ちだよ']);
+  });
+
+  it('avatar only: puts the approval line in the dialogue box', async () => {
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: false, avatar: true }),
+      engineUp: vi.fn(async () => true),
+    });
+    open.push(daemon);
+    daemon.event(approval({ tool_name: 'Read' }));
+    await flush(daemon);
+    expect(deps.engineUp).not.toHaveBeenCalled();
+    expect(deps.speak).not.toHaveBeenCalled();
+    expect(deps.bubble.mock.calls[0][0]).toBe('おじさん、ファイル読み込みの許可待ちだよ');
+    expect(deps.bubble.mock.calls[0][2]).toMatchObject({ clean: true });
+    expect(deps.app.send).toHaveBeenCalledWith({ hook: 'approval' });
+    expect(deps.app.send).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'おじさん、ファイル読み込みの許可待ちだよ' })
+    );
+    expect(deps.log).toHaveBeenCalledWith('claude approval: dialogue box');
+  });
+
+  it('falls back to the dialogue box when the approval engine is down', async () => {
+    const { daemon, deps, spoken } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true }),
+      engineUp: async () => false,
+    });
+    open.push(daemon);
+    daemon.event(approval());
+    await flush(daemon);
+    expect(spoken).toEqual([]);
+    expect(deps.log).toHaveBeenCalledWith('claude approval: engine down');
+    expect(deps.log).toHaveBeenCalledWith('claude approval: dialogue box');
+    expect(deps.bubble).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the dialogue box out of an approval when the bubble is off', async () => {
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: false, avatar: true, bubble: false }),
+    });
+    open.push(daemon);
+    daemon.event(approval());
+    await flush(daemon);
+    expect(deps.bubble).not.toHaveBeenCalled();
+    expect(deps.app.send).toHaveBeenCalledWith({ hook: 'approval' });
+    expect(deps.log).not.toHaveBeenCalledWith('claude approval: dialogue box');
   });
 
   it('voice and avatar: speaks through the app sink and sends hook reactions', async () => {

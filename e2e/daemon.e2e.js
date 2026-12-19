@@ -250,6 +250,35 @@ test('DSH sends its route and the per-harness override to both bubble and voice 
   }
 });
 
+test('avatar only: an approval prompt plays her cue and shows the fixed line', async () => {
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('');
+  setSwitches({ voice: false, avatar: true, bubble: true });
+  const before = asked.length;
+  await hook({
+    hook_event_name: 'PermissionRequest',
+    session_id: 'appr',
+    tool_name: 'Bash',
+    tool_input: { command: 'git push origin main' },
+  });
+  await expect.poll(async () => (await state()).cue, { timeout: 5000 }).toBe('surprised');
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('おじさん、コマンドの許可待ちだよ');
+  expect(asked.length).toBe(before);
+});
+
+test('voice and avatar: an approval prompt is spoken with no model call', async () => {
+  setSwitches({ voice: true, avatar: true, bubble: true });
+  const before = asked.length;
+  await hook({
+    hook_event_name: 'PermissionRequest',
+    session_id: 'appr2',
+    tool_name: 'Edit',
+    tool_input: { file_path: 'src/main/main.js' },
+  });
+  await expect.poll(() => asked.length, { timeout: 10_000 }).toBe(before + 1);
+  expect(asked.at(-1)).toBe('おじさん、ファイル編集の許可待ちだよ。');
+  await expect.poll(async () => (await state()).speaking, { timeout: 5000 }).toBe(false);
+});
+
 test('quitting from the CLI turns the avatar off and closes the app', async () => {
   const closed = new Promise((r) => ctx.app.process().once('exit', r));
   const child = spawn(process.execPath, ['cli/echan.js', 'avatar', 'off'], {

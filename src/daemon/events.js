@@ -2,7 +2,7 @@
 // code reads. kyoten's dispatcher payload (`{ event, harness, session, raw }`) passes as is.
 import { HARNESSES } from '../agents/input.js';
 
-export const EVENTS = /** @type {const} */ (['stop', 'post_tool', 'pre_tool']);
+export const EVENTS = /** @type {const} */ (['stop', 'post_tool', 'pre_tool', 'approval']);
 
 /** Each CLI's own hook names (Claude Code, Codex, dsh, agy). */
 const NATIVE = /** @type {Record<string, (typeof EVENTS)[number]>} */ ({
@@ -11,6 +11,7 @@ const NATIVE = /** @type {Record<string, (typeof EVENTS)[number]>} */ ({
   PostInvocation: 'post_tool',
   PreToolUse: 'pre_tool',
   PreInvocation: 'pre_tool',
+  PermissionRequest: 'approval',
 });
 
 /**

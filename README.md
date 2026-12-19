@@ -144,6 +144,12 @@ a new reply stops the one playing. With voice on and the engine stopped, it star
 using the dialogue box meanwhile). `node cli/echan.js daemon status` inspects it. Voice settings
 live in `src/voice/config.json` (git-ignored); see [docs/voice.md](docs/voice.md).
 
+When Claude Code shows an approval prompt for a tool call (`PermissionRequest`), E-chan says a short
+line chosen from the tool's kind — such as 「おじさん、コマンドの許可待ちだよ」 — with no model call,
+or shows it in the dialogue box when voice is off or the engine is down, and plays her `approval`
+cue. Claude Code gets that hook entry when `install` runs: run `node cli/echan.js install` again
+after updating echan.
+
 ## Using her
 
 - Drag her to move; scroll the mouse wheel over her to resize (50–200 %); the window keeps its

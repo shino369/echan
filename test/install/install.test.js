@@ -22,14 +22,17 @@ describe('targets', () => {
     expect(target('claude', 'global', ctx)).toMatchObject({
       hooksFile: path.join('/h', '.claude', 'settings.json'),
       skillDir: path.join('/h', '.claude', 'skills', 'echan'),
+      events: { approval: 'PermissionRequest' },
     });
     expect(target('claude', 'project', ctx)).toMatchObject({
       hooksFile: path.join('/p', '.claude', 'settings.local.json'),
+      events: { approval: 'PermissionRequest' },
     });
     expect(target('codex', 'global', ctx)).toMatchObject({
       hooksFile: path.join('/h', '.codex', 'hooks.json'),
       skillDir: path.join('/h', '.codex', 'skills', 'echan'),
     });
+    expect(target('codex', 'global', ctx)).not.toHaveProperty('events.approval');
     expect(target('codex', 'global', { ...ctx, env: { CODEX_HOME: '/c' } })).toMatchObject({
       hooksFile: path.join(path.resolve('/c'), 'hooks.json'),
     });
@@ -76,10 +79,22 @@ describe('install and uninstall', () => {
       'PostToolUse',
       'PreToolUse',
       'UserPromptSubmit',
+      'PermissionRequest',
     ]);
     expect(next.hooks.UserPromptSubmit[0].hooks[0].command).toMatch(
       /--harness claude --event prompt$/
     );
+    expect(next.hooks.PermissionRequest).toEqual([
+      {
+        hooks: [
+          {
+            type: 'command',
+            command: expect.stringMatching(/--harness claude --event approval$/),
+            timeout: 5,
+          },
+        ],
+      },
+    ]);
     const skill = path.join(home, '.claude', 'skills', 'echan');
     expect(readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toMatch(/^---\r?\nname: echan\r?\n/);
     expect(read(path.join(skill, SKILL_MARK))).toEqual({ clone: CLONE });
@@ -143,6 +158,9 @@ describe('install and uninstall', () => {
     expect(
       read(path.join(project, '.codex', 'hooks.json')).hooks.UserPromptSubmit[0].hooks[0].command
     ).toMatch(/--harness codex --event prompt$/);
+    expect(
+      read(path.join(project, '.codex', 'hooks.json')).hooks.PermissionRequest
+    ).toBeUndefined();
     expect(
       read(path.join(project, '.agents', 'hooks.json')).echan.PreInvocation[0].command
     ).toMatch(/--harness agy --event prompt$/);

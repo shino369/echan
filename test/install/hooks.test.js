@@ -16,6 +16,9 @@ describe('hookCommand', () => {
     expect(hookCommand('/a b/echan', 'codex', 'pre_tool')).toBe(
       'node "/a b/echan/hooks/echan/hook.js" --harness codex --event pre_tool'
     );
+    expect(hookCommand('/clone', 'claude', 'approval')).toBe(
+      'node "/clone/hooks/echan/hook.js" --harness claude --event approval'
+    );
   });
 });
 

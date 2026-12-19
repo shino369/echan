@@ -76,11 +76,11 @@ afterAll(async () => {
   await new Promise((r) => engine.close(() => r(undefined)));
 });
 
-/** Runs the hook like a CLI would; resolves with how long it took. @param {unknown} payload */
-function runHook(payload) {
+/** Runs the hook like a CLI would; resolves with how long it took. @param {unknown} payload @param {string[]} [args] */
+function runHook(payload, args = []) {
   const started = performance.now();
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [HOOK, '--harness', 'claude'], {
+    const child = spawn(process.execPath, [HOOK, '--harness', 'claude', ...args], {
       env: {
         ...process.env,
         ECHAN_HOME: home,
@@ -140,6 +140,26 @@ describe('hook → daemon → engine → player', () => {
       path: '/v1/status',
     });
     expect(status.json).toMatchObject({ ok: true, switches: { voice: true, avatar: false } });
+  }, 20_000);
+
+  it('speaks a fixed line for a PermissionRequest approval prompt', async () => {
+    const result = /** @type {any} */ (
+      await runHook(
+        {
+          hook_event_name: 'PermissionRequest',
+          session_id: 'c',
+          tool_name: 'Bash',
+          tool_input: { command: 'git push origin main' },
+        },
+        ['--event', 'approval']
+      )
+    );
+    expect(result.code).toBe(0);
+    expect(result.output).toBe('');
+    await until(() => asked.length === 3, 10_000);
+    expect(asked[2]).toBe('おじさん、コマンドの許可待ちだよ。');
+    const log = readFileSync(path.join(home, 'daemon.log'), 'utf8');
+    expect(log).toMatch(/claude approval: speaking/);
   }, 20_000);
 });
 
@@ -376,6 +396,56 @@ it('binds the first summary writer to the migrated voice settings', async () => 
     await until(() => asked.length > before, 8000);
     expect(asked[before]).toContain('移行できたよ。');
     expect(existsSync(path.join(legacy, 'config.json.migrated'))).toBe(true);
+  } finally {
+    const token = readAuthToken(dir);
+    await request({
+      socketPath: daemonSocketPath({ env, token }),
+      token,
+      method: 'POST',
+      path: '/v1/exit',
+      json: {},
+    }).catch(() => {});
+  }
+}, 15000);
+
+it('starts the daemon from a PermissionRequest approval hook', async () => {
+  const dir = fresh('ec-');
+  const env = {
+    ECHAN_HOME: dir,
+    PATH: path.dirname(process.execPath),
+    ...(process.platform === 'win32' && {
+      SystemRoot: process.env.SystemRoot,
+      ComSpec: process.env.ComSpec,
+      USERNAME: process.env.USERNAME,
+    }),
+  };
+  writeFileSync(
+    path.join(dir, 'config.json'),
+    JSON.stringify({
+      voice: true,
+      tts: {
+        port: /** @type {import('node:net').AddressInfo} */ (engine.address()).port,
+        style: null,
+        asr: null,
+        verifyTakes: false,
+        player: [process.execPath, '-e', 'process.stdin.resume()'],
+      },
+    })
+  );
+  const before = asked.length;
+  try {
+    const child = spawn(process.execPath, [HOOK, '--harness', 'claude', '--event', 'approval'], {
+      env,
+    });
+    child.stdin.end(
+      JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: 'a', tool_name: 'Write' })
+    );
+    await once(child, 'close');
+    await until(() => asked.length > before, 8000);
+    expect(asked[before]).toBe('おじさん、ファイル編集の許可待ちだよ。');
+    expect(readFileSync(path.join(dir, 'daemon.log'), 'utf8')).toContain(
+      'claude approval: speaking'
+    );
   } finally {
     const token = readAuthToken(dir);
     await request({

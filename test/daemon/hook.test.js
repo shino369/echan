@@ -105,6 +105,18 @@ describe('envelope', () => {
       harness: 'claude',
       payload: {},
     });
+    expect(
+      hook.envelope({ hook_event_name: 'PermissionRequest' }, [
+        '--harness',
+        'claude',
+        '--event',
+        'approval',
+      ])
+    ).toEqual({
+      harness: 'claude',
+      event: 'approval',
+      payload: { hook_event_name: 'PermissionRequest' },
+    });
     expect(hook.envelope({}, ['--harness'])?.harness).toBe('claude');
     expect(hook.envelope(null, [])).toBeNull();
     expect(hook.envelope([1], [])).toBeNull();
@@ -686,9 +698,11 @@ describe('prompt reminder', () => {
     expect(context).toMatch(/^\[E-chan\] .*with pnpm plugin run echan <command>/);
   });
 
-  it('subscribes to the prompt event as a kyoten plugin', () => {
+  it('subscribes to the prompt and approval events as a kyoten plugin', () => {
     const manifest = JSON.parse(readFileSync(path.resolve('hooks/echan/hook.json'), 'utf8'));
-    expect(manifest.hooks.map((/** @type {any} */ h) => h.event)).toContain('prompt');
+    const events = manifest.hooks.map((/** @type {any} */ h) => h.event);
+    expect(events).toContain('prompt');
+    expect(events).toContain('approval');
   });
 });
 

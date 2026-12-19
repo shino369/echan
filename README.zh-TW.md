@@ -99,6 +99,8 @@ node cli/echan.js voice off    # or avatar off; any of the four mixes works
 
 Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon），一次只朗讀一則回覆：當新回覆到來時，會中斷正在播放的內容。若已開啟語音但引擎尚未啟動，常駐程式會先啟動語音引擎（該則回覆會等待模型載入完成；若啟動失敗，則會等待一分鐘後再重試，期間先以對話框顯示內容）。可透過 `node cli/echan.js daemon status` 檢查其狀態。語音設定位於 `src/voice/config.json`（已由 git 忽略），詳見 [docs/voice.md](docs/voice.md)。
 
+當 Claude Code 顯示工具呼叫的核准提示（`PermissionRequest`）時，E-chan 會依工具類型朗讀一句固定短句（例如「おじさん、コマンドの許可待ちだよ」），不呼叫模型；若語音關閉或引擎未啟動，則改在對話框顯示，並播放 `approval` 動作提示。此 hook 會在執行 `install` 時加入，更新 echan 後請再執行一次 `node cli/echan.js install`。
+
 ## 操作方式
 
 - 拖曳角色即可移動位置；將滑鼠移到她上方滾動滾輪可縮放大小（50–200%），視窗會固定以右下角為基準縮放。

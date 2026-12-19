@@ -183,5 +183,10 @@
     "[心配そうに]": "worried",
     "[得意げに]": "proud"
   },
-  "hooks": { "pre_tool": "focus", "post_tool_error": "worried", "stop": "idle" }
+  "hooks": {
+    "pre_tool": "focus",
+    "post_tool_error": "worried",
+    "approval": "surprised",
+    "stop": "idle"
+  }
 }

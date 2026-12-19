@@ -7,6 +7,7 @@
     { "event": "stop", "run": ["node", "hook.js"] },
     { "event": "pre_tool", "run": ["node", "hook.js"] },
     { "event": "post_tool", "run": ["node", "hook.js"] },
+    { "event": "approval", "run": ["node", "hook.js"] },
     { "event": "prompt", "run": ["node", "hook.js"] }
   ],
   "cli": ["node", "cli.js"]

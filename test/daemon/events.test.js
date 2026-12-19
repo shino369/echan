@@ -29,6 +29,16 @@ describe('toHookInput', () => {
       raw: { a: 1 },
     });
     expect(toHookInput({ payload: { ...payload, session: 3 } })?.session).toBeNull();
+    expect(
+      toHookInput({
+        payload: {
+          event: 'approval',
+          harness: 'claude',
+          session: 's1',
+          raw: { hook_event_name: 'PermissionRequest', tool_name: 'Bash' },
+        },
+      })
+    ).toMatchObject({ event: 'approval', harness: 'claude', session: 's1' });
   });
 
   it('maps each CLI hook name to an event', () => {
@@ -36,6 +46,7 @@ describe('toHookInput', () => {
       ['Stop', 'stop'],
       ['PostToolUse', 'post_tool'],
       ['PreToolUse', 'pre_tool'],
+      ['PermissionRequest', 'approval'],
     ];
     for (const [name, event] of cases) {
       expect(

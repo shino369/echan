@@ -19,6 +19,7 @@ const event = (/** @type {any} */ e) =>
 describe('toolHook', () => {
   it('maps events and spots failed tool calls', () => {
     expect(toolHook(event({ event: 'pre_tool', raw: {} }))).toBe('pre_tool');
+    expect(toolHook(event({ event: 'approval', raw: {} }))).toBe('approval');
     expect(toolHook(event({ event: 'stop', raw: {} }))).toBe('stop');
     expect(toolHook(event({ event: 'post_tool', raw: {} }))).toBe('post_tool');
     expect(toolHook(event({ event: 'post_tool' }))).toBe('post_tool');

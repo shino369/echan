@@ -8,6 +8,7 @@ import { redactSecrets } from '../agents/redact.js';
 import { handleStop, progressOf, replyOf, selectProgress, textHash } from '../voice/hook.js';
 import { releaseWriter } from '../voice/writer.js';
 import { dshRoute } from '../voice/dsh.js';
+import { approvalLine } from './approval.js';
 import { bubbleLines, showLines, toolHook } from './avatar.js';
 import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
@@ -208,6 +209,35 @@ export function createDaemon(deps) {
       const id = input.writerId;
       input.writerId = undefined;
       void runner.start(task).finally(() => releaseWriter(id));
+    }
+
+    if (input.event === 'approval') {
+      // The agent is blocked until the user answers: say one fixed line at
+      // once, with no model call, or show it in the dialogue box.
+      const line = approvalLine(input.raw);
+      if (switches.voice) {
+        if (await upOrStart(effectiveConfig.port)) {
+          start({
+            kind: 'speak',
+            job: { requests: [line], harness: input.harness ?? 'claude' },
+            config: effectiveConfig,
+            toApp,
+          });
+          log(`${input.harness} approval: speaking`);
+          return;
+        }
+        log(`${input.harness} approval: engine down`);
+      }
+      if (!toApp || !bubbleOn) return;
+      start({
+        kind: 'bubble',
+        reply: line,
+        clean: true,
+        harness: input.harness ?? 'claude',
+        config: effectiveConfig,
+      });
+      log(`${input.harness} approval: dialogue box`);
+      return;
     }
 
     if (input.event === 'post_tool') {
