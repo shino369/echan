@@ -165,16 +165,32 @@ is off, the engine is starting, or synthesis fails before playback.
 - Drag her to move; scroll the mouse wheel over her to resize (50–200 %); the window keeps its
   bottom-right corner.
 - Click her head to pat her, click elsewhere and she turns shy, double-click to surprise her.
-- Right-click her, or use the tray / menu bar icon: voice on or off, Model (switch the avatar
-  model), Import (avatar model folder, viewer HTML, voice sample), Open models folder, Voice model
-  and Speaking voice (only models already downloaded, and voices made for the current model), show
-  or hide, dialogue box, hook reactions, mute, follow cursor, outfit, size, lock position, always
-  click through, reset position, quit.
-- Right-click the avatar or open the tray menu and choose **Summary settings…** to set the model
-  for speech bubbles and voice by harness. **Reset** restores one row’s defaults. **Save** applies
-  changes to new replies.
+- Right-click her, or use the tray / menu bar icon, to open the [avatar menu](#avatar-menu) below.
 - Empty pixels let clicks pass through to the windows behind her.
 - Position, size, outfit, and switches are saved in `state.json` in the data folder.
+
+### Avatar menu
+
+Right-click E-chan or click the tray / menu bar icon to open the avatar menu.
+
+<img src="./docs/images/avatar-menu.png" alt="E-chan's avatar menu" width="260" />
+
+- **Voice**, **Speech bubble**, and **Progress notes** toggle speech, the dialogue box, and mid-task
+  progress notes.
+- **Summary settings…** opens the reply-summary window shown below.
+- **Model**, **Voice model**, and **Speaking voice** switch her avatar model, speech model, and
+  voice. The voice menus list only downloaded models and voices made for the current model.
+- **Hook reactions**, **Mute**, **Follow cursor**, **Outfit**, and **Size** control her reactions
+  and look; **Hide E-chan** hides the window.
+- **Lock position**, **Always click through**, and **Reset position** control the window.
+- **Import** adds an avatar model folder, viewer HTML, or voice sample; **Open models folder** and
+  **Open data folder** open their folders. **Quit E-chan** closes her.
+
+**Summary settings…** lets each harness use **Automatic** (the harness’s own model) or a chosen
+model and model ID for reply summaries in speech bubbles and voice. **Reset** restores one row’s
+defaults, and **Save** applies changes to new replies; DSH can also use a saved profile.
+
+<img src="./docs/images/summary-settings.png" alt="Summary settings window" width="560" />
 
 ## Control
 

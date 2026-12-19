@@ -111,10 +111,26 @@ Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon�
 
 - 拖曳角色即可移動位置；將滑鼠移到她上方滾動滾輪可縮放大小（50–200%），視窗會固定以右下角為基準縮放。
 - 點擊她的頭可以摸頭，點擊其他部位會讓她害羞，連點兩下則會嚇她一跳。
-- 對她按右鍵，或點選系統匣／選單列圖示，可操作以下項目：開關語音、Model（切換角色模型）、Import（角色模型資料夾、預覽器 HTML、語音樣本）、Open models folder、切換「Voice model（語音模型）」與「Speaking voice（說話聲音）」（僅顯示已下載的模型，以及為目前模型建立的聲音）、顯示或隱藏、對話框、hook 反應、靜音、跟隨游標、服裝、大小、鎖定位置、一律點擊穿透、重設位置、結束。
-- 在角色上按右鍵或開啟系統匣選單，選擇 **Summary settings…**，即可為各個 CLI 分別設定對話框與語音朗讀使用的摘要模型。按一下 **Reset** 可將該列還原為預設值。按一下 **Save** 後，變更會從下一則回覆開始生效。
+- 在角色上按右鍵，或點選系統匣／選單列圖示，即可開啟下方的「角色選單」。
 - 透明區域的點擊會直接穿透至後方的視窗。
 - 位置、大小、服裝與各項開關設定會儲存於資料目錄中的 `state.json`。
+
+### 角色選單
+
+在角色上按右鍵，或點選系統匣／選單列圖示，即可開啟角色選單。
+
+<img src="./docs/images/avatar-menu.png" alt="E-chan 的角色選單" width="260" />
+
+- **Voice**、**Speech bubble**、**Progress notes** — 切換語音、對話框，以及工作中顯示的進度通知。
+- **Summary settings…** — 開啟下方所示的摘要模型設定視窗。
+- **Model**、**Voice model**、**Speaking voice** — 切換角色模型、語音模型與聲音。聲音選單只會列出已下載的模型，以及為目前模型建立的聲音。
+- **Hook reactions**、**Mute**、**Follow cursor**、**Outfit**、**Size** — 調整反應與外觀；**Hide E-chan** 可隱藏視窗。
+- **Lock position**、**Always click through**、**Reset position** — 控制視窗位置與操作方式。
+- **Import** — 匯入角色模型資料夾、預覽器 HTML 或語音樣本；**Open models folder** 與 **Open data folder** 會開啟對應的資料夾。**Quit E-chan** 則結束程式。
+
+在 **Summary settings…** 中，可以為每個 CLI 選擇 **Automatic**（使用該 CLI 本身的模型），或指定摘要模型與模型 ID，用於對話框與語音的摘要；**Reset** 可還原該列預設值，**Save** 會從下一則回覆開始套用。DSH 也可以指定已儲存的設定檔。
+
+<img src="./docs/images/summary-settings.png" alt="Summary settings 視窗" width="560" />
 
 <a id="control"></a>
 
