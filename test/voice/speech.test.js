@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import { redactSecrets } from '../../src/agents/redact.js';
-import { japaneseShare, splitRequests, toSpeech } from '../../src/voice/speech.js';
+import { japaneseShare, scriptRequests, splitRequests, toSpeech } from '../../src/voice/speech.js';
 
 const config = { maxChars: 600, chunkChars: 80 };
 
@@ -350,6 +350,15 @@ describe('splitRequests', () => {
     expect(splitRequests(scoped, 50)).toEqual([
       'あ'.repeat(44),
       '<emphasis>とくべつ</emphasis>' + 'い'.repeat(6),
+    ]);
+  });
+
+  test('never cuts right after a sentence-leading v5 tag, so the tag stays with its text', () => {
+    const line =
+      '[gentle, tender, breathy]おやすみなさいまた明日もきっといっしょにいようね本当に。';
+    expect(scriptRequests(line, 50, false, true)).toEqual([
+      '[gentle, tender, breathy]おやすみなさいまた明日もきっといっしょにいようね本',
+      '当に。',
     ]);
   });
 });

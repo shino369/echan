@@ -373,22 +373,28 @@ function sliceLongPiece(piece, limit) {
   const parts = [];
   while (rest.length > max) {
     const minSoft = Math.max(1, Math.floor(max / 2));
+    // A tag is one unit with the text after it: never cut inside it or right after it.
+    const spans = [...rest.matchAll(/\[[^\]\n]*\]|<[^>\n]*>/g)].map((m) => [
+      /** @type {number} */ (m.index),
+      /** @type {number} */ (m.index) + m[0].length,
+    ]);
+    const blocked = (/** @type {number} */ k) => spans.some(([s, e]) => k > s && k <= e);
     let cut = -1;
     let dropSep = false;
 
     // 1. Prefer punctuation / closing brackets / middle dot in the upper half.
     for (let k = max; k >= minSoft; k -= 1) {
-      if (DROP_BREAK.test(rest[k])) {
+      if (DROP_BREAK.test(rest[k]) && !blocked(k)) {
         cut = k;
         dropSep = true;
         break;
       }
       const ch = rest[k - 1];
-      if (SOFT_BREAK.test(ch)) {
+      if (SOFT_BREAK.test(ch) && !blocked(k)) {
         cut = k;
         break;
       }
-      if (DROP_BREAK.test(ch) && k > 1) {
+      if (DROP_BREAK.test(ch) && k > 1 && !blocked(k - 1)) {
         cut = k - 1;
         dropSep = true;
         break;
@@ -398,11 +404,11 @@ function sliceLongPiece(piece, limit) {
     // 2. Otherwise prefer a whitespace boundary in the upper half so early words are not orphaned.
     if (cut < 0) {
       for (let k = max; k >= minSoft; k -= 1) {
-        if (/\s/.test(rest[k])) {
+        if (/\s/.test(rest[k]) && !blocked(k)) {
           cut = k;
           break;
         }
-        if (k > 1 && /\s/.test(rest[k - 1])) {
+        if (k > 1 && /\s/.test(rest[k - 1]) && !blocked(k - 1)) {
           cut = k - 1;
           break;
         }
@@ -413,7 +419,7 @@ function sliceLongPiece(piece, limit) {
     if (cut < 0 && WORD_CHAR.test(rest[max - 1]) && WORD_CHAR.test(rest[max])) {
       let k = max - 1;
       while (k > 0 && WORD_CHAR.test(rest[k - 1])) k -= 1;
-      if (k > 0) cut = k;
+      if (k > 0 && !blocked(k)) cut = k;
     }
 
     // 4. Hard cut fallback (never split a UTF-16 surrogate pair).
@@ -424,14 +430,11 @@ function sliceLongPiece(piece, limit) {
       if (cut > 1 && code >= 0xd800 && code <= 0xdbff) cut -= 1;
     }
 
-    // 5. Never cut inside a [tag] or a <scoped> tag.
-    const span = [...rest.matchAll(/\[[^\]\n]*\]|<[^>\n]*>/g)].find(
-      (m) =>
-        cut > /** @type {number} */ (m.index) && cut < /** @type {number} */ (m.index) + m[0].length
-    );
+    // 5. Never cut inside a [tag] or a <scoped> tag, or right after one.
+    const span = spans.find(([s, e]) => cut > s && cut <= e);
     if (span) {
-      const start = /** @type {number} */ (span.index);
-      cut = start > 0 ? start : start + span[0].length;
+      const [start, end] = span;
+      cut = start > 0 ? start : end;
       dropSep = false;
     }
 
