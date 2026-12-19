@@ -212,6 +212,18 @@ describe('appSink', () => {
     expect(mixedBackup.stop).toHaveBeenCalledOnce();
   });
 
+  it('reports a late refusal of the original stream after a rate change', async () => {
+    const sink = appSink({
+      socketPath: '/s',
+      log: vi.fn(),
+      fallback: recorder,
+      request: fakeApp({ audioStatus: 400 }).request,
+    });
+    sink.play(pcm(10), 8000);
+    sink.play(pcm(10, 16000), 16000);
+    await expect(sink.finish()).rejects.toThrow('busy');
+  });
+
   it('replays audio and reports the HTTP status when a refusal has no JSON error', async () => {
     let consumed = 0;
     const request = vi.fn(async (/** @type {any} */ o) => {

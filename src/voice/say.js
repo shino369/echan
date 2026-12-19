@@ -609,17 +609,20 @@ const LEADING_TAG = /^\[[^\]\n]*\]/;
 export function sayLine(text, config) {
   text = text.trim();
   const lead = text.match(LEADING_TAG)?.[0] ?? null;
-  const mapping = irodoriVersion(config.model) === 5 ? 'tagMap' : 'tagEmoji';
-  const allowed = Object.keys(
+  const mapping = config.irodori[irodoriVersion(config.model) === 5 ? 'tagMap' : 'tagEmoji'];
+  const allowed =
     config.engine === 'irodori'
-      ? config.irodori[mapping]
-      : (config.style?.tags ?? STYLE_DEFAULTS.tags)
-  );
+      ? Object.keys(mapping).filter(
+          (tag) => typeof mapping[tag] === 'string' && mapping[tag].trim()
+        )
+      : Object.keys(config.style?.tags ?? STYLE_DEFAULTS.tags);
   if (lead && !allowed.includes(lead)) {
     return {
       ok: false,
       error: `unknown voice tag ${lead}`,
-      fix: `use one of: ${allowed.join(' ')} — e.g. echan say "${allowed[0]}こんにちは"`,
+      fix: allowed.length
+        ? `use one of: ${allowed.join(' ')} — e.g. echan say "${allowed[0]}こんにちは"`
+        : 'omit the tag or configure a voice tag',
     };
   }
   const body = lead ? text.slice(lead.length).trimStart() : text;

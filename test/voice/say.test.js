@@ -1428,13 +1428,19 @@ describe('sayLine', () => {
           tts: {
             model: 'irodori-tts',
             style: null,
-            irodori: { tagEmoji: { '[追加]': '😊' }, tagMap: { '[別]': '[other]' } },
+            irodori: {
+              tagEmoji: { '[追加]': '😊' },
+              tagMap: { '[別]': '[other]', '[優しく]': '' },
+            },
           },
         }),
     });
     expect(sayLine('[追加]ねえ。', v4)).toMatchObject({ ok: true, tag: '[追加]' });
     expect(sayLine('[別]ねえ。', v4)).toMatchObject({ ok: false });
     expect(sayLine('　[別]ねえ。', v4)).toMatchObject({ ok: false });
+    expect(sayLine('[優しく]Hello.', { ...v4, model: 'irodori-tts-v5' })).toMatchObject({
+      ok: false,
+    });
   });
 
   test('keeps countdowns and mixed language lines in a script', () => {

@@ -55,10 +55,13 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
    * @param {boolean} [replayAll] the app answered non-200 without starting playback
    */
   const lost = (error, replayAll = false) => {
+    const reason = error instanceof Error ? error : new Error(String(error));
+    // A rate change handed later takes to the player, but the first stream still failed.
+    if (!stream) failure = reason;
     if (stopped || dead) return;
     dead = true;
     abort.abort();
-    log(`app audio: ${error instanceof Error ? error.message : error}; the player takes over`);
+    log(`app audio: ${reason.message}; the player takes over`);
     if (replayAll) {
       // The app read the stream before refusing to play, so replay every PCM write.
       other ??= fallback();
@@ -66,9 +69,7 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
     } else {
       // A connection failure leaves the unread buffered PCM; already-sent PCM may have played.
       const source = /** @type {PassThrough} */ (stream);
-      if (source.readableLength < samples * 2) {
-        failure = error instanceof Error ? error : new Error(String(error));
-      }
+      if (source.readableLength < samples * 2) failure = reason;
       /** @type {Buffer[]} */
       const unread = [];
       let chunk = /** @type {Buffer | null} */ (source.read());
