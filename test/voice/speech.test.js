@@ -379,6 +379,11 @@ describe('splitRequests', () => {
     }
   );
 
+  test('keeps the final question mark when only punctuation overflows a v5 request', () => {
+    const line = '[sharp gasp][startled, breathy]びっくりした……!いつからそこにいたの?';
+    expect(scriptRequests(line, 50, false, true)).toEqual([line]);
+  });
+
   test('balances literal scopes at stops inside quotes without a mapped voice tag', () => {
     expect(scriptRequests('<soft>「本当？好き?本当に？」</soft>', 50, false, true)).toEqual([
       '<soft>「本当？</soft>',

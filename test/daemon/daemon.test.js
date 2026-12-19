@@ -1190,7 +1190,11 @@ describe('createDaemon', () => {
     const free = await daemon.say({ text: '[gentle]おやすみ。' });
     if (!free.ok) throw new Error(free.error);
     await free.done;
-    expect(lines.at(-1)).toEqual(['[gentle]おやすみ。', null]);
+    expect(lines.at(-1)).toEqual(['おやすみ。', undefined]);
+    const override = await daemon.say({ text: '[gentle]ねえ。', cue: 'pat' });
+    if (!override.ok) throw new Error(override.error);
+    await override.done;
+    expect(lines.at(-1)).toEqual(['ねえ。', 'pat']);
   });
 
   it('say plays no cue for an inline tag when the line has no leading tag', async () => {

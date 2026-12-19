@@ -23,6 +23,7 @@ import {
 } from './config.js';
 import { claimGeneration, isCurrentGeneration, stopRecorded } from './proc.js';
 import { needsSpoken, spokenParts } from './spoken.js';
+import { DRAMA_TAGS } from './drama-tags.js';
 import { balanceScopes, scriptRequests, V5_SCOPED_TAGS } from './speech.js';
 import { pickTags, rulesTag } from './tag.js';
 import { engineErrorDetail, wavFile } from './voice.js';
@@ -274,13 +275,9 @@ const hasSpeech = (text) => /[\p{L}\p{N}]/u.test(text.replace(UNSPOKEN, ''));
  */
 function retryPieces(input) {
   const raw = input.match(/[^。！？!?]+[。！？!?]*/g) ?? [];
-  /** @type {string[]} */
-  const merged = [];
-  for (const piece of raw) {
-    if (merged.length > 0 && !hasSpeech(piece)) merged[merged.length - 1] += piece;
-    else merged.push(piece);
-  }
-  return merged.length > 1 ? balanceScopes(merged) : null;
+  if (raw.length <= 1) return null;
+  const pieces = balanceScopes(raw);
+  return pieces.length > 1 ? pieces : null;
 }
 
 /**
@@ -630,15 +627,12 @@ export const V5_FREE_TAG = /^\[[a-z][a-z0-9 ,'-]*\]$/;
 export const isV5FreeTag = (tag) => tag.length <= 60 && V5_FREE_TAG.test(tag);
 
 /**
- * Split a full-control `say` line into its explicit voice tag and speech requests. The leading
- * `[tag]` must be one of the configured voice tags (the active engine's tag map); on
- * Irodori-TTS v5 it may also be a free-form English tag. The text is shaped and split like a
- * reply, with no tagger and no summary; v5 lines keep free-form English tags and scoped
- * `<name>` tags.
+ * Only a configured leading voice tag repeats for every request and selects a cue.
+ * Keep native tags in the text, even at the start, so a sound plays just once.
  *
  * @param {string} text
  * @param {import('./config.js').VoiceConfig} config
- * @returns {{ ok: true, requests: string[], tag: string | null, freeTag?: boolean } | { ok: false, error: string, fix: string }}
+ * @returns {{ ok: true, requests: string[], tag: string | null } | { ok: false, error: string, fix: string }}
  */
 export function sayLine(text, config) {
   text = text.trim();
@@ -651,8 +645,13 @@ export function sayLine(text, config) {
           (tag) => typeof mapping[tag] === 'string' && mapping[tag].trim()
         )
       : Object.keys(config.style?.tags ?? STYLE_DEFAULTS.tags);
-  const freeTag = lead !== null && !allowed.includes(lead);
-  if (freeTag && !(v5 && isV5FreeTag(lead))) {
+  const tag = lead && allowed.includes(lead) ? lead : null;
+  if (
+    lead &&
+    !tag &&
+    !(v5 && isV5FreeTag(lead)) &&
+    !(config.engine === 'drama' && DRAMA_TAGS.has(lead))
+  ) {
     return {
       ok: false,
       error: `unknown voice tag ${lead}`,
@@ -661,21 +660,21 @@ export function sayLine(text, config) {
         : 'omit the tag or configure a voice tag',
     };
   }
-  const body = lead ? text.slice(lead.length).trimStart() : text;
+  const body = tag ? text.slice(tag.length).trimStart() : text;
   const requests = scriptRequests(
     body,
     config.chunkChars,
-    lead !== null && scopedTags(config).has(lead),
+    tag !== null && scopedTags(config).has(tag),
     v5
   );
-  if (requests.length === 0) {
+  if (!requests.some(hasSpeech)) {
     return {
       ok: false,
       error: 'nothing to speak',
       fix: 'give a line, e.g. echan say "[囁き]こんにちは"',
     };
   }
-  return { ok: true, requests, tag: lead, ...(freeTag && { freeTag }) };
+  return { ok: true, requests, tag };
 }
 
 /**

@@ -501,16 +501,14 @@ const stripScriptTags = (text) => text.replace(SCOPED_TAG_RE, '').replace(/\[[^\
 const hasSpeech = (text) => /[\p{L}\p{N}]/u.test(stripScriptTags(text));
 
 /**
- * Joins a request that only carries tags (an event tag, or a closing scope left after a
- * sentence break) onto the request before it, so breaths and closing tags stay with their
- * sentence.
+ * Keep trailing events, closing tags and punctuation with the preceding sentence.
  * @param {string[]} requests
  */
 function mergeEventRequests(requests) {
   /** @type {string[]} */
   const out = [];
   for (const request of requests) {
-    if (out.length > 0 && !hasSpeech(request) && SCRIPT_TAG_RE.test(request)) {
+    if (out.length > 0 && !hasSpeech(request)) {
       out[out.length - 1] += request;
     } else {
       out.push(request);
@@ -530,7 +528,7 @@ export function balanceScopes(requests) {
   const open = [];
   /** @type {string[]} */
   const out = [];
-  for (const request of requests) {
+  for (const request of mergeEventRequests(requests)) {
     let body = open.map((name) => `<${name}>`).join('');
     let last = 0;
     for (const m of request.matchAll(SCOPED_TOKEN_RE)) {
@@ -578,7 +576,7 @@ export function scriptRequests(text, chunkChars, scoped, v5 = false) {
       : prose,
     chunkChars
   );
-  return v5 ? balanceScopes(mergeEventRequests(requests)) : requests;
+  return v5 ? balanceScopes(requests) : requests;
 }
 
 /**

@@ -1614,9 +1614,8 @@ describe('sayLine', () => {
     });
     expect(sayLine('[gentle, breathy]ねえ、聞こえてる？', v5)).toEqual({
       ok: true,
-      requests: ['ねえ、聞こえてる？'],
-      tag: '[gentle, breathy]',
-      freeTag: true,
+      requests: ['[gentle, breathy]ねえ、聞こえてる？'],
+      tag: null,
     });
     expect(
       sayLine('[囁き][gentle, intimate]こんばんは。[soft inhale]よく頑張ったね。', v5)
@@ -1630,6 +1629,31 @@ describe('sayLine', () => {
     });
     // Engines without v5 tags refuse an English leading tag.
     expect(sayLine('[gentle, breathy]ねえ。', config)).toMatchObject({ ok: false });
+  });
+
+  test('keeps a leading v5 sound at its original position across sentences', () => {
+    const v5 = { ...config, engine: /** @type {const} */ ('irodori'), model: 'irodori-tts-v5' };
+    expect(sayLine('[soft breathy giggle]<soft>ねえ？聞こえる？</soft>', v5)).toEqual({
+      ok: true,
+      tag: null,
+      requests: ['[soft breathy giggle]<soft>ねえ？</soft>', '<soft>聞こえる？</soft>'],
+    });
+    expect(sayLine('[gentle]', v5)).toMatchObject({ ok: false, error: 'nothing to speak' });
+  });
+
+  test('accepts native Drama tags at the start without repeating them as voice tags', () => {
+    expect(sayLine('[驚いて]本当に？[明るく]それは楽しみだね。', config)).toEqual({
+      ok: true,
+      tag: null,
+      requests: ['[驚いて]本当に？', '[明るく]それは楽しみだね。'],
+    });
+    expect(sayLine('[吐息]おはよう。またね。', config)).toMatchObject({
+      tag: null,
+      requests: ['[吐息]おはよう。', 'またね。'],
+    });
+    expect(
+      sayLine('[吐息]おはよう。', { ...config, engine: 'irodori', model: 'irodori-tts-v5' })
+    ).toMatchObject({ ok: false });
   });
 
   test('balances scoped tags per sentence and keeps trailing event tags with their sentence', () => {
