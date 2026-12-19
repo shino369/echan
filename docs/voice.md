@@ -725,14 +725,17 @@ node cli/echan.js control off                                   # back to automa
   no Jev/agent tagger and no summary. The tag must be a configured voice tag (`[囁き]`,
   `[優しく]`, `[甘えるように]`, …; the error lists them); without a tag the voice speaks plainly.
   On Irodori-TTS v5 the tag maps through `irodori.tagMap`, so `[囁き]` becomes a `<whisper>` scope
-  per sentence.
+  per sentence, including stops inside quotes. Manual lines keep countdowns and non-Japanese
+  sentences that automatic replies filter out. Markup cleanup and secret redaction still apply.
 - When a sentence's audio starts, its tagless text appears in the dialogue box and the tag's cue
   from `motions.json` `tags` plays (`[囁き]` → `whisper`). `--cue <name>` replaces that cue,
   `--cue none` plays none. The chat reply itself is the plain text without the tag.
-- `--wait` blocks until the line has finished playing (and fails if nothing was spoken), so a
-  script is simply: say one line with `--wait`, then the next. A new `say` interrupts the line
-  playing; `echan voice stop` stops it. `say` needs `control` and `voice` on, and starts the
-  daemon and engine itself when they are down. `echan off` also clears `control`.
+- `--wait` blocks until playback ends and fails on cancellation, no audio, or a player error.
+  Use it on each line to play a script in order. A new `say` interrupts the current line.
+  `echan voice stop` stops it. `say` needs `control` and `voice` on, and starts the
+  daemon and engine itself when they are down. With the avatar on, it waits up to five seconds
+  for the app before falling back to the player. Stopping playback also cancels queued lines.
+  `echan off` also clears `control`.
 
 ---
 

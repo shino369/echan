@@ -9,6 +9,7 @@ import {
   startDaemonServer,
 } from '../../src/daemon/daemon.js';
 import { spokenParts } from '../../src/voice/spoken.js';
+import { playerSink } from '../../src/daemon/sinks.js';
 import { pickTags } from '../../src/voice/tag.js';
 import { loadConfig } from '../../src/voice/config.js';
 import { daemonSocketPath } from '../../src/shared/paths.js';
@@ -991,6 +992,68 @@ describe('createDaemon', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  const manual = () => ({ voice: true, avatar: false, control: true });
+
+  it('reports no speech when the external player cannot start', async () => {
+    const { daemon } = setup({
+      loadSwitches: manual,
+      makeSink: () =>
+        playerSink({ leadMs: 0, player: [path.join(fresh(), 'missing')] }, { log: vi.fn() }),
+    });
+    open.push(daemon);
+    const answer = await daemon.say({ text: 'こんにちは。' });
+    expect(answer.ok && (await answer.done)).toEqual({ spoken: false });
+  });
+
+  it('waits for a starting avatar before choosing the audio destination', async () => {
+    const ensure = vi.fn(async () => true).mockResolvedValueOnce(false);
+    const makeSink = vi.fn(() => ({ play: vi.fn(), finish: async () => {}, stop: vi.fn() }));
+    const { daemon } = setup({
+      loadSwitches: () => ({ ...manual(), avatar: true }),
+      app: { ensure, send: vi.fn() },
+      makeSink,
+    });
+    open.push(daemon);
+    const answer = await daemon.say({ text: 'こんにちは。' });
+    expect(answer.ok && (await answer.done)).toEqual({ spoken: true });
+    expect(makeSink).toHaveBeenCalledWith(config, true);
+  });
+
+  it.each(['stop', 'close', 'control', 'voice'])(
+    'cancels pending say on %s during startup',
+    async (action) => {
+      const ready = Promise.withResolvers();
+      const flags = manual();
+      const { daemon, spoken } = setup({
+        loadSwitches: () => ({ ...flags }),
+        engineUp: () => ready.promise,
+      });
+      open.push(daemon);
+      const pending = daemon.say({ text: 'こんにちは。' });
+      await Promise.resolve();
+      if (action === 'stop') daemon.stop();
+      else if (action === 'close') daemon.close();
+      else if (action === 'control') flags.control = false;
+      else flags.voice = false;
+      ready.resolve(true);
+      expect(await pending).toMatchObject({ ok: false });
+      await flush(daemon);
+      expect(spoken).toEqual([]);
+    }
+  );
+
+  it('rejects say when the shared queue fills and accepts it again after draining', async () => {
+    const { daemon } = setup({ loadSwitches: manual });
+    open.push(daemon);
+    for (let i = 0; i < MAX_QUEUE; i++) daemon.event(stop('こんにちは。'));
+    expect(await daemon.say({ text: 'こんにちは。' })).toEqual({
+      ok: false,
+      error: 'daemon queue full',
+    });
+    await daemon.settled();
+    expect(await daemon.say({ text: 'こんにちは。' })).toMatchObject({ ok: true });
   });
 
   it('say speaks an explicit line with its tag and cue, and settles done when playback ends', async () => {

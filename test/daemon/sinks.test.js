@@ -68,6 +68,14 @@ describe('playerSink', () => {
     expect(spawn).not.toHaveBeenCalled();
   });
 
+  it('reports a nonzero player exit to the caller', async () => {
+    const { spawn, procs } = fakeSpawn();
+    const sink = playerSink({ leadMs: 0 }, { spawn, log: vi.fn() });
+    sink.play(pcm(10), 8000);
+    procs[0].emit('close', 1);
+    await expect(sink.finish()).rejects.toThrow(/player/);
+  });
+
   it('logs player errors', () => {
     const { spawn, procs } = fakeSpawn();
     const log = vi.fn();

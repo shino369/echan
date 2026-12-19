@@ -17,7 +17,7 @@ import { migrateLegacyConfigSafely } from '../shared/config.js';
 import { IRODORI_DEFAULTS, irodoriVersion, isPddModel, loadConfig } from './config.js';
 import { claimGeneration, isCurrentGeneration, stopRecorded } from './proc.js';
 import { needsSpoken, spokenParts } from './spoken.js';
-import { toSpeech } from './speech.js';
+import { scriptRequests } from './speech.js';
 import { pickTags, rulesTag } from './tag.js';
 import { engineErrorDetail, wavFile } from './voice.js';
 
@@ -611,13 +611,16 @@ export function sayLine(text, config) {
     };
   }
   const body = lead ? text.slice(lead.length).trim() : text.trim();
-  // Full control reads the whole line: the reply-length cap does not apply.
-  const requests = toSpeech(body, { ...config, maxChars: Infinity });
+  const requests = scriptRequests(
+    body,
+    config.chunkChars,
+    lead !== null && scopedTags(config).has(lead)
+  );
   if (requests.length === 0) {
     return {
       ok: false,
       error: 'nothing to speak',
-      fix: 'give a Japanese line, e.g. echan say "[囁き]こんにちは"',
+      fix: 'give a line, e.g. echan say "[囁き]こんにちは"',
     };
   }
   return { ok: true, requests, tag: lead };

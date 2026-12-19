@@ -1421,6 +1421,30 @@ describe('sayLine', () => {
     expect(sayLine('[ねむい]ねえ。', noStyle)).toMatchObject({ ok: false });
   });
 
+  test('keeps countdowns and mixed language lines in a script', () => {
+    expect(sayLine('始めるよ。3、2、1。Go! おやすみ。', config)).toMatchObject({
+      requests: ['始めるよ。', '3、2、1。', 'Go!', 'おやすみ。'],
+    });
+    expect(sayLine('3、2、1。', config)).toMatchObject({ requests: ['3、2、1。'] });
+  });
+
+  test.each(['3. 2. 1.', '3.\n2.\n1.'])('preserves dotted counts in %j', (text) => {
+    expect(sayLine(text, config)).toMatchObject({ requests: ['3.', '2.', '1.'] });
+  });
+
+  test('reapplies v5 scopes inside quotes and after unspaced ASCII stops', () => {
+    /** @type {typeof config} */
+    const v5 = { ...config, engine: 'irodori', model: 'irodori-tts-v5' };
+    const line = sayLine('[囁き]「こんにちは。ねえ?まだ起きてる!?」', v5);
+    expect(line.ok).toBe(true);
+    if (!line.ok) return;
+    expect(line.requests.map((s) => formatIrodoriInput(line.tag + s, v5.irodori, 5))).toEqual([
+      '<whisper>「こんにちは。</whisper>',
+      '<whisper>ねえ?</whisper>',
+      '<whisper>まだ起きてる!?</whisper>」',
+    ]);
+  });
+
   test('should speak the whole line past the reply-length cap', () => {
     const long = 'おじさん、だいすきだよ。'.repeat(60);
     expect(long.length).toBeGreaterThan(config.maxChars);

@@ -167,15 +167,24 @@ export function playerSink(config, { spawn = nodeSpawn, log }) {
   let child = null;
   /** @type {Promise<void>} */
   let closed = Promise.resolve();
+  /** @type {Error | undefined} */
+  let failure;
   let stopped = false;
   const playback = lazyPlayer((rate) => {
     const [cmd, args] = playerArgs(config.player ?? null, rate);
     const proc = spawn(cmd, args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
     child = proc;
-    proc.on('error', (error) => log(`player: ${error.message}`));
-    proc.stdin?.on('error', (error) => log(`player input: ${error.message}`));
+    proc.on('error', (error) => {
+      failure ??= error;
+      log(`player: ${error.message}`);
+    });
+    proc.stdin?.on('error', (error) => {
+      failure ??= error;
+      log(`player input: ${error.message}`);
+    });
     closed = new Promise((resolve) => {
-      proc.once('close', () => {
+      proc.once('close', (code, signal) => {
+        if (code !== 0) failure ??= new Error(`player exited with ${signal ?? code}`);
         playback.stop();
         resolve();
       });
@@ -192,6 +201,7 @@ export function playerSink(config, { spawn = nodeSpawn, log }) {
       playback.finish();
       child?.stdin?.end();
       await closed;
+      if (!stopped && failure) throw failure;
     },
     stop: () => {
       stopped = true;

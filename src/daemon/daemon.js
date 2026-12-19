@@ -66,6 +66,8 @@ export function createDaemon(deps) {
   /** @type {Promise<void>} */
   let queue = Promise.resolve();
   let queued = 0;
+  // stop() must also invalidate lines queued before a runner exists.
+  let sayGeneration = 0;
   let queuedApprovals = 0;
   /** @type {(() => void) | undefined} */
   let interruptReply;
@@ -143,8 +145,24 @@ export function createDaemon(deps) {
       isAlive: ctx.isAlive,
       log,
     });
-    if (ctx.isAlive()) await sink.finish();
-    return played;
+    if (!ctx.isAlive()) return false;
+    try {
+      await sink.finish();
+    } catch (error) {
+      log(`playback: ${error instanceof Error ? error.message : error}`);
+      return false;
+    }
+    return ctx.isAlive() && played;
+  }
+
+  /** @param {() => boolean} isAlive */
+  async function waitForAvatar(isAlive) {
+    const deadline = Date.now() + AVATAR_WAIT_MS;
+    while (isAlive() && Date.now() < deadline) {
+      if (await deps.app.ensure()) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
   }
 
   /** @param {Extract<Task, {kind:'approval'}>} task @param {RunContext} ctx */
@@ -152,14 +170,7 @@ export function createDaemon(deps) {
     // Wait inside the cancellable job so the event queue can still accept newer replies.
     let toApp = false;
     if (switches.avatar) {
-      const deadline = Date.now() + AVATAR_WAIT_MS;
-      while (ctx.isAlive() && Date.now() < deadline) {
-        if (await deps.app.ensure()) {
-          toApp = true;
-          break;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 100));
-      }
+      toApp = await waitForAvatar(ctx.isAlive);
       if (!ctx.isAlive()) return;
       if (toApp) void deps.app.send({ hook: 'approval' });
     }
@@ -490,6 +501,7 @@ export function createDaemon(deps) {
           fix: 'check the "tts" settings in config.json, then: echan voice status',
         });
       }
+      if (queued >= MAX_QUEUE) return Promise.resolve({ ok: false, error: 'daemon queue full' });
       const parsed = sayLine(body.text, config);
       if (!parsed.ok) return Promise.resolve(parsed);
       const cue = /** @type {string | null | undefined} */ (body.cue);
@@ -499,6 +511,12 @@ export function createDaemon(deps) {
         harness: 'say',
         ...(cue !== undefined && { cue }),
       };
+      const generation = sayGeneration;
+      const activeSwitches = () => {
+        if (generation !== sayGeneration) return null;
+        const current = deps.loadSwitches();
+        return current.control && current.voice ? current : null;
+      };
       armIdle();
       queued++;
       return new Promise((resolve) => {
@@ -506,11 +524,20 @@ export function createDaemon(deps) {
         const answer = (value) => resolve(value);
         queue = queue
           .then(async () => {
-            if (!(await upOrStart(config.port))) {
+            const cancelled = () => answer({ ok: false, error: 'say cancelled' });
+            if (!activeSwitches()) return cancelled();
+            const up = await upOrStart(config.port);
+            const enabled = activeSwitches();
+            if (!enabled) return cancelled();
+            if (!up) {
               answer({ ok: false, error: 'engine down', fix: 'echan voice on' });
               return;
             }
-            const toApp = switches.avatar ? await deps.app.ensure() : false;
+            const ready =
+              enabled.avatar && (await waitForAvatar(() => activeSwitches()?.avatar === true));
+            const current = activeSwitches();
+            if (!current) return cancelled();
+            const toApp = ready && current.avatar;
             log('say: speaking');
             const done = runner.start({ kind: 'speak', job, config, toApp });
             answer({ ok: true, done: done.then((played) => ({ spoken: played === true })) });
@@ -527,6 +554,7 @@ export function createDaemon(deps) {
     /** Waits until every queued event is handled (tests and shutdown). */
     settled: () => queue,
     stop() {
+      sayGeneration++;
       for (const cancel of waiting) cancel();
       runner.cancel();
       return { ok: true };
@@ -535,6 +563,7 @@ export function createDaemon(deps) {
       return { ok: true, pid: process.pid, speaking: runner.busy, switches: deps.loadSwitches() };
     },
     close() {
+      sayGeneration++;
       clearTimeout(idleTimer);
       for (const cancel of waiting) cancel();
       runner.cancel();

@@ -211,10 +211,10 @@ export function stripPaths(text) {
  * markdown symbols, pictographs, and secrets.
  *
  * @param {string} text
- * @param {{ clean?: boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`
+ * @param {{ clean?: boolean, keepNumbers?: boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`
  * @returns {string}
  */
-function stripMarkup(text, { clean = false } = {}) {
+function stripMarkup(text, { clean = false, keepNumbers = false } = {}) {
   const kept = [];
   let fence = null;
   let table = false;
@@ -279,7 +279,8 @@ function stripMarkup(text, { clean = false } = {}) {
   return (
     withoutPaths
       .replace(/\b[\w-]+\.[a-z]{1,5}:\d+\b/gi, ' ')
-      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)/gm, '')
+      // A manual countdown like "3. 2. 1." looks like an ordered list.
+      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|(\d+[.)]\s+))/gm, keepNumbers ? '$1' : '')
       .replace(/(\*\*|~~|\*)(?=\S)([^\n]*?\S)\1/g, '$2')
       .replace(new RegExp(`(?:${PICTOGRAPHS.source})+[ \\t]+`, 'gu'), '\n')
       // A heart ends the persona's sentence: "終わったよ♡手で" would run together once it is dropped.
@@ -443,6 +444,22 @@ export function splitRequests(text, chunkChars) {
     }
     return out.map((s) => s.trim()).filter(Boolean);
   });
+}
+
+/**
+ * A script is explicitly requested, so keep numbers and non-Japanese lines and apply no
+ * reply-length limit. Still redact and shape the text before sending it to the engine.
+ * For v5 scopes every stop ends the effect, even inside quotes or without a space.
+ * @param {string} text
+ * @param {number} chunkChars
+ * @param {boolean} scoped
+ */
+export function scriptRequests(text, chunkChars, scoped) {
+  const prose = stripMarkup(text, { keepNumbers: true });
+  return splitRequests(
+    scoped ? prose.replace(/[。！？!?]+[」』）)】］\]]*/gu, '$&\n') : prose,
+    chunkChars
+  );
 }
 
 /**

@@ -391,6 +391,22 @@ test('full control: hooks stay silent, and /v1/say speaks the tagged line with i
   await expect.poll(bubbleText, { timeout: 5000 }).toBe('しーっ、お耳を貸してね。');
   await expect.poll(async () => (await state()).speaking, { timeout: 5000 }).toBe(false);
 
+  const start = asked.length;
+  const waited = await request({
+    socketPath: ctx.daemonSock,
+    token: ctx.token,
+    method: 'POST',
+    path: '/v1/say',
+    json: { text: '[囁き]「ねえ?聞いてね。」3、2、1。', wait: true },
+    timeoutMs: 15000,
+  });
+  expect(waited.json).toEqual({ ok: true, spoken: true });
+  expect(asked.slice(start)).toEqual([
+    '<whisper>「ねえ?</whisper>',
+    '<whisper>聞いてね。</whisper>」',
+    '<whisper>3、2、1。</whisper>',
+  ]);
+
   setSwitches({ voice: true, avatar: true, bubble: true });
 });
 
