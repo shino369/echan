@@ -48,7 +48,8 @@ const SCOPED_TOKEN_RE = new RegExp(`</?(${SCOPED_NAMES})>`, 'g');
 const EMPTY_SCOPE_RE = new RegExp(`<(${SCOPED_NAMES})>\\s*</\\1>`, 'g');
 const HTML_BLOCK = /<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
 const SCRIPT_HTML_BLOCK = new RegExp(`(?!<(?:${SCOPED_NAMES})>)${HTML_BLOCK.source}`, 'gi');
-const TAG_RUN = /(?:(?:\[[^\]\n]*\]|<[^>\n]*>)[ \t「『（(…]*)+/g;
+// Include opening punctuation up to the first spoken letter or number.
+const TAG_RUN = /(?:(?:\[[^\]\n]*\]|<[^>\n]*>)[^\p{L}\p{N}[<]*)+/gu;
 const SCRIPT_TAG_RE = new RegExp(`\\[[^\\]\\n]*\\]|</?(?:${SCOPED_NAMES})>`);
 
 /**
@@ -480,7 +481,8 @@ export function splitRequests(text, chunkChars, protectTags = true) {
           i === 0 &&
           last >= 0 &&
           out[last].endsWith('、') &&
-          out[last].length + part.length <= chunkChars
+          (out[last].length + part.length <= chunkChars ||
+            (protectTags && SCRIPT_TAG_RE.test(out[last]) && !hasSpeech(out[last])))
         ) {
           out[last] += part;
         } else {

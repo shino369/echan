@@ -371,6 +371,14 @@ describe('splitRequests', () => {
     expect(splitRequests('[pause]𠮟るよ。', 8)).toEqual(['[pause]𠮟', 'るよ。']);
   });
 
+  test.each(['【こんにちは】', '“こんにちは”', '、こんにちは。'])(
+    'keeps tags with the next words when only punctuation fits before %s',
+    (text) => {
+      const line = '[calm, reflective narration][soft breathy giggle]' + text;
+      expect(scriptRequests('ねえ。' + line, 50, true, true)).toEqual(['ねえ。', line]);
+    }
+  );
+
   test('balances literal scopes at stops inside quotes without a mapped voice tag', () => {
     expect(scriptRequests('<soft>「本当？好き?本当に？」</soft>', 50, false, true)).toEqual([
       '<soft>「本当？</soft>',
