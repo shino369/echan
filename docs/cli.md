@@ -64,7 +64,7 @@ Setup
   setup [--voice-config <kyoten-voice config.json>]
                                   Record this clone, check what each mode needs (with Fix lines)
   install [--harness claude,codex,agy,dsh] [--scope global|project] [--project <dir>] [--yes]
-                                  Add the echan hook and skill to each CLI (asks for the scope;
+                                  Add the echan hook and skills to each CLI (asks for the scope;
                                   every changed file is backed up first). In a kyoten workspace it
                                   warns first: use the kyoten plugin there (--yes installs anyway)
                                   Global scope detects an existing DSH home. In kyoten or before

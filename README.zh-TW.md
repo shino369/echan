@@ -45,7 +45,7 @@ node cli/echan.js fetch          # E-chan v2.3 model (verified against assets.js
 node cli/echan.js voice install  # speech.cpp engine via its official installer (skip if installed)
 node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
 node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
-node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
+node cli/echan.js install        # hooks and skills for Claude Code, Codex, agy
 ```
 
 `fetch` 會下載指定版本的 E-chan 模型發布資產（`model-v2.3`），並依 [assets.json](assets.json) 驗證其位元組大小與 SHA-256 雜湊值。此模型僅供個人非商業本機使用，詳見 [LICENSE](LICENSE)。
@@ -98,7 +98,7 @@ Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon�
 
 ### 完全控制模式
 
-遇到自動標籤不適合的腳本（輕聲 ASMR、朗讀等）時，可以暫停 hook，逐行自行控制：`echan control on` 會讓常駐程式忽略回覆、進度與桌面角色的 hook 事件，`echan say "[囁き]しーっ……" --wait` 會依原樣以開頭的語音標籤朗讀該行（不做標籤判斷，也不摘要）。去掉標籤的文字會顯示在對話框，並隨語音播放該標籤的動作提示；`--cue <name>` 可覆寫動作提示。執行 `echan control off`（或 `echan off`）即可恢復自動模式。詳見 [docs/voice.md](docs/voice.md)。
+遇到自動標籤不適合的腳本（輕聲 ASMR、朗讀等）時，可以暫停 hook，逐行自行控制：`echan control on` 會讓常駐程式忽略回覆、進度與桌面角色的 hook 事件，`echan say "[囁き]しーっ……" --wait` 會依原樣以開頭的語音標籤朗讀該行（不做標籤判斷，也不摘要）。去掉標籤的文字會顯示在對話框，並隨語音播放該標籤的動作提示；`--cue <name>` 可覆寫動作提示。執行 `echan control off`（或 `echan off`）即可恢復自動模式。逐行進行腳本的流程請見 [asmr 技能](skills/asmr/SKILL.md)，詳見 [docs/voice.md](docs/voice.md)。
 
 ### 更新後啟用核准通知的步驟
 
@@ -141,7 +141,7 @@ node cli/echan.js state outfit=pop arms=up    # persistent props
 node cli/echan.js params ParamAngleX=15 --fade 0.3 --hold 3
 ```
 
-執行 `node cli/echan.js help` 可列出所有指令；[skills/echan/SKILL.md](skills/echan/SKILL.md) 是提供給代理程式的動作提示、狀態與直接控制指南，[docs/avatar.md](docs/avatar.md) 則記錄了通訊協定。結束代碼（exit code）如下：`0` 表示完成、`1` 表示拒絕或失敗（會附帶列出有效值的 `Fix:` 行）、`2` 表示用法錯誤、`3` 表示應用程式未執行。
+執行 `node cli/echan.js help` 可列出所有指令；[skills/echan/SKILL.md](skills/echan/SKILL.md) 是提供給代理程式的動作提示、狀態與直接控制指南，[skills/asmr/SKILL.md](skills/asmr/SKILL.md) 說明逐行的 ASMR 與朗讀腳本流程，[docs/avatar.md](docs/avatar.md) 則記錄了通訊協定。結束代碼（exit code）如下：`0` 表示完成、`1` 表示拒絕或失敗（會附帶列出有效值的 `Fix:` 行）、`2` 表示用法錯誤、`3` 表示應用程式未執行。
 
 動作提示、視線方向、狀態、語音標籤與 hook 對應關係都定義在 [motions.json](motions.json) 中。代理程式透過 `{"op":"define",…,"save":true}` 自訂的動作提示，會儲存於資料目錄中的 `motions.user.json`。
 
@@ -168,7 +168,7 @@ node cli/echan.js uninstall --scope global
 
 `install` 在修改任何檔案前都會先建立備份（`<file>.echan-backup-<time>`），遇到無效的 JSON 檔案會保持原樣不修改，而 `uninstall` 只會移除 echan 自己的設定項目與技能複本。
 
-安裝的 hook 會從 clone 執行 `hooks/echan/hook.js`，因此在 clone 中執行 `git pull` 與 `pnpm install` 即可更新。技能是複本，其中的指令範例會改寫為 `node "<clone>/cli/echan.js"`；若要更新請再次執行 `install`。
+安裝的 hook 會從 clone 執行 `hooks/echan/hook.js`，因此在 clone 中執行 `git pull` 與 `pnpm install` 即可更新。技能（`echan` 與 `asmr`）是複本，其中的指令範例會改寫為 `node "<clone>/cli/echan.js"`；若要更新請再次執行 `install`。
 
 在 [kyoten](https://github.com/shino369/kyoten) 工作區（含有 `.kyoten/` 資料夾的目錄）中，請改以 kyoten 外掛的方式加入 echan（見下節）。安裝 shell hook 時，`install` 會先顯示警告，僅在確認或加上 `--yes` 時才會安裝於該處。
 
@@ -177,7 +177,7 @@ node cli/echan.js uninstall --scope global
 ## kyoten hook 與技能
 
 ```bash
-pnpm plugin add --url shino369/echan --hook echan --skill echan   # or --dir <echan>
+pnpm plugin add --url shino369/echan --hook echan --skill echan asmr   # or --dir <echan>
 pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
 pnpm plugin run echan fetch                 # the E-chan model (verified against assets.json)
 pnpm plugin run echan voice on              # and/or avatar on
@@ -187,9 +187,9 @@ pnpm plugin run echan voice on              # and/or avatar on
 
 kyoten 會原樣轉送 DSH 橋接程式提供的欄位。若要使用目前工作階段中選取的模型產生摘要，請安裝上述原生外掛。如果舊版橋接程式傳送回覆文字時未附上 `dsh_model`，也可以在 **Summary settings… → DSH → DSH profile** 指定現有的設定檔（例如 `web`）。此時會使用該設定檔儲存的預設模型。若兩者皆未設定，E-chan 會使用回覆開頭的幾句話。
 
-此 hook 採靜默且失敗開放（fail-open）設計，約在 60 ms 內就會返回。技能則會教導代理程式如何透過 `pnpm plugin run echan <command>` 執行桌面角色指令。
+此 hook 採靜默且失敗開放（fail-open）設計，約在 60 ms 內就會返回。技能則會教導代理程式如何透過 `pnpm plugin run echan <command>` 執行桌面角色指令與 ASMR 腳本流程。
 
-外掛只會複製 hook 與技能；應用程式、daemon 與語音引擎都從 clone 執行。要更新時，請在 clone 中執行 `git pull` 與 `pnpm install`。若也要更新複製的檔案，請先執行 `pnpm plugin remove --hook echan --skill echan`，再重新執行 `plugin add` 那一行。
+外掛只會複製 hook 與技能（`echan` 與 `asmr`）；應用程式、daemon 與語音引擎都從 clone 執行。要更新時，請在 clone 中執行 `git pull` 與 `pnpm install`。若也要更新複製的檔案，請先執行 `pnpm plugin remove --hook echan --skill echan asmr`，再重新執行 `plugin add` 那一行。
 
 ## Windows 注意事項
 

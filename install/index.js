@@ -1,6 +1,6 @@
-// `echan install` / `echan uninstall`: writes or removes echan's hook entries and skill copy for
-// each chosen CLI at one scope. Every file it changes is backed up first (`<file>.echan-backup-
-// <time>`); a file that is not valid JSON is left alone and reported.
+// `echan install` / `echan uninstall`: writes or removes echan's hook entries and skill copies
+// for each chosen CLI at one scope. Every file it changes is backed up first (`<file>.echan-
+// backup-<time>`); a file that is not valid JSON is left alone and reported.
 import {
   cpSync,
   existsSync,
@@ -17,6 +17,9 @@ import { target } from './targets.js';
 
 /** The file inside a skill folder that says echan put it there. */
 export const SKILL_MARK = '.echan-install';
+
+/** The skills a clone ships (skills/<name>/SKILL.md), installed together by `echan install`. */
+export const SKILLS = /** @type {const} */ (['echan', 'asmr']);
 
 /**
  * @typedef {import('./targets.js').Harness} Harness
@@ -102,19 +105,28 @@ export function rewriteSkill(text, clone) {
 }
 
 /**
- * Copies skills/echan into [dir], unless a folder that echan did not make is already there.
- * @param {string} clone @param {string} dir @returns {string} what happened
+ * Copies every shipped skill into [root]/<name>, unless a folder that echan did not make is
+ * already there.
+ * @param {string} clone @param {string} root @returns {string} what happened
  */
-function copySkill(clone, dir) {
-  if (existsSync(dir) && !existsSync(path.join(dir, SKILL_MARK))) {
-    return `kept ${dir} (not made by echan)`;
+function copySkills(clone, root) {
+  const copied = [];
+  const kept = [];
+  for (const name of SKILLS) {
+    const dir = path.join(root, name);
+    if (existsSync(dir) && !existsSync(path.join(dir, SKILL_MARK))) {
+      kept.push(`kept ${dir} (not made by echan)`);
+      continue;
+    }
+    rmSync(dir, { recursive: true, force: true });
+    cpSync(path.join(clone, 'skills', name), dir, { recursive: true });
+    const skillFile = path.join(dir, 'SKILL.md');
+    writeFileSync(skillFile, rewriteSkill(readFileSync(skillFile, 'utf8'), clone));
+    writeFileSync(path.join(dir, SKILL_MARK), JSON.stringify({ clone }) + '\n');
+    copied.push(dir);
   }
-  rmSync(dir, { recursive: true, force: true });
-  cpSync(path.join(clone, 'skills', 'echan'), dir, { recursive: true });
-  const skillFile = path.join(dir, 'SKILL.md');
-  writeFileSync(skillFile, rewriteSkill(readFileSync(skillFile, 'utf8'), clone));
-  writeFileSync(path.join(dir, SKILL_MARK), JSON.stringify({ clone }) + '\n');
-  return `copied to ${dir}`;
+  if (kept.length === 0) return `copied to ${copied.join(', ')}`;
+  return [...kept, ...(copied.length > 0 ? [`copied to ${copied.join(', ')}`] : [])].join('; ');
 }
 
 /** @param {Options} options @returns {Result[]} */
@@ -138,28 +150,52 @@ export function install({ clone, harnesses, scope, project, home, env, now = () 
       harness,
       hooksFile: t.hooksFile,
       ...save(t.hooksFile, current.json, next, now()),
-      skill: copySkill(clone, t.skillDir),
+      skill: copySkills(clone, t.skillsDir),
       ...(t.note && { note: t.note }),
     };
   });
 }
 
 /**
- * Harnesses whose hooks still run echan and share this skill folder (Codex and agy share
+ * Harnesses whose hooks still run echan and share this skills folder (Codex and agy share
  * `<project>/.agents/skills`).
- * @param {string} skillDir @param {Options['scope']} scope
+ * @param {string} skillsDir @param {Options['scope']} scope
  * @param {Parameters<typeof target>[2]} where
  */
-function skillUsers(skillDir, scope, where) {
+function skillUsers(skillsDir, scope, where) {
   return /** @type {const} */ (['claude', 'codex', 'agy']).filter((harness) => {
     const t = target(harness, scope, where);
-    if ('refused' in t || t.format === 'dsh' || t.skillDir !== skillDir || !existsSync(t.hooksFile))
+    if (
+      'refused' in t ||
+      t.format === 'dsh' ||
+      t.skillsDir !== skillsDir ||
+      !existsSync(t.hooksFile)
+    )
       return false;
     const current = readConfig(t.hooksFile);
     return (
       current.ok && (t.format === 'agy' ? withoutAgy : withoutClaude)(current.json).removed > 0
     );
   });
+}
+
+/**
+ * Removes echan's own skill copies under [skillDir], unless another harness still uses them.
+ * @param {string} skillDir @param {Options['scope']} scope
+ * @param {Parameters<typeof target>[2]} where
+ * @returns {string | undefined} what happened, or undefined when echan has no copy there
+ */
+function removeSkills(skillDir, scope, where) {
+  const dirs = SKILLS.map((name) => path.join(skillDir, name)).filter((dir) =>
+    existsSync(path.join(dir, SKILL_MARK))
+  );
+  if (dirs.length === 0) return undefined;
+  const users = skillUsers(skillDir, scope, where);
+  if (users.length > 0) {
+    return dirs.map((dir) => `kept ${dir} (still used by ${users.join(', ')})`).join('; ');
+  }
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  return `removed ${dirs.join(', ')}`;
 }
 
 /** @param {Omit<Options, 'clone'>} options @returns {Result[]} */
@@ -176,15 +212,8 @@ export function uninstall({ harnesses, scope, project, home, env, now = () => ne
       const { config, removed } = (t.format === 'agy' ? withoutAgy : withoutClaude)(current.json);
       if (removed > 0) Object.assign(result, save(t.hooksFile, current.json, config, now()));
     }
-    if (existsSync(path.join(t.skillDir, SKILL_MARK))) {
-      const users = skillUsers(t.skillDir, scope, { project, home, env });
-      if (users.length > 0) {
-        result.skill = `kept ${t.skillDir} (still used by ${users.join(', ')})`;
-      } else {
-        rmSync(t.skillDir, { recursive: true, force: true });
-        result.skill = `removed ${t.skillDir}`;
-      }
-    }
+    const skill = removeSkills(t.skillsDir, scope, { project, home, env });
+    if (skill !== undefined) result.skill = skill;
     return result;
   });
 }

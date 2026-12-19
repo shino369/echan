@@ -16,7 +16,7 @@ export function dshHome(home, env) {
  * @typedef {{
  *   format: 'claude' | 'agy',
  *   hooksFile: string,
- *   skillDir: string,
+ *   skillsDir: string,
  *   events: { stop: string, post_tool: string, pre_tool: string, prompt: string, approval?: string },
  *   note?: string,
  * }} Target
@@ -49,14 +49,14 @@ export function target(harness, scope, { project, home = os.homedir(), env = pro
       ? {
           format: 'claude',
           hooksFile: path.join(home, '.claude', 'settings.json'),
-          skillDir: path.join(home, '.claude', 'skills', 'echan'),
+          skillsDir: path.join(home, '.claude', 'skills'),
           events: claudeEvents,
         }
       : {
           // The clone path is machine-specific, so the shared settings.json stays untouched.
           format: 'claude',
           hooksFile: path.join(project, '.claude', 'settings.local.json'),
-          skillDir: path.join(project, '.claude', 'skills', 'echan'),
+          skillsDir: path.join(project, '.claude', 'skills'),
           events: claudeEvents,
         };
   }
@@ -67,14 +67,14 @@ export function target(harness, scope, { project, home = os.homedir(), env = pro
       ? {
           format: 'claude',
           hooksFile: path.join(codexHome, 'hooks.json'),
-          skillDir: path.join(codexHome, 'skills', 'echan'),
+          skillsDir: path.join(codexHome, 'skills'),
           events: codexEvents,
           note,
         }
       : {
           format: 'claude',
           hooksFile: path.join(project, '.codex', 'hooks.json'),
-          skillDir: path.join(project, '.agents', 'skills', 'echan'),
+          skillsDir: path.join(project, '.agents', 'skills'),
           events: codexEvents,
           note: `${note} The project must be trusted too.`,
         };
@@ -89,7 +89,7 @@ export function target(harness, scope, { project, home = os.homedir(), env = pro
     return {
       format: 'agy',
       hooksFile: path.join(project, '.agents', 'hooks.json'),
-      skillDir: path.join(project, '.agents', 'skills', 'echan'),
+      skillsDir: path.join(project, '.agents', 'skills'),
       events: {
         stop: 'Stop',
         post_tool: 'PostInvocation',

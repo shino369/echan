@@ -57,7 +57,9 @@ easeInOut step. `define … save` makes a pose one cue name for later turns.
 ## Full control mode (ASMR, readings, manual lines)
 
 When you want exact control of voice, bubble, and cue line by line (the automatic tagger suits
-daily work, not whispered scripts), pause the hooks and drive each line yourself:
+daily work, not whispered scripts), pause the hooks and drive each line yourself. For a whole
+whispered or reading script — one `say --wait` line per turn, with the tagless line as the chat
+reply — follow the `asmr` skill. The raw commands:
 
 ```bash
 pnpm plugin run echan control on                                  # hooks go silent

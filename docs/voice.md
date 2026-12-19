@@ -737,6 +737,10 @@ node cli/echan.js control off                                   # back to automa
   for the app before falling back to the player. Stopping playback also cancels queued lines.
   `echan off` also clears `control`.
 
+The [`asmr` skill](../skills/asmr/SKILL.md) walks an agent through a whole script session with
+these commands: the tag rules, the `say --wait` loop, cue overrides, and turning control off at
+the end.
+
 ---
 
 ## 8. Troubleshooting

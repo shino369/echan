@@ -62,7 +62,7 @@ node cli/echan.js fetch          # E-chan v2.3 model (verified against assets.js
 node cli/echan.js voice install  # speech.cpp engine via its official installer (skip if installed)
 node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
 node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
-node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
+node cli/echan.js install        # hooks and skills for Claude Code, Codex, agy
 ```
 
 `fetch` downloads the pinned E-chan model release asset (`model-v2.3`) and verifies its byte size
@@ -153,12 +153,13 @@ hooks and drive each line yourself: `echan control on` makes the daemon ignore r
 and avatar hook events, and `echan say "[囁き]しーっ……" --wait` speaks the line as written with its
 leading voice tag (no tagger, no summary). Its tagless text appears in the dialogue box and the
 tag's cue plays with the audio; `--cue <name>` overrides the cue. `echan control off` (or
-`echan off`) resumes automatic mode. Details: [docs/voice.md](docs/voice.md#full-control-mode-asmr-readings-manual-lines).
+`echan off`) resumes automatic mode. The [asmr skill](skills/asmr/SKILL.md) walks an agent through
+a whole script session; details: [docs/voice.md](docs/voice.md#full-control-mode-asmr-readings-manual-lines).
 
 ### Upgrading to approval notifications
 
 1. For standalone hooks, repeat your original `node cli/echan.js install` command with the same
-   scope and harnesses. For kyoten, update kyoten first, then refresh the copied hook and skill
+   scope and harnesses. For kyoten, update kyoten first, then refresh the copied hook and skills
    as described below. Trust the new Codex hook with `/hooks` and restart DSH if you use it.
 2. In the updated echan clone, run `node cli/echan.js daemon stop`. The next event starts the new daemon.
 3. If the avatar is running, run `node cli/echan.js avatar off`, wait for it to quit, then run
@@ -207,8 +208,9 @@ node cli/echan.js params ParamAngleX=15 --fade 0.3 --hold 3
 ```
 
 `node cli/echan.js help` lists every command; [skills/echan/SKILL.md](skills/echan/SKILL.md) is the
-agents' guide to cues, states, and direct controls, and [docs/avatar.md](docs/avatar.md) documents
-the protocol. Exit codes: `0` done, `1` refused or failed (with a `Fix:` line naming valid values),
+agents' guide to cues, states, and direct controls, [skills/asmr/SKILL.md](skills/asmr/SKILL.md)
+covers line-by-line ASMR and reading sessions, and [docs/avatar.md](docs/avatar.md) documents the
+protocol. Exit codes: `0` done, `1` refused or failed (with a `Fix:` line naming valid values),
 `2` usage error, `3` app not running.
 
 Cues, looks, states, voice-tag, and hook mappings are defined in [motions.json](motions.json). Cues
@@ -241,11 +243,11 @@ plugin for all profiles. No Claude hooks or custom build are needed. Run
 `node cli/echan.js uninstall --harness dsh --scope global` to remove it.
 
 Every file `install` edits is backed up first (`<file>.echan-backup-<time>`), invalid JSON is left
-untouched, and `uninstall` removes only echan's own entries and skill copy.
+untouched, and `uninstall` removes only echan's own entries and skill copies.
 
 The installed hooks run `hooks/echan/hook.js` from the clone, so `git pull` and `pnpm install` in
-the clone update them. The skill is a copy with its command examples rewritten to
-`node "<clone>/cli/echan.js"`: run `install` again to refresh it.
+the clone update them. The skills are copies with their command examples rewritten to
+`node "<clone>/cli/echan.js"`: run `install` again to refresh them.
 
 In a [kyoten](https://github.com/shino369/kyoten) workspace (a folder with `.kyoten/`), add echan
 as a kyoten plugin instead (below):
@@ -259,7 +261,7 @@ clone's), the `cue`, `state`, `text`, and `params` commands, and `cues` and `rig
 ## kyoten hook and skill
 
 ```bash
-pnpm plugin add --url shino369/echan --hook echan --skill echan   # or --dir <echan>
+pnpm plugin add --url shino369/echan --hook echan --skill echan asmr   # or --dir <echan>
 pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
 pnpm plugin run echan fetch                 # the E-chan model (verified against assets.json)
 pnpm plugin run echan voice on              # and/or avatar on
@@ -279,12 +281,12 @@ current session, install the native plugin above. If an older bridge sends reply
 such as `web`. This uses the profile's saved default. Without either, E-chan uses the opening
 sentences.
 
-The hook is silent and fail-open, and returns in about 60 ms. The skill teaches agents the avatar
-commands, run as `pnpm plugin run echan <command>`.
+The hook is silent and fail-open, and returns in about 60 ms. The skills teach agents the avatar
+commands and the ASMR script flow, run as `pnpm plugin run echan <command>`.
 
-The plugin copies only the hook and the skill; the app, the daemon, and the voice engine run from
+The plugin copies only the hook and the skills; the app, the daemon, and the voice engine run from
 the clone. To update, run `git pull` and `pnpm install` in the clone. To refresh the copies too, run
-`pnpm plugin remove --hook echan --skill echan`, then the `plugin add` line again.
+`pnpm plugin remove --hook echan --skill echan asmr`, then the `plugin add` line again.
 
 ## Windows notes
 

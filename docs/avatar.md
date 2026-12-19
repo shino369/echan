@@ -4,7 +4,8 @@ The Electron app that shows E-chan: a frameless, transparent, always-on-top Live
 agents drive through a control protocol, at a cue level (one word from the motion set, for small
 models) or a direct level (any rig parameter). How the app fits with the hook, the daemon, and the
 voice engine is in [design.md](design.md); how to use and control her is in the
-[README](../README.md) and [skills/echan/SKILL.md](../skills/echan/SKILL.md). This page is the
+[README](../README.md), [skills/echan/SKILL.md](../skills/echan/SKILL.md) (avatar control), and
+[skills/asmr/SKILL.md](../skills/asmr/SKILL.md) (ASMR and reading scripts). This page is the
 reference for the rig, the app's internals, and the protocol.
 
 ## 1. The rig (E-chan v2.3)

@@ -45,7 +45,7 @@ node cli/echan.js fetch          # E-chan v2.3 model (verified against assets.js
 node cli/echan.js voice install  # speech.cpp engine via its official installer (skip if installed)
 node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
 node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
-node cli/echan.js install        # hooks and skill for Claude Code, Codex, agy
+node cli/echan.js install        # hooks and skills for Claude Code, Codex, agy
 ```
 
 `fetch` はバージョン固定のエーちゃんモデルリリースアセット（`model-v2.3`）をダウンロードし、[assets.json](assets.json) と照合してバイトサイズと SHA-256 を検証します。このモデルは個人・非商用のローカル利用に限定されます。詳細は [LICENSE](LICENSE) を参照してください。
@@ -98,7 +98,7 @@ Claude Code または Codex が `PermissionRequest` を送信すると、エー�
 
 ### フルコントロールモード
 
-自動タグ付けが邪魔になる台本（囁き ASMR や朗読など）では、フックを止めて 1 行ずつ自分で操作できます。`echan control on` でデーモンは返答・進捗・アバターのフックイベントを無視するようになり、`echan say "[囁き]しーっ……" --wait` が先頭の音声タグ付きの行をそのまま読み上げます（タグ付けも要約もなし）。タグを除いたテキストがセリフ枠に表示され、音声に合わせてタグのキューが再生されます。`--cue <name>` でキューを上書きできます。`echan control off`（または `echan off`）で自動モードに戻ります。詳細は [docs/voice.md](docs/voice.md) を参照してください。
+自動タグ付けが邪魔になる台本（囁き ASMR や朗読など）では、フックを止めて 1 行ずつ自分で操作できます。`echan control on` でデーモンは返答・進捗・アバターのフックイベントを無視するようになり、`echan say "[囁き]しーっ……" --wait` が先頭の音声タグ付きの行をそのまま読み上げます（タグ付けも要約もなし）。タグを除いたテキストがセリフ枠に表示され、音声に合わせてタグのキューが再生されます。`--cue <name>` でキューを上書きできます。`echan control off`（または `echan off`）で自動モードに戻ります。台本を 1 行ずつ進める手順は [asmr スキル](skills/asmr/SKILL.md)、詳細は [docs/voice.md](docs/voice.md) を参照してください。
 
 ### 更新後に承認通知を有効にする手順
 
@@ -141,7 +141,7 @@ node cli/echan.js state outfit=pop arms=up    # persistent props
 node cli/echan.js params ParamAngleX=15 --fade 0.3 --hold 3
 ```
 
-全コマンドの一覧は `node cli/echan.js help` で確認できます。エージェント向けのキュー・状態・直接制御ガイドは [skills/echan/SKILL.md](skills/echan/SKILL.md)、プロトコル仕様は [docs/avatar.md](docs/avatar.md) を参照してください。終了コードは `0` が完了、`1` が拒否または失敗（有効な値を示す `Fix:` 行付き）、`2` が使い方エラー、`3` がアプリ未起動です。
+全コマンドの一覧は `node cli/echan.js help` で確認できます。エージェント向けのキュー・状態・直接制御ガイドは [skills/echan/SKILL.md](skills/echan/SKILL.md)、囁き ASMR や朗読の台本を 1 行ずつ進める手順は [skills/asmr/SKILL.md](skills/asmr/SKILL.md)、プロトコル仕様は [docs/avatar.md](docs/avatar.md) を参照してください。終了コードは `0` が完了、`1` が拒否または失敗（有効な値を示す `Fix:` 行付き）、`2` が使い方エラー、`3` がアプリ未起動です。
 
 キュー、ルック、状態、音声タグ、フックのマッピングは [motions.json](motions.json) に定義されています。エージェントが `{"op":"define",…,"save":true}` で定義したキューは、データフォルダー内の `motions.user.json` に保存されます。
 
@@ -168,7 +168,7 @@ node cli/echan.js uninstall --scope global
 
 `install` が編集するファイルはすべて事前にバックアップされ（`<file>.echan-backup-<time>`）、不正な JSON はそのまま残されます。また、`uninstall` は echan 自身の設定項目とスキルのコピーのみを削除します。
 
-インストールされたフックはクローンの `hooks/echan/hook.js` を実行するため、クローンで `git pull` と `pnpm install` を実行すれば更新されます。スキルはコピーで、コマンド例は `node "<clone>/cli/echan.js"` に書き換えられます。更新するには `install` をもう一度実行してください。
+インストールされたフックはクローンの `hooks/echan/hook.js` を実行するため、クローンで `git pull` と `pnpm install` を実行すれば更新されます。スキル（`echan` と `asmr`）はコピーで、コマンド例は `node "<clone>/cli/echan.js"` に書き換えられます。更新するには `install` をもう一度実行してください。
 
 [kyoten](https://github.com/shino369/kyoten) ワークスペース（`.kyoten/` があるフォルダー）では、代わりに kyoten プラグインとして echan を追加してください（後述）。シェルフックをインストールする場合、`install` はまず警告を出し、確認するか `--yes` を指定した場合のみインストールを実行します。
 
@@ -177,7 +177,7 @@ node cli/echan.js uninstall --scope global
 ## kyoten のフックとスキル
 
 ```bash
-pnpm plugin add --url shino369/echan --hook echan --skill echan   # or --dir <echan>
+pnpm plugin add --url shino369/echan --hook echan --skill echan asmr   # or --dir <echan>
 pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
 pnpm plugin run echan fetch                 # the E-chan model (verified against assets.json)
 pnpm plugin run echan voice on              # and/or avatar on
@@ -187,9 +187,9 @@ pnpm plugin run echan voice on              # and/or avatar on
 
 kyoten は DSH ブリッジから受け取ったフィールドをそのまま転送します。現在のセッションで選択したモデルを要約にも使うには、上記のネイティブプラグインをインストールしてください。古いブリッジが返信本文に `dsh_model` を付けずに送信する場合は、**Summary settings… → DSH → DSH profile** に `web` などの既存のプロファイルを指定することもできます。その場合は、プロファイルに保存されたデフォルトのモデルが使われます。どちらも設定しない場合、エーちゃんは返信の冒頭の数文を使います。
 
-フックは静かに動作するフェイルオープン設計で、約 60 ms で終了します。スキルはエージェントにアバター操作コマンド（`pnpm plugin run echan <command>` として実行）の使い方を教えます。
+フックは静かに動作するフェイルオープン設計で、約 60 ms で終了します。スキルはエージェントにアバター操作コマンドと ASMR 台本の進め方（`pnpm plugin run echan <command>` として実行）を教えます。
 
-プラグインがコピーするのはフックとスキルだけで、アプリ、デーモン、音声エンジンはクローンから動きます。更新するには、クローンで `git pull` と `pnpm install` を実行します。コピーも更新する場合は、`pnpm plugin remove --hook echan --skill echan` の後に `plugin add` の行をもう一度実行してください。
+プラグインがコピーするのはフックとスキル（`echan` と `asmr`）だけで、アプリ、デーモン、音声エンジンはクローンから動きます。更新するには、クローンで `git pull` と `pnpm install` を実行します。コピーも更新する場合は、`pnpm plugin remove --hook echan --skill echan asmr` の後に `plugin add` の行をもう一度実行してください。
 
 ## Windows での注意点
 

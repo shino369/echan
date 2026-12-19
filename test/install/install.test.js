@@ -21,16 +21,17 @@ describe('targets', () => {
     const ctx = { project: '/p', home: '/h', env: {} };
     expect(target('claude', 'global', ctx)).toMatchObject({
       hooksFile: path.join('/h', '.claude', 'settings.json'),
-      skillDir: path.join('/h', '.claude', 'skills', 'echan'),
+      skillsDir: path.join('/h', '.claude', 'skills'),
       events: { approval: 'PermissionRequest' },
     });
     expect(target('claude', 'project', ctx)).toMatchObject({
       hooksFile: path.join('/p', '.claude', 'settings.local.json'),
+      skillsDir: path.join('/p', '.claude', 'skills'),
       events: { approval: 'PermissionRequest' },
     });
     expect(target('codex', 'global', ctx)).toMatchObject({
       hooksFile: path.join('/h', '.codex', 'hooks.json'),
-      skillDir: path.join('/h', '.codex', 'skills', 'echan'),
+      skillsDir: path.join('/h', '.codex', 'skills'),
       events: { approval: 'PermissionRequest' },
     });
     expect(target('codex', 'global', { ...ctx, env: { CODEX_HOME: '/c' } })).toMatchObject({
@@ -38,11 +39,12 @@ describe('targets', () => {
     });
     expect(target('codex', 'project', ctx)).toMatchObject({
       hooksFile: path.join('/p', '.codex', 'hooks.json'),
-      skillDir: path.join('/p', '.agents', 'skills', 'echan'),
+      skillsDir: path.join('/p', '.agents', 'skills'),
     });
     expect(target('agy', 'project', ctx)).toMatchObject({
       format: 'agy',
       hooksFile: path.join('/p', '.agents', 'hooks.json'),
+      skillsDir: path.join('/p', '.agents', 'skills'),
     });
     expect(target('agy', 'global', ctx)).toHaveProperty('refused');
     expect(target('dsh', 'global', ctx)).toEqual({
@@ -53,7 +55,7 @@ describe('targets', () => {
 });
 
 describe('install and uninstall', () => {
-  it('install Claude Code globally: hooks, skill copy, and a backup of the old settings', () => {
+  it('install Claude Code globally: hooks, skill copies, and a backup of the old settings', () => {
     const { home, base } = setup();
     const settings = path.join(home, '.claude', 'settings.json');
     mkdirSync(path.dirname(settings), { recursive: true });
@@ -95,23 +97,35 @@ describe('install and uninstall', () => {
         ],
       },
     ]);
-    const skill = path.join(home, '.claude', 'skills', 'echan');
-    expect(readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toMatch(/^---\r?\nname: echan\r?\n/);
-    expect(read(path.join(skill, SKILL_MARK))).toEqual({ clone: CLONE });
+    for (const name of ['echan', 'asmr']) {
+      const skill = path.join(home, '.claude', 'skills', name);
+      expect(readFileSync(path.join(skill, 'SKILL.md'), 'utf8')).toMatch(
+        new RegExp(`^---\\r?\\nname: ${name}\\r?\\n`)
+      );
+      expect(read(path.join(skill, SKILL_MARK))).toEqual({ clone: CLONE });
+    }
   });
 
-  it('writes the installed skill with the local CLI command, not kyoten', () => {
+  it('writes the installed skills with the local CLI command, not kyoten', () => {
     const { home, base } = setup();
     install({ ...base, harnesses: ['claude'], scope: 'global' });
-    const skill = path.join(home, '.claude', 'skills', 'echan', 'SKILL.md');
     const cli = `node "${path.join(CLONE, 'cli', 'echan.js').replaceAll('\\', '/')}"`;
+    const skill = path.join(home, '.claude', 'skills', 'echan', 'SKILL.md');
     const text = readFileSync(skill, 'utf8');
     expect(text).toContain(`Run every command as \`${cli} <command>\`.`);
     expect(text).toContain(`\`${cli} snapshot <out.png> --scale 0.5\``);
     expect(text).not.toContain('pnpm plugin run echan');
     expect(text).not.toContain('<clone>');
-    // The repo copy stays in kyoten form for the kyoten plugin.
+    const asmr = readFileSync(path.join(home, '.claude', 'skills', 'asmr', 'SKILL.md'), 'utf8');
+    expect(asmr).toContain(`Run every command as \`${cli} <command>\`.`);
+    expect(asmr).toContain(`${cli} say --wait "[囁き]しーっ……お耳元でお話ししてあげるね。"`);
+    expect(asmr).not.toContain('pnpm plugin run echan');
+    expect(asmr).not.toContain('<clone>');
+    // The repo copies stay in kyoten form for the kyoten plugin.
     expect(readFileSync(path.join(CLONE, 'skills', 'echan', 'SKILL.md'), 'utf8')).toContain(
+      'pnpm plugin run echan <command>'
+    );
+    expect(readFileSync(path.join(CLONE, 'skills', 'asmr', 'SKILL.md'), 'utf8')).toContain(
       'pnpm plugin run echan <command>'
     );
   });
@@ -124,6 +138,13 @@ describe('install and uninstall', () => {
     expect(text).toContain(`${cli} params ParamAngleX=15 ParamEyeLOpen=0.3 --fade 0.3 --hold 3`);
     expect(text).not.toContain('pnpm plugin run echan');
     expect(text).not.toContain('<clone>');
+    const asmrRaw = readFileSync(path.join(CLONE, 'skills', 'asmr', 'SKILL.md'), 'utf8');
+    const asmr = rewriteSkill(asmrRaw, '/Users/me/my clone');
+    expect(asmr).toContain(`Run every command as \`${cli} <command>\`.`);
+    expect(asmr).toContain(`${cli} control on`);
+    expect(asmr).toContain(`${cli} control off`);
+    expect(asmr).not.toContain('pnpm plugin run echan');
+    expect(asmr).not.toContain('<clone>');
   });
 
   it.skipIf(process.platform === 'win32')('keeps a private file private in its backup', () => {
@@ -177,7 +198,7 @@ describe('install and uninstall', () => {
     expect(broken.refused).toMatch(/not valid JSON/);
     writeFileSync(settings, '{}');
     const [ok] = install({ ...base, harnesses: ['claude'], scope: 'global' });
-    expect(ok.skill).toMatch(/^kept .* \(not made by echan\)$/);
+    expect(ok.skill).toMatch(/^kept .*echan \(not made by echan\); copied to .*asmr$/);
     writeFileSync(settings, '{ broken');
     expect(uninstall({ ...base, harnesses: ['claude'], scope: 'global' })[0].refused).toMatch(
       /JSON/
@@ -201,7 +222,9 @@ describe('install and uninstall', () => {
     expect(read(settings)).toEqual({
       hooks: { Stop: [{ hooks: [{ type: 'command', command: 'node mine.js' }] }] },
     });
-    expect(existsSync(path.join(home, '.claude', 'skills', 'echan'))).toBe(false);
+    for (const name of ['echan', 'asmr']) {
+      expect(existsSync(path.join(home, '.claude', 'skills', name))).toBe(false);
+    }
     const [agy] = uninstall({ ...base, harnesses: ['agy'], scope: 'project' });
     expect(agy.changed).toBe(true);
     expect(read(path.join(project, '.agents', 'hooks.json'))).toEqual({});
@@ -210,18 +233,23 @@ describe('install and uninstall', () => {
     expect(uninstall({ ...base, harnesses: ['dsh'], scope: 'global' })[0].changed).toBe(false);
   });
 
-  it('keeps a project skill copy that another harness still uses', () => {
+  it('keeps project skill copies that another harness still uses', () => {
     const { project, base } = setup();
-    const skill = path.join(project, '.agents', 'skills', 'echan');
+    const skills = path.join(project, '.agents', 'skills');
     install({ ...base, harnesses: ['codex', 'agy'], scope: 'project' });
     const [agy] = uninstall({ ...base, harnesses: ['agy'], scope: 'project' });
     expect(agy).toMatchObject({ changed: true, skill: expect.stringMatching(/^kept .*codex/) });
-    expect(existsSync(path.join(skill, SKILL_MARK))).toBe(true);
+    for (const name of ['echan', 'asmr']) {
+      expect(existsSync(path.join(skills, name, SKILL_MARK))).toBe(true);
+    }
     install({ ...base, harnesses: ['agy'], scope: 'project' });
     const [codex, last] = uninstall({ ...base, harnesses: ['codex', 'agy'], scope: 'project' });
     expect(codex.skill).toMatch(/^kept .*agy/);
     expect(last.skill).toMatch(/^removed /);
-    expect(existsSync(skill)).toBe(false);
+    for (const name of ['echan', 'asmr']) {
+      expect(existsSync(path.join(skills, name))).toBe(false);
+    }
+    expect(existsSync(skills)).toBe(true);
   });
 
   it('works with the default clock', () => {

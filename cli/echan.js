@@ -104,7 +104,7 @@ Setup
   setup [--voice-config <kyoten-voice config.json>]
                                   Record this clone, check what each mode needs (with Fix lines)
   install [--harness claude,codex,agy,dsh] [--scope global|project] [--project <dir>] [--yes]
-                                  Add the echan hook and skill to each CLI (asks for the scope;
+                                  Add the echan hook and skills to each CLI (asks for the scope;
                                   every changed file is backed up first). In a kyoten workspace it
                                   warns first: use the kyoten plugin there (--yes installs anyway)
                                   Global scope detects an existing DSH home. In kyoten or before
@@ -441,7 +441,7 @@ function kyotenWarning(project, scope) {
       : 'the global entries run here too, so it runs the hooks twice beside the plugin';
   return [
     `Warning: ${project} is a kyoten workspace. Add echan there as a kyoten plugin instead:`,
-    '  pnpm plugin add --url shino369/echan --hook echan --skill echan   # or --dir <clone>',
+    '  pnpm plugin add --url shino369/echan --hook echan --skill echan asmr   # or --dir <clone>',
     `kyoten then wires it into every CLI from git-ignored files. A direct install there: ${harm}.`,
   ].join('\n');
 }
