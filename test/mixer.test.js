@@ -363,8 +363,14 @@ describe('hook cues', () => {
       ...RAW.cues,
       focus: { description: 'working', look: 'away', duration: 6 },
       worried: { description: 'oops', expression: 'smug', duration: 3 },
+      surprised: { description: 'alert', expression: 'smile', look: 'user', duration: 2 },
     },
-    hooks: { pre_tool: 'focus', post_tool_error: 'worried', stop: 'idle' },
+    hooks: {
+      pre_tool: 'focus',
+      post_tool_error: 'worried',
+      approval: 'surprised',
+      stop: 'idle',
+    },
   };
   function hooked() {
     const set = loadMotionSet(HOOKED, RIG_WITH_MOUTH);
@@ -405,6 +411,14 @@ describe('hook cues', () => {
     expect(hook('post_tool_error')).toBe('hook post_tool_error: worried');
     expect(hook('stop')).toBe('hook stop: idle');
     expect(mixer.state().cue).toBe('idle');
+  });
+
+  it('plays an approval cue right after pre_tool, without the rate limit', () => {
+    const { mixer, hook, wait } = hooked();
+    expect(hook('pre_tool')).toBe('hook pre_tool: focus');
+    wait(0.2);
+    expect(hook('approval')).toBe('hook approval: surprised');
+    expect(mixer.state().cue).toBe('surprised');
   });
 
   it('leaves a cue an agent asked for alone on pre_tool', () => {

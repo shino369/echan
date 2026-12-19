@@ -339,7 +339,8 @@ reports a failure, `approval` for a permission prompt); `motions.json` `hooks` m
 The mixer skips a hook cue when hooks are
 switched off (menu or `ui hooks=off`), while she is speaking (voice tags lead then), within 2 s of
 the last one, or, for `pre_tool`, while another cue plays; a repeat of the playing cue extends it.
-`stop` is never rate-limited.
+`stop` and `approval` are never rate-limited: an approval prompt follows `pre_tool` at once and
+must still show.
 
 ## 7. Security
 

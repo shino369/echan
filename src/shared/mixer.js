@@ -210,7 +210,8 @@ export class Mixer {
   /**
    * A kyoten hook event: plays its mapped cue unless hooks are off, she is speaking (voice tags
    * lead then), another cue is playing (pre_tool), or one came less than 2 s ago. A repeat of the
-   * playing cue extends it instead of restarting it. Returns what happened.
+   * playing cue extends it instead of restarting it. `stop` and `approval` are never rate-limited:
+   * an approval prompt follows pre_tool at once and must still show. Returns what happened.
    * @param {string} event
    */
   hook(event) {
@@ -220,7 +221,7 @@ export class Mixer {
     if (this.speechWeight > 0) return 'skipped (speaking)';
     const cue = this.set.cues[name];
     const active = this.active.cue.name;
-    if (event !== 'stop') {
+    if (event !== 'stop' && event !== 'approval') {
       if (active === name) {
         if (this.active.seconds > 0) this.active.seconds = this.active.t + cue.duration;
         this.lastHook = this.time;
