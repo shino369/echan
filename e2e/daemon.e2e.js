@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
 import { launch } from './helpers.js';
@@ -113,6 +114,41 @@ function hook(payload, harness = 'claude', bin = '') {
     });
     child.on('close', resolve);
     child.stdin.end(JSON.stringify(payload));
+  });
+}
+
+/** Drives the native DSH plugin's Cordis context and sends one approval request. */
+function dshApproval(/** @type {{toolName: string, agent: {session: {id: string}}}} */ request) {
+  const moduleUrl = pathToFileURL(path.resolve('hooks/echan/dsh.js')).href;
+  const script = `
+    import { pathToFileURL } from 'node:url';
+    const { apply } = await import(${JSON.stringify(moduleUrl)});
+    const listeners = new Map();
+    apply({
+      get: () => ({ name: 'web' }),
+      on(name, fn, options) {
+        listeners.set(name, { fn, options });
+      },
+    });
+    const approval = listeners.get('approval/request');
+    if (!approval || approval.options?.prepend !== true) process.exit(3);
+    const outcome = await approval.fn(${JSON.stringify(request)}, async () => 'unavailable');
+    if (outcome !== 'unavailable') process.exit(4);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  `;
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, ECHAN_HOME: ctx.home, KYOTEN_VOICE_TAGGER: '' },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => (stderr += chunk));
+    child.on('error', reject);
+    child.on('close', (code) =>
+      code === 0
+        ? resolve(undefined)
+        : reject(new Error(`DSH plugin exited ${code}: ${stderr.trim()}`))
+    );
   });
 }
 
@@ -278,6 +314,35 @@ test('voice and avatar: an approval prompt is spoken with no model call', async 
   expect(asked.at(-1)).toBe('おじさん、ファイル編集の許可待ちだよ。');
   await expect.poll(async () => (await state()).speaking, { timeout: 5000 }).toBe(true);
   await expect.poll(async () => (await state()).speaking, { timeout: 5000 }).toBe(false);
+});
+
+test('avatar only: a Codex approval prompt plays her cue and shows the fixed line', async () => {
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('');
+  setSwitches({ voice: false, avatar: true, bubble: true });
+  const before = asked.length;
+  await hook(
+    {
+      hook_event_name: 'PermissionRequest',
+      session_id: 'codex-appr',
+      tool_name: 'WebSearch',
+      tool_input: { query: 'secret' },
+    },
+    'codex'
+  );
+  await expect.poll(async () => (await state()).cue, { timeout: 5000 }).toBe('surprised');
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('おじさん、ネット検索の許可待ちだよ');
+  expect(asked.length).toBe(before);
+});
+
+test('avatar only: a DSH native approval request plays her cue and shows the fixed line', async () => {
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('');
+  setSwitches({ voice: false, avatar: true, bubble: true });
+  const before = asked.length;
+  await dshApproval({ toolName: 'read', agent: { session: { id: 'dsh-appr' } } });
+  await expect.poll(async () => (await state()).cue, { timeout: 5000 }).toBe('surprised');
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('おじさん、ファイル読み込みの許可待ちだよ');
+  expect(asked.length).toBe(before);
+  setSwitches({ voice: true, avatar: true, bubble: true });
 });
 
 test('quitting from the CLI turns the avatar off and closes the app', async () => {

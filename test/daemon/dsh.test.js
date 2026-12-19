@@ -50,8 +50,9 @@ it('forwards DSH approval requests with the tool name and delegates to the promp
   const send = vi.fn();
   const on = vi.fn();
   observe({ get: () => ({ name: 'web' }), on }, send);
-  const listener = on.mock.calls.find(([name]) => name === 'approval/request')?.[1];
-  expect(listener).toBeTypeOf('function');
+  const call = on.mock.calls.find(([name]) => name === 'approval/request');
+  expect(call?.[2]).toEqual({ prepend: true });
+  const listener = call?.[1];
   const next = vi.fn(async () => 'unavailable');
   await expect(
     listener({ toolName: 'bash', agent: { session: { id: 'primary' } } }, next)

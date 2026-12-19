@@ -8,7 +8,7 @@ export const name = 'echan-dsh';
  * @typedef {{toolName?:unknown, agent?:{session?:{id?:unknown}}}} ApprovalRequest
  * @typedef {{
  *   (name:'session/event', fn:(session:Session, event:{type:string,data:Record<string,any>})=>void): void,
- *   (name:'approval/request', fn:(request:ApprovalRequest, next:()=>Promise<unknown>)=>unknown): void,
+ *   (name:'approval/request', fn:(request:ApprovalRequest, next:()=>Promise<unknown>)=>unknown, options?:{prepend?:boolean}): void,
  * }} ContextOn
  * @typedef {{get:(key:'profileContext')=>{name:string}|undefined, on: ContextOn}} Context
  * @typedef {{harness:'dsh', event:'stop'|'post_tool'|'pre_tool'|'approval', payload:Record<string,unknown>}} Body
@@ -70,23 +70,29 @@ export function observe(ctx, send) {
 
   // DSH asks its answerers to allow a tool call through this waterfall event.
   // Announce it and always delegate, so the normal approval prompt stays.
-  ctx.on('approval/request', (request, next) => {
-    const sessionId = request?.agent?.session?.id;
-    const toolName = request?.toolName;
-    try {
-      send({
-        harness: 'dsh',
-        event: 'approval',
-        payload: {
-          ...(typeof sessionId === 'string' && { session_id: sessionId }),
-          ...(typeof toolName === 'string' && toolName && { tool_name: toolName }),
-        },
-      });
-    } catch {
-      // fail open like the CLI hook
-    }
-    return next();
-  });
+  // Prepend because an answerer (such as the web UI) registered earlier would
+  // otherwise claim the request without calling next(), and we would never run.
+  ctx.on(
+    'approval/request',
+    (request, next) => {
+      const sessionId = request?.agent?.session?.id;
+      const toolName = request?.toolName;
+      try {
+        send({
+          harness: 'dsh',
+          event: 'approval',
+          payload: {
+            ...(typeof sessionId === 'string' && { session_id: sessionId }),
+            ...(typeof toolName === 'string' && toolName && { tool_name: toolName }),
+          },
+        });
+      } catch {
+        // fail open like the CLI hook
+      }
+      return next();
+    },
+    { prepend: true }
+  );
 }
 
 /** @param {Context} ctx */
