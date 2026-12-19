@@ -23,7 +23,7 @@ import {
 } from './config.js';
 import { claimGeneration, isCurrentGeneration, stopRecorded } from './proc.js';
 import { needsSpoken, spokenParts } from './spoken.js';
-import { scriptRequests } from './speech.js';
+import { scriptRequests, V5_SCOPED_TAGS } from './speech.js';
 import { pickTags, rulesTag } from './tag.js';
 import { engineErrorDetail, wavFile } from './voice.js';
 
@@ -36,6 +36,13 @@ export const SAY_NAMES = { say: ['say.js'], player: ['ffplay'] };
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = process.env.ECHAN_VOICE_DIR ? path.resolve(process.env.ECHAN_VOICE_DIR) : HERE;
 export const STATE_DIR = path.join(DIR, 'state');
+
+const SCOPED_NAMES = [...V5_SCOPED_TAGS].join('|');
+/** Bracket tags and v5 scoped `<name>` tags are not spoken. */
+const UNSPOKEN = new RegExp(`\\[[^\\]\\n]*\\]|</?(?:${SCOPED_NAMES})>`, 'g');
+const SCOPED_TAG_RE = new RegExp(`</?(?:${SCOPED_NAMES})>`, 'g');
+const SCOPED_TOKEN = new RegExp(`^</?(${SCOPED_NAMES})>$`);
+const EMPTY_SCOPE = new RegExp(`<(${SCOPED_NAMES})></\\1>`, 'g');
 
 /**
  * Whether a take looks cut off: under MIN_SECONDS, or more weighted characters
@@ -92,7 +99,7 @@ export function tailSounding(pcm, rate) {
  * @param {string} input
  */
 function spokenWeight(input) {
-  const text = input.replace(/\[[^\]\n]*\]/g, '');
+  const text = input.replace(UNSPOKEN, '');
   const kanaNum = text.match(/[\p{Script=Hiragana}\p{Script=Katakana}ー\p{N}]/gu)?.length ?? 0;
   const kanji = text.match(/\p{Script=Han}/gu)?.length ?? 0;
   const latin = text.match(/[A-Za-z]/g)?.length ?? 0;
@@ -252,10 +259,7 @@ const fold = (/** @type {string} */ text) =>
 
 /** Strip tags, punctuation, brackets, and spaces to compare spoken content length. */
 const spokenChars = (/** @type {string} */ text) =>
-  fold(text.replace(/\[[^\]\n]*\]/g, '')).replace(
-    /[^\p{Script=Hiragana}\p{Script=Han}A-Za-z0-9]/gu,
-    ''
-  );
+  fold(text.replace(UNSPOKEN, '')).replace(/[^\p{Script=Hiragana}\p{Script=Han}A-Za-z0-9]/gu, '');
 
 /**
  * Character-length coverage ratio of the ASR transcript vs the request (0..1).
@@ -283,7 +287,7 @@ export function heardCoverage(input, heard) {
 export function heardAll(input, heard, minCoverage = DEFAULT_ASR_MIN_COVERAGE) {
   const text = fold(heard);
   let from = 0;
-  for (const sentence of input.replace(/\[[^\]\n]*\]/g, '').split(/[。！？!?]/)) {
+  for (const sentence of input.replace(UNSPOKEN, '').split(/[。！？!?]/)) {
     const tail = fold(sentence)
       .replace(/[\s、，,.…「」『』（）()っぁぃぅぇぉ]+$/u, '')
       .match(/\p{Script=Hiragana}{2}$/u)?.[0];
@@ -597,10 +601,18 @@ export function shouldUseSpoken(job, requests, config) {
 
 const LEADING_TAG = /^\[[^\]\n]*\]/;
 
+/** A free-form Irodori-TTS v5 tag: a short lowercase English description (`[gentle, breathy]`). */
+export const V5_FREE_TAG = /^\[[a-z][a-z0-9 ,'-]*\]$/;
+
+/** @param {string} tag */
+export const isV5FreeTag = (tag) => tag.length <= 60 && V5_FREE_TAG.test(tag);
+
 /**
  * Split a full-control `say` line into its explicit voice tag and speech requests. The leading
- * `[tag]` must be one of the configured voice tags (the active engine's tag map); the
- * text is shaped and split like a reply, with no tagger and no summary.
+ * `[tag]` must be one of the configured voice tags (the active engine's tag map); on
+ * Irodori-TTS v5 it may also be a free-form English tag. The text is shaped and split like a
+ * reply, with no tagger and no summary; v5 lines keep free-form English tags and scoped
+ * `<name>` tags.
  *
  * @param {string} text
  * @param {import('./config.js').VoiceConfig} config
@@ -609,6 +621,7 @@ const LEADING_TAG = /^\[[^\]\n]*\]/;
 export function sayLine(text, config) {
   text = text.trim();
   const lead = text.match(LEADING_TAG)?.[0] ?? null;
+  const v5 = config.engine === 'irodori' && irodoriVersion(config.model) === 5;
   const mapping = config.irodori[irodoriVersion(config.model) === 5 ? 'tagMap' : 'tagEmoji'];
   const allowed =
     config.engine === 'irodori'
@@ -616,12 +629,12 @@ export function sayLine(text, config) {
           (tag) => typeof mapping[tag] === 'string' && mapping[tag].trim()
         )
       : Object.keys(config.style?.tags ?? STYLE_DEFAULTS.tags);
-  if (lead && !allowed.includes(lead)) {
+  if (lead && !allowed.includes(lead) && !(v5 && isV5FreeTag(lead))) {
     return {
       ok: false,
       error: `unknown voice tag ${lead}`,
       fix: allowed.length
-        ? `use one of: ${allowed.join(' ')} — e.g. echan say "${allowed[0]}こんにちは"`
+        ? `use one of: ${allowed.join(' ')}${v5 ? ' or a free-form English tag like [gentle, breathy]' : ''} — e.g. echan say "${allowed[0]}こんにちは"`
         : 'omit the tag or configure a voice tag',
     };
   }
@@ -629,7 +642,8 @@ export function sayLine(text, config) {
   const requests = scriptRequests(
     body,
     config.chunkChars,
-    lead !== null && scopedTags(config).has(lead)
+    lead !== null && scopedTags(config).has(lead),
+    v5
   );
   if (requests.length === 0) {
     return {
@@ -641,7 +655,29 @@ export function sayLine(text, config) {
   return { ok: true, requests, tag: lead };
 }
 
+/**
+ * The dialogue-box text of a full-control line: its leading `[tag]` stays (the app maps it to
+ * the tag's cue and strips it from the text) while the other tags the voice uses are dropped.
+ *
+ * @param {string} input
+ * @returns {string}
+ */
+export function displayLine(input) {
+  const lead = input.match(LEADING_TAG)?.[0] ?? '';
+  return (
+    lead +
+    input
+      .slice(lead.length)
+      .replace(/\[[^\]\n]*\]/g, '')
+      .replace(SCOPED_TAG_RE, '')
+  )
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 const V5_SCOPE_TAG = /^<([A-Za-z][\w-]*)>$/;
+/** Text left after a stop (a trailing event tag, spacing) that a closing scope can still wrap. */
+const ONLY_TAGS = /^(?:\[[^\]\n]*\]|<[^>\n]*>|\s)*$/;
 
 /**
  * Plugin tags mapped to a v5 `<name>` scope (such as `<whisper>`), which closes
@@ -668,14 +704,22 @@ export function scopedTags(config) {
  * name aloud. v4: inline emoji (`tagEmoji`). v5: English tags (`tagMap`); a
  * `<name>` value wraps the rest of its sentence (up to `。！？!?`, the next tag,
  * or the end) in `<name>` … `</name>`, so a whisper never spans the whole
- * request and v5 still starts early. Unmapped tags are stripped.
+ * request and v5 still starts early. Unmapped tags are stripped, except that
+ * script lines (`freeTags`) pass v5's own free-form English tags through and
+ * keep literal scoped tags (`<soft>` … `</soft>`) nested inside a mapped scope.
  *
  * @param {string} input
  * @param {Pick<typeof IRODORI_DEFAULTS, 'tagEmoji'> & Partial<typeof IRODORI_DEFAULTS>} [irodori]
  * @param {4 | 5} [version]
+ * @param {{ freeTags?: boolean }} [options]
  * @returns {string}
  */
-export function formatIrodoriInput(input, irodori = IRODORI_DEFAULTS, version = 4) {
+export function formatIrodoriInput(
+  input,
+  irodori = IRODORI_DEFAULTS,
+  version = 4,
+  { freeTags = false } = {}
+) {
   if (version !== 5) {
     return input.replace(/\[[^\]\n]*\]/g, (tag) => irodori.tagEmoji[tag] ?? '');
   }
@@ -683,21 +727,40 @@ export function formatIrodoriInput(input, irodori = IRODORI_DEFAULTS, version = 
   let out = '';
   let close = '';
   let last = 0;
-  for (const m of input.matchAll(/\[[^\]\n]*\]|[。！？!?]+/g)) {
+  // Literal scoped tags open in this request; the mapped scope waits for them to close.
+  let literal = 0;
+  for (const m of input.matchAll(/\[[^\]\n]*\]|[。！？!?]+|<[^>\n]*>/g)) {
     out += input.slice(last, m.index);
     last = m.index + m[0].length;
-    if (m[0].startsWith('[')) {
-      out += close;
-      const mapped = tagMap[m[0]] ?? '';
-      const scope = V5_SCOPE_TAG.exec(mapped);
-      close = scope ? `</${scope[1]}>` : '';
-      out += mapped;
+    const token = m[0];
+    if (token.startsWith('[')) {
+      if (Object.hasOwn(tagMap, token)) {
+        out += close;
+        const mapped = tagMap[token] ?? '';
+        const scope = V5_SCOPE_TAG.exec(mapped);
+        close = scope ? `</${scope[1]}>` : '';
+        out += mapped;
+      } else if (freeTags && isV5FreeTag(token)) {
+        out += token;
+      } else {
+        out += close;
+        close = '';
+      }
+    } else if (token.startsWith('<')) {
+      if (SCOPED_TOKEN.exec(token)) {
+        if (token.startsWith('</')) literal = Math.max(0, literal - 1);
+        else literal += 1;
+      }
+      out += token;
     } else {
-      out += m[0] + close;
-      close = '';
+      out += token;
+      if (literal === 0 && !ONLY_TAGS.test(input.slice(last))) {
+        out += close;
+        close = '';
+      }
     }
   }
-  return out + input.slice(last) + close;
+  return (out + input.slice(last) + close).replace(EMPTY_SCOPE, '');
 }
 
 /**
@@ -707,15 +770,16 @@ export function formatIrodoriInput(input, irodori = IRODORI_DEFAULTS, version = 
  * @param {string} input
  * @param {{ engine?: string, model?: string, irodori?: typeof IRODORI_DEFAULTS }} [config]
  * @param {number} [seed]
+ * @param {{ freeTags?: boolean }} [options]
  * @returns {Record<string, unknown>}
  */
-export function speechRequestBody(voice, input, config, seed) {
+export function speechRequestBody(voice, input, config, seed, options) {
   const isIrodori = config?.engine === 'irodori';
   const irodori = config?.irodori ?? IRODORI_DEFAULTS;
   /** @type {Record<string, unknown>} */
   const body = {
     input: isIrodori
-      ? formatIrodoriInput(input, irodori, irodoriVersion(config?.model ?? ''))
+      ? formatIrodoriInput(input, irodori, irodoriVersion(config?.model ?? ''), options)
       : input,
     voice,
     response_format: 'pcm',
@@ -753,6 +817,7 @@ export function speechRequestBody(voice, input, config, seed) {
  * @param {number} [timeoutMs]
  * @param {typeof fetch} [fetchImpl]
  * @param {{ engine?: string, model?: string, irodori?: typeof IRODORI_DEFAULTS }} [config]
+ * @param {{ freeTags?: boolean }} [options]
  */
 export async function synthesize(
   port,
@@ -761,13 +826,14 @@ export async function synthesize(
   seed,
   timeoutMs = 45000,
   fetchImpl = fetch,
-  config
+  config,
+  options
 ) {
   const res = await fetchImpl(`http://127.0.0.1:${port}/v1/audio/speech`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     signal: AbortSignal.timeout(timeoutMs),
-    body: JSON.stringify(speechRequestBody(voice, input, config, seed)),
+    body: JSON.stringify(speechRequestBody(voice, input, config, seed, options)),
   });
   if (!res.ok) {
     const detail = await engineErrorDetail(res);
@@ -823,8 +889,20 @@ async function transcribeTake(port, pcm, rate, timeoutMs) {
 export async function speakJob(job, config, { play, onLine, isAlive, log }) {
   const requests = job.requests;
   const style = config.style;
+  // Full-control jobs carry their tags already: no tagger, no rules fallback, and their lines
+  // may carry Irodori-TTS v5 free-form English tags.
+  const explicit = Array.isArray(job.tags);
   const synth = (/** @type {string} */ input, /** @type {number | undefined} */ seed) =>
-    synthesize(config.port, config.voice, input, seed, config.synthTimeoutMs, fetch, config);
+    synthesize(
+      config.port,
+      config.voice,
+      input,
+      seed,
+      config.synthTimeoutMs,
+      fetch,
+      config,
+      explicit ? { freeTags: true } : undefined
+    );
   const transcribe = config.asr
     ? (/** @type {Buffer} */ pcm, /** @type {number} */ rate) =>
         transcribeTake(config.port, pcm, rate, config.asrTimeoutMs)
@@ -882,8 +960,6 @@ export async function speakJob(job, config, { play, onLine, isAlive, log }) {
         fallback: (text) => rulesTag(text, spokenConfig.style),
       });
     } else {
-      // Full-control jobs carry their tags already: no tagger call and no rules fallback.
-      const explicit = Array.isArray(job.tags);
       await speakAll(requests, {
         ...common,
         tags: explicit

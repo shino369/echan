@@ -75,7 +75,11 @@ pnpm plugin run echan control off                                 # back to auto
   tagger, no summary. The tagless text appears in the bubble and the tag's cue plays when the
   line's audio starts; `--cue <name>` overrides the cue, `--cue none` plays none. The tag must be
   one of the configured voice tags (`[囁き]`, `[優しく]`, `[甘えるように]`, …); an unknown tag is
-  refused with the valid list.
+  refused with the valid list. Inside the line, Irodori-TTS v5 takes its lower-case English
+  free-form tags (`[gentle, breathy]`, `[soft inhalation]`, `[pause]`) and scoped tags
+  (`<soft>…</soft>`, `<slow>…</slow>`, `<emphasis>…</emphasis>`), and Drama-3-Japanese its
+  Japanese inline tags (`[吐息]`, `[照れながら]`, `[くすくす笑い]`); the bubble shows only the
+  spoken words. The `asmr` skill has the per-engine tag lists and the session loop.
 - `--wait` returns when the line finishes speaking (use it as the timer between lines). `say`
   needs `control` and `voice` on and starts a stopped daemon or engine by itself; a new `say`
   interrupts the line playing.

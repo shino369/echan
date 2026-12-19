@@ -723,13 +723,22 @@ node cli/echan.js control off                                   # back to automa
   dialogue box, or avatar hook cues — nothing overlaps a manual line.
 - `say` speaks the line exactly as written with its leading `[tag]` applied to every sentence:
   no Jev/agent tagger and no summary. The tag must be a configured voice tag (`[囁き]`,
-  `[優しく]`, `[甘えるように]`, …; the error lists them); without a tag the voice speaks plainly.
-  On Irodori-TTS v5 the tag maps through `irodori.tagMap`, so `[囁き]` becomes a `<whisper>` scope
-  per sentence, including stops inside quotes. Manual lines keep countdowns and non-Japanese
-  sentences that automatic replies filter out. Markup cleanup and secret redaction still apply.
-- When a sentence's audio starts, its tagless text appears in the dialogue box and the tag's cue
-  from `motions.json` `tags` plays (`[囁き]` → `whisper`). `--cue <name>` replaces that cue,
-  `--cue none` plays none. The chat reply itself is the plain text without the tag.
+  `[優しく]`, `[甘えるように]`, …; the error lists them), or on Irodori-TTS v5 a lowercase
+  English free-form tag; without a tag the voice speaks plainly. On Irodori-TTS v5 the leading
+  tag maps through `irodori.tagMap`, so `[囁き]` becomes a `<whisper>` scope per sentence,
+  including stops inside quotes. Inside the line, Irodori-TTS v5 also keeps its own tags:
+  lowercase English free-form delivery and sound tags (`[gentle, breathy]`, `[soft inhalation]`,
+  `[soft breathy giggle]`, `[pause]`) and the seven scoped tags (`<soft>`, `<whisper>`, `<slow>`,
+  `<fast>`, `<forceful>`, `<emphasis>`, `<stress>`), re-balanced per sentence so a scope may
+  wrap the line. Drama-3-Japanese passes Japanese inline tags from its tag list (`[吐息]`,
+  `[照れながら]`, `[少し間を置いて]`, …) through as written; Irodori-TTS v4.1 keeps only the
+  leading voice tag. Manual lines keep countdowns and non-Japanese sentences that automatic
+  replies filter out. Markup cleanup and secret redaction still apply.
+- When a sentence's audio starts, the spoken words appear in the dialogue box — the leading tag
+  is stripped and the line's other tags are removed — and the leading tag's cue from
+  `motions.json` `tags` plays (`[囁き]` → `whisper`). `--cue <name>` replaces that cue,
+  `--cue none` plays none. Inline tags never change the cue. The chat reply itself is the plain
+  text without the tag.
 - `--wait` blocks until playback ends and fails on cancellation, no audio, or a player error.
   Use it on each line to play a script in order. A new `say` interrupts the current line.
   `echan voice stop` stops it. `say` needs `control` and `voice` on, and starts the
@@ -738,8 +747,8 @@ node cli/echan.js control off                                   # back to automa
   `echan off` also clears `control`.
 
 The [`asmr` skill](../skills/asmr/SKILL.md) walks an agent through a whole script session with
-these commands: the tag rules, the `say --wait` loop, cue overrides, and turning control off at
-the end.
+these commands: the tag rules for Irodori-TTS v5 and Drama-3-Japanese, the `say --wait` loop, cue
+overrides, and turning control off at the end.
 
 ---
 

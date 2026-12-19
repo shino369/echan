@@ -98,7 +98,7 @@ Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon�
 
 ### 完全控制模式
 
-遇到自動標籤不適合的腳本（輕聲 ASMR、朗讀等）時，可以暫停 hook，逐行自行控制：`echan control on` 會讓常駐程式忽略回覆、進度與桌面角色的 hook 事件，`echan say "[囁き]しーっ……" --wait` 會依原樣以開頭的語音標籤朗讀該行（不做標籤判斷，也不摘要）。去掉標籤的文字會顯示在對話框，並隨語音播放該標籤的動作提示；`--cue <name>` 可覆寫動作提示。執行 `echan control off`（或 `echan off`）即可恢復自動模式。逐行進行腳本的流程請見 [asmr 技能](skills/asmr/SKILL.md)，詳見 [docs/voice.md](docs/voice.md)。
+遇到自動標籤不適合的腳本（輕聲 ASMR、朗讀等）時，可以暫停 hook，逐行自行控制：`echan control on` 會讓常駐程式忽略回覆、進度與桌面角色的 hook 事件，`echan say "[囁き]しーっ……" --wait` 會依原樣以開頭的語音標籤朗讀該行（不做標籤判斷，也不摘要）。去掉標籤的文字會顯示在對話框，並隨語音播放該標籤的動作提示；`--cue <name>` 可覆寫動作提示。行內可使用 Irodori-TTS v5 的英文自由格式標籤與作用域標籤（`[gentle, breathy]`、`[soft inhalation]`、`<soft>…</soft>`），以及 Drama-3-Japanese 的日文行內標籤（`[吐息]` 等）；對話框只會顯示實際朗讀的文字。執行 `echan control off`（或 `echan off`）即可恢復自動模式。逐行進行腳本的流程請見 [asmr 技能](skills/asmr/SKILL.md)，詳見 [docs/voice.md](docs/voice.md)。
 
 ### 更新後啟用核准通知的步驟
 

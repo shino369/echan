@@ -339,6 +339,19 @@ describe('splitRequests', () => {
     // Never splits a UTF-16 surrogate pair across chunks.
     expect(splitRequests('あい𠮟うえお', 3)).toEqual(['あい', '𠮟う', 'えお']);
   });
+
+  test('never cuts inside a [tag] or a <scoped> tag', () => {
+    const text = 'あ'.repeat(42) + '[soft breathy giggle]' + 'い'.repeat(10);
+    expect(splitRequests(text, 50)).toEqual([
+      'あ'.repeat(42),
+      '[soft breathy giggle]' + 'い'.repeat(10),
+    ]);
+    const scoped = 'あ'.repeat(44) + '<emphasis>とくべつ</emphasis>' + 'い'.repeat(6);
+    expect(splitRequests(scoped, 50)).toEqual([
+      'あ'.repeat(44),
+      '<emphasis>とくべつ</emphasis>' + 'い'.repeat(6),
+    ]);
+  });
 });
 
 describe('japaneseShare', () => {

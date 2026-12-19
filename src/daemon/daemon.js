@@ -12,7 +12,7 @@ import { approvalLine } from './approval.js';
 import { bubbleLines, showLines, toolHook } from './avatar.js';
 import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
-import { sayLine } from '../voice/say.js';
+import { displayLine, sayLine } from '../voice/say.js';
 
 /** @param {unknown} v @returns {v is Record<string, any>} */
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -142,7 +142,7 @@ export function createDaemon(deps) {
         if (pcm.length) played = true;
         sink.play(pcm, rate);
       },
-      onLine: (input) => sink.line?.(input, job.cue),
+      onLine: (input) => sink.line?.(Array.isArray(job.tags) ? displayLine(input) : input, job.cue),
       isAlive: job.tags ? ctx.isAlive : () => ctx.isAlive() && automatic(),
       log,
     });

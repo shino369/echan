@@ -152,9 +152,12 @@ For scripts where the automatic tagger gets in the way (whispered ASMR, readings
 hooks and drive each line yourself: `echan control on` makes the daemon ignore reply, progress,
 and avatar hook events, and `echan say "[囁き]しーっ……" --wait` speaks the line as written with its
 leading voice tag (no tagger, no summary). Its tagless text appears in the dialogue box and the
-tag's cue plays with the audio; `--cue <name>` overrides the cue. `echan control off` (or
-`echan off`) resumes automatic mode. The [asmr skill](skills/asmr/SKILL.md) walks an agent through
-a whole script session; details: [docs/voice.md](docs/voice.md#full-control-mode-asmr-readings-manual-lines).
+tag's cue plays with the audio; `--cue <name>` overrides the cue. Inside the line, Irodori-TTS v5
+takes its English free-form and scoped tags (`[gentle, breathy]`, `[soft inhalation]`,
+`<soft>…</soft>`), and Drama-3-Japanese its Japanese inline tags (`[吐息]`, …); the dialogue box
+shows only the spoken words. `echan control off` (or `echan off`) resumes automatic mode. The
+[asmr skill](skills/asmr/SKILL.md) walks an agent through a whole script session; details:
+[docs/voice.md](docs/voice.md#full-control-mode-asmr-readings-manual-lines).
 
 ### Upgrading to approval notifications
 

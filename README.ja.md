@@ -98,7 +98,7 @@ Claude Code または Codex が `PermissionRequest` を送信すると、エー�
 
 ### フルコントロールモード
 
-自動タグ付けが邪魔になる台本（囁き ASMR や朗読など）では、フックを止めて 1 行ずつ自分で操作できます。`echan control on` でデーモンは返答・進捗・アバターのフックイベントを無視するようになり、`echan say "[囁き]しーっ……" --wait` が先頭の音声タグ付きの行をそのまま読み上げます（タグ付けも要約もなし）。タグを除いたテキストがセリフ枠に表示され、音声に合わせてタグのキューが再生されます。`--cue <name>` でキューを上書きできます。`echan control off`（または `echan off`）で自動モードに戻ります。台本を 1 行ずつ進める手順は [asmr スキル](skills/asmr/SKILL.md)、詳細は [docs/voice.md](docs/voice.md) を参照してください。
+自動タグ付けが邪魔になる台本（囁き ASMR や朗読など）では、フックを止めて 1 行ずつ自分で操作できます。`echan control on` でデーモンは返答・進捗・アバターのフックイベントを無視するようになり、`echan say "[囁き]しーっ……" --wait` が先頭の音声タグ付きの行をそのまま読み上げます（タグ付けも要約もなし）。タグを除いたテキストがセリフ枠に表示され、音声に合わせてタグのキューが再生されます。`--cue <name>` でキューを上書きできます。行の中では、Irodori-TTS v5 は英語の自由形式タグとスコープ付きタグ（`[gentle, breathy]`、`[soft inhalation]`、`<soft>…</soft>`）、Drama-3-Japanese は日本語のインラインタグ（`[吐息]` など）を使え、セリフ枠には読み上げる言葉だけが表示されます。`echan control off`（または `echan off`）で自動モードに戻ります。台本を 1 行ずつ進める手順は [asmr スキル](skills/asmr/SKILL.md)、詳細は [docs/voice.md](docs/voice.md) を参照してください。
 
 ### 更新後に承認通知を有効にする手順
 

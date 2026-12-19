@@ -407,6 +407,25 @@ test('full control: hooks stay silent, and /v1/say speaks the tagged line with i
     '<whisper>3、2、1。</whisper>',
   ]);
 
+  // Irodori-TTS v5 free-form tags and scoped tags reach the engine; the bubble shows the words.
+  const beforeTags = asked.length;
+  const tagged = await request({
+    socketPath: ctx.daemonSock,
+    token: ctx.token,
+    method: 'POST',
+    path: '/v1/say',
+    json: {
+      text: '[囁き][gentle, intimate]<soft>おやすみなさい。</soft>[soft breathy giggle]',
+      wait: true,
+    },
+    timeoutMs: 15000,
+  });
+  expect(tagged.json).toEqual({ ok: true, spoken: true });
+  expect(asked.slice(beforeTags)).toEqual([
+    '<whisper>[gentle, intimate]<soft>おやすみなさい。</soft>[soft breathy giggle]</whisper>',
+  ]);
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('おやすみなさい。');
+
   setSwitches({ voice: true, avatar: true, bubble: true });
 });
 

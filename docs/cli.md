@@ -54,7 +54,11 @@ copied out of it, such as the kyoten plugin)
                                   Speak one line as written with its leading voice tag, no tagger
                                   and no summary, e.g. echan say "[囁き]しーっ……": the tagless text
                                   goes in the bubble and the tag's cue plays; --cue overrides the
-                                  cue (none plays none); --wait returns when the line finishes
+                                  cue (none plays none); --wait returns when the line finishes.
+                                  Inside the line, Irodori-TTS v5 takes English free-form tags
+                                  ([gentle, breathy], [soft inhalation]) and scoped tags (<soft>,
+                                  <slow>, …), Drama-3-Japanese its Japanese inline tags ([吐息], …);
+                                  tags stay out of the bubble
   avatar on|off                   Show E-chan on the desktop (starts the app), or quit her
   model [name]                    List installed models, or switch the avatar model (reloads the app)
   daemon status|stop              The background process that speaks: show it, or stop it

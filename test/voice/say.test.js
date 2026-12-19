@@ -14,6 +14,7 @@ import {
   windowsCommandLines,
 } from '../../src/voice/proc.js';
 import {
+  displayLine,
   formatIrodoriInput,
   heardAll,
   heardCoverage,
@@ -367,6 +368,12 @@ describe('looksCut', () => {
 
   test('should count inline tags of a packed request as no speech', () => {
     expect(looksCut(2 * 44100 * 2, 44100, '[優しく]あいうえお。[得意げに]かきくけこ。')).toBe(
+      false
+    );
+  });
+
+  test('should ignore scoped tag markup in v5 script lines', () => {
+    expect(looksCut(2 * 44100 * 1, 44100, '<whisper><soft>こんにちは。</soft></whisper>')).toBe(
       false
     );
   });
@@ -960,6 +967,12 @@ describe('heardAll', () => {
   test('should accept short requests when nothing can be checked', () => {
     expect(heardAll('完成。', '')).toBe(true);
   });
+
+  test('should ignore scoped tags and free-form tags in v5 script lines', () => {
+    const line = '<whisper>[gentle, breathy]こんばんは、おじさん。</whisper>';
+    expect(heardCoverage(line, 'こんばんは、おじさん')).toBe(1);
+    expect(heardAll(line, 'こんばんは、おじさん')).toBe(true);
+  });
 });
 
 describe('speakParts with an ASR check', () => {
@@ -1316,10 +1329,53 @@ describe('formatIrodoriInput on v5', () => {
     expect(formatIrodoriInput('[囁き]ないしょ、[優しく]えらいよ。', v5, 5)).toBe(
       '<whisper>ないしょ、</whisper>[gentle]えらいよ。'
     );
+    expect(formatIrodoriInput('[囁き][優しく]えらいよ。', v5, 5)).toBe('[gentle]えらいよ。');
   });
 
   test('should strip unmapped tags so no tag is read aloud', () => {
     expect(formatIrodoriInput('[謎タグ]すごいよ。[]ね。', v5, 5)).toBe('すごいよ。ね。');
+  });
+
+  test('should pass free-form English tags through for script lines', () => {
+    expect(
+      formatIrodoriInput('[囁き][gentle, breathy]ねえ、聞こえてる？[soft breathy giggle]', v5, 5, {
+        freeTags: true,
+      })
+    ).toBe('<whisper>[gentle, breathy]ねえ、聞こえてる？[soft breathy giggle]</whisper>');
+    expect(formatIrodoriInput('[囁き]ねえ、聞こえてる？[soft breathy giggle]', v5, 5)).toBe(
+      '<whisper>ねえ、聞こえてる？</whisper>'
+    );
+    expect(formatIrodoriInput('[Hello]ね。[TODO]ね。[soft]ね。', v5, 5, { freeTags: true })).toBe(
+      'ね。ね。[soft]ね。'
+    );
+  });
+
+  test('should keep literal scoped tags nested inside a mapped scope', () => {
+    expect(
+      formatIrodoriInput('[囁き]<soft>[gentle, breathy]おやすみなさい。</soft>', v5, 5, {
+        freeTags: true,
+      })
+    ).toBe('<whisper><soft>[gentle, breathy]おやすみなさい。</soft></whisper>');
+    expect(
+      formatIrodoriInput(
+        '<soft>[gentle, breathy]おやすみなさい。[long pause]また明日ね。</soft>',
+        v5,
+        5,
+        { freeTags: true }
+      )
+    ).toBe('<soft>[gentle, breathy]おやすみなさい。[long pause]また明日ね。</soft>');
+  });
+
+  test('should pass free-form tags in the request body for a script line', () => {
+    const v5Cfg = loadTts({ model: 'irodori-tts-v5' });
+    expect(
+      speechRequestBody('echan', '[囁き][gentle, breathy]こんばんは。', v5Cfg, undefined, {
+        freeTags: true,
+      }).input
+    ).toBe('<whisper>[gentle, breathy]こんばんは。</whisper>');
+    expect(speechRequestBody('echan', '[囁き]こんばんは。', v5Cfg).input).toBe(
+      '<whisper>こんばんは。</whisper>'
+    );
   });
 
   test('should keep emoji on v4 even with a tagMap present', () => {
@@ -1475,6 +1531,102 @@ describe('sayLine', () => {
     if (!parsed.ok) return;
     expect(parsed.requests.length).toBe(60);
     expect(parsed.requests.join('')).toBe(long);
+  });
+
+  test('accepts v5 free-form tags and keeps them and scoped tags in the line', () => {
+    /** @type {typeof config} */
+    const v5 = loadConfig('/unused', {
+      read: vi.fn(() => JSON.stringify({ tts: { model: 'irodori-tts-v5' } })),
+      home: '/home/me',
+    });
+    expect(sayLine('[gentle, breathy]ねえ、聞こえてる？', v5)).toEqual({
+      ok: true,
+      requests: ['ねえ、聞こえてる？'],
+      tag: '[gentle, breathy]',
+    });
+    expect(
+      sayLine('[囁き][gentle, intimate]こんばんは。[soft inhale]よく頑張ったね。', v5)
+    ).toEqual({
+      ok: true,
+      requests: ['[gentle, intimate]こんばんは。', '[soft inhale]よく頑張ったね。'],
+      tag: '[囁き]',
+    });
+    expect(sayLine('[囁き][hmph]ねえ。', v5)).toMatchObject({
+      requests: ['[hmph]ねえ。'],
+    });
+    // Engines without v5 tags refuse an English leading tag.
+    expect(sayLine('[gentle, breathy]ねえ。', config)).toMatchObject({ ok: false });
+  });
+
+  test('balances scoped tags per sentence and keeps trailing event tags with their sentence', () => {
+    /** @type {typeof config} */
+    const v5 = loadConfig('/unused', {
+      read: vi.fn(() => JSON.stringify({ tts: { model: 'irodori-tts-v5' } })),
+      home: '/home/me',
+    });
+    expect(sayLine('<soft>[gentle, breathy]おやすみなさい。また明日ね。</soft>', v5)).toEqual({
+      ok: true,
+      requests: ['<soft>[gentle, breathy]おやすみなさい。</soft>', '<soft>また明日ね。</soft>'],
+      tag: null,
+    });
+    expect(sayLine('[囁き]<soft>おやすみなさい。また明日ね。</soft>', v5)).toEqual({
+      ok: true,
+      requests: ['<soft>おやすみなさい。</soft>', '<soft>また明日ね。</soft>'],
+      tag: '[囁き]',
+    });
+    expect(sayLine('[囁き]こんばんは。[soft breathy giggle]', v5)).toEqual({
+      ok: true,
+      requests: ['こんばんは。[soft breathy giggle]'],
+      tag: '[囁き]',
+    });
+    expect(sayLine('[囁き]<emphasis>とくべつ</emphasis>な夜だよ。', v5)).toEqual({
+      ok: true,
+      requests: ['<emphasis>とくべつ</emphasis>な夜だよ。'],
+      tag: '[囁き]',
+    });
+    expect(sayLine('<soft><slow>おやすみなさい。また明日ね。</slow></soft>', v5)).toEqual({
+      ok: true,
+      requests: [
+        '<soft><slow>おやすみなさい。</slow></soft>',
+        '<soft><slow>また明日ね。</slow></soft>',
+      ],
+      tag: null,
+    });
+    expect(sayLine('<soft>おやすみなさい。</soft></soft>', v5)).toEqual({
+      ok: true,
+      requests: ['<soft>おやすみなさい。</soft>'],
+      tag: null,
+    });
+  });
+
+  test('keeps inline Drama-3-Japanese tags in the line and sends them unchanged', () => {
+    expect(sayLine('[囁き]こんばんは。[吐息]今日も頑張ったね。', config)).toEqual({
+      ok: true,
+      requests: ['こんばんは。', '[吐息]今日も頑張ったね。'],
+      tag: '[囁き]',
+    });
+    expect(speechRequestBody('echan', '[囁き][吐息]こんばんは。', config).input).toBe(
+      '[囁き][吐息]こんばんは。'
+    );
+  });
+
+  test('strips scoped tag markers on engines without v5 tags but keeps their words', () => {
+    expect(sayLine('<soft>おやすみなさい。</soft>', config)).toMatchObject({
+      ok: true,
+      requests: ['おやすみなさい。'],
+    });
+  });
+});
+
+describe('displayLine', () => {
+  test('keeps the leading tag for the cue and drops the other tags from the bubble', () => {
+    expect(displayLine('[囁き][gentle, intimate]こんばんは。[soft inhale]')).toBe(
+      '[囁き]こんばんは。'
+    );
+    expect(displayLine('こんばんは。[soft breathy giggle]')).toBe('こんばんは。');
+    expect(displayLine('[gentle, breathy]こんばんは。')).toBe('[gentle, breathy]こんばんは。');
+    expect(displayLine('[囁き]<soft>おやすみなさい。</soft>')).toBe('[囁き]おやすみなさい。');
+    expect(displayLine('<soft>[gentle]おやすみなさい。</soft>')).toBe('おやすみなさい。');
   });
 });
 

@@ -32,6 +32,21 @@ const TABLE_DELIMITER = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$/;
 const BOX_FRAME = /[│┃║├┤┬┴┼└┘┌┐┏┓┗┛┣┫┳┻╋╔╗╚╝╠╣╦╩╬]/;
 // One code point each: pictographs, card-suit hearts, and the emoji joiners (VS16 U+FE0F, ZWJ U+200D).
 const PICTOGRAPHS = /(?:[\p{Extended_Pictographic}♡♢♤♧]|\uFE0F|\u200D)/gu;
+/** Scoped tags Irodori-TTS v5 defines (`<name>…</name>`); a script line may use them directly. */
+export const V5_SCOPED_TAGS = new Set([
+  'soft',
+  'whisper',
+  'slow',
+  'fast',
+  'forceful',
+  'emphasis',
+  'stress',
+]);
+const SCOPED_NAMES = [...V5_SCOPED_TAGS].join('|');
+const SCOPED_TAG_RE = new RegExp(`</?(?:${SCOPED_NAMES})>`, 'g');
+const SCOPED_TOKEN_RE = new RegExp(`</?(${SCOPED_NAMES})>`, 'g');
+const EMPTY_SCOPE_RE = new RegExp(`<(${SCOPED_NAMES})></\\1>`, 'g');
+const SCRIPT_TAG_RE = new RegExp(`\\[[^\\]\\n]*\\]|</?(?:${SCOPED_NAMES})>`);
 
 /**
  * Share of letters that are kana or kanji; 0 when there are no letters.
@@ -211,10 +226,10 @@ export function stripPaths(text) {
  * markdown symbols, pictographs, and secrets.
  *
  * @param {string} text
- * @param {{ clean?: boolean, keepNumbers?: boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`
+ * @param {{ clean?: boolean, keepNumbers?: boolean, keepScopes?: boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`; `keepScopes`: keep v5 scoped tags (`<soft>…</soft>`)
  * @returns {string}
  */
-function stripMarkup(text, { clean = false, keepNumbers = false } = {}) {
+function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = false } = {}) {
   const kept = [];
   let fence = null;
   let table = false;
@@ -270,8 +285,18 @@ function stripMarkup(text, { clean = false, keepNumbers = false } = {}) {
     safe
       .split(REDACTED)
       .join(' ')
-      .replace(/<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
+      .replace(/<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, (match, name) =>
+        keepScopes &&
+        V5_SCOPED_TAGS.has(name) &&
+        match.startsWith(`<${name}>`) &&
+        match.endsWith(`</${name}>`)
+          ? match
+          : ' '
+      )
+      .replace(/<[^>]+>/g, (tag) => {
+        const scoped = /^<(\/?)([a-z][\w-]*)>$/.exec(tag);
+        return keepScopes && scoped && V5_SCOPED_TAGS.has(scoped[2]) ? tag : ' ';
+      })
       .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
       .replace(/https?:\/\/[^\s()（）「」、。]+/g, ' ')
@@ -293,7 +318,10 @@ function stripMarkup(text, { clean = false, keepNumbers = false } = {}) {
       // hashtag, "Q4_K_M" mumbled, a vowel-less word such as "pnpm" cut short.
       .replace(/#(?=\d)/g, '')
       .replace(/(?<=[A-Za-z0-9])_(?=[A-Za-z0-9])/g, ' ')
-      .replace(/\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g, (word) => word.toUpperCase())
+      .replace(
+        /(\[[^\]\n]*\])|\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g,
+        (match, tag) => tag ?? match.toUpperCase()
+      )
       .replace(/[（(「『[]\s*[）)」』\]]/g, '')
   );
 }
@@ -396,6 +424,17 @@ function sliceLongPiece(piece, limit) {
       if (cut > 1 && code >= 0xd800 && code <= 0xdbff) cut -= 1;
     }
 
+    // 5. Never cut inside a [tag] or a <scoped> tag.
+    const span = [...rest.matchAll(/\[[^\]\n]*\]|<[^>\n]*>/g)].find(
+      (m) =>
+        cut > /** @type {number} */ (m.index) && cut < /** @type {number} */ (m.index) + m[0].length
+    );
+    if (span) {
+      const start = /** @type {number} */ (span.index);
+      cut = start > 0 ? start : start + span[0].length;
+      dropSep = false;
+    }
+
     const head = (dropSep ? rest.slice(0, cut).replace(/[・\s]+$/, '') : rest.slice(0, cut)).trim();
     if (head) parts.push(head);
     const tail = rest.slice(cut);
@@ -446,20 +485,89 @@ export function splitRequests(text, chunkChars) {
   });
 }
 
+/** @param {string} text */
+const stripScriptTags = (text) => text.replace(SCOPED_TAG_RE, '').replace(/\[[^\]\n]*\]/g, '');
+
+/** Whether a request holds letters or numbers besides tags. @param {string} text */
+const hasSpeech = (text) => /[\p{L}\p{N}]/u.test(stripScriptTags(text));
+
+/**
+ * Joins a request that only carries tags (an event tag, or a closing scope left after a
+ * sentence break) onto the request before it, so breaths and closing tags stay with their
+ * sentence.
+ * @param {string[]} requests
+ */
+function mergeEventRequests(requests) {
+  /** @type {string[]} */
+  const out = [];
+  for (const request of requests) {
+    if (out.length > 0 && !hasSpeech(request) && SCRIPT_TAG_RE.test(request)) {
+      out[out.length - 1] += request;
+    } else {
+      out.push(request);
+    }
+  }
+  return out;
+}
+
+/**
+ * Makes every request carry its own scoped tags: scopes opened in an earlier request are
+ * reopened here, and scopes still open at its end are closed, so splitting a line into
+ * sentences never leaves a missing or stray `<name>` tag.
+ * @param {string[]} requests
+ */
+function balanceScopes(requests) {
+  /** @type {string[]} */
+  const open = [];
+  /** @type {string[]} */
+  const out = [];
+  for (const request of requests) {
+    let body = open.map((name) => `<${name}>`).join('');
+    let last = 0;
+    for (const m of request.matchAll(SCOPED_TOKEN_RE)) {
+      body += request.slice(last, m.index);
+      last = /** @type {number} */ (m.index) + m[0].length;
+      const name = /** @type {string} */ (m[1]);
+      if (m[0].startsWith('</')) {
+        const at = open.lastIndexOf(name);
+        if (at < 0) continue;
+        open.splice(at, 1);
+        body += m[0];
+      } else {
+        open.push(name);
+        body += m[0];
+      }
+    }
+    body += request.slice(last);
+    body += [...open]
+      .reverse()
+      .map((name) => `</${name}>`)
+      .join('');
+    body = body.replace(EMPTY_SCOPE_RE, '');
+    if (hasSpeech(body) || /\[[^\]\n]*\]/.test(body)) out.push(body);
+  }
+  return out;
+}
+
 /**
  * A script is explicitly requested, so keep numbers and non-Japanese lines and apply no
  * reply-length limit. Still redact and shape the text before sending it to the engine.
  * For v5 scopes every stop ends the effect, even inside quotes or without a space.
+ * On Irodori-TTS v5 the line may keep the model's scoped tags (`<soft>…</soft>`, …) and
+ * free-form tags (`[gentle, breathy]`); every sentence carries its own scoped tags.
  * @param {string} text
  * @param {number} chunkChars
  * @param {boolean} scoped
+ * @param {boolean} [v5]
  */
-export function scriptRequests(text, chunkChars, scoped) {
-  const prose = stripMarkup(text, { keepNumbers: true });
-  return splitRequests(
+export function scriptRequests(text, chunkChars, scoped, v5 = false) {
+  const shaped = stripMarkup(text, { keepNumbers: true, keepScopes: true });
+  const prose = v5 ? shaped : shaped.replace(SCOPED_TAG_RE, '');
+  const requests = splitRequests(
     scoped ? prose.replace(/[。！？!?]+[」』）)】］\]]*/gu, '$&\n') : prose,
     chunkChars
   );
+  return v5 ? balanceScopes(mergeEventRequests(requests)) : requests;
 }
 
 /**
