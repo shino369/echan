@@ -646,12 +646,10 @@ export function sayLine(text, config) {
         )
       : Object.keys(config.style?.tags ?? STYLE_DEFAULTS.tags);
   const tag = lead && allowed.includes(lead) ? lead : null;
-  if (
-    lead &&
-    !tag &&
-    !(v5 && isV5FreeTag(lead)) &&
-    !(config.engine === 'drama' && DRAMA_TAGS.has(lead))
-  ) {
+  /** @param {string} candidate */
+  const nativeTag = (candidate) =>
+    (v5 && isV5FreeTag(candidate)) || (config.engine === 'drama' && DRAMA_TAGS.has(candidate));
+  if (lead && !tag && !nativeTag(lead)) {
     return {
       ok: false,
       error: `unknown voice tag ${lead}`,
@@ -665,7 +663,8 @@ export function sayLine(text, config) {
     body,
     config.chunkChars,
     tag !== null && scopedTags(config).has(tag),
-    v5
+    v5,
+    (candidate) => nativeTag(candidate) || allowed.includes(candidate)
   );
   if (!requests.some(hasSpeech)) {
     return {

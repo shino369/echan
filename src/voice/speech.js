@@ -230,10 +230,10 @@ export function stripPaths(text) {
  * markdown symbols, pictographs, and secrets.
  *
  * @param {string} text
- * @param {{ clean?: boolean, keepNumbers?: boolean, keepScopes?: boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`; `keepScopes`: keep v5 scoped tags (`<soft>…</soft>`)
+ * @param {{ clean?: boolean, keepNumbers?: boolean, keepScopes?: boolean, isTag?: (tag: string) => boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`; `keepScopes`: keep v5 scoped tags (`<soft>…</soft>`)
  * @returns {string}
  */
-function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = false } = {}) {
+function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = false, isTag } = {}) {
   const kept = [];
   let fence = null;
   let table = false;
@@ -294,8 +294,12 @@ function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = fa
         const scoped = /^<(\/?)([a-z][\w-]*)>$/.exec(tag);
         return keepScopes && scoped && V5_SCOPED_TAGS.has(scoped[2]) ? tag : ' ';
       })
-      .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
-      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/(!?)\[([^\]]*)\]\(([^)]*)\)/g, (match, image, label, target) => {
+        // In a script, [soft inhale](Are you awake?) is dialogue. Still strip
+        // actual Markdown destinations such as URLs, paths and anchors.
+        if (isTag?.(`[${label}]`) && !/^(?:[\w+.-]+:|#)|[/\\]|\.\w+$/u.test(target)) return match;
+        return image ? ' ' : label || match;
+      })
       .replace(/https?:\/\/[^<\s()（）「」、。]+/g, ' ')
   );
   return (
@@ -566,9 +570,10 @@ export function balanceScopes(requests) {
  * @param {number} chunkChars
  * @param {boolean} scoped
  * @param {boolean} [v5]
+ * @param {(tag: string) => boolean} [isTag]
  */
-export function scriptRequests(text, chunkChars, scoped, v5 = false) {
-  const shaped = stripMarkup(text, { keepNumbers: true, keepScopes: true });
+export function scriptRequests(text, chunkChars, scoped, v5 = false, isTag) {
+  const shaped = stripMarkup(text, { keepNumbers: true, keepScopes: true, isTag });
   const prose = v5 ? shaped : shaped.replace(SCOPED_TAG_RE, '');
   const requests = splitRequests(
     scoped || (v5 && prose.includes('<'))

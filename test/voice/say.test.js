@@ -1631,6 +1631,19 @@ describe('sayLine', () => {
     expect(sayLine('[gentle, breathy]ねえ。', config)).toMatchObject({ ok: false });
   });
 
+  test('keeps parenthesized speech after native tags and still cleans up Markdown', () => {
+    const v5 = { ...config, engine: /** @type {const} */ ('irodori'), model: 'irodori-tts-v5' };
+    expect(sayLine('[soft inhale](Are you awake?)', v5)).toMatchObject({
+      requests: ['[soft inhale](Are you awake?)'],
+    });
+    expect(sayLine('[囁き]ねえ![吐息](聞こえる？)', config)).toMatchObject({
+      requests: ['ねえ![吐息](聞こえる？)'],
+    });
+    expect(sayLine('見てね。[link](https://example.com)だよ。![図](image.png)', v5)).toMatchObject({
+      requests: ['見てね。', 'linkだよ。'],
+    });
+  });
+
   test('keeps a leading v5 sound at its original position across sentences', () => {
     const v5 = { ...config, engine: /** @type {const} */ ('irodori'), model: 'irodori-tts-v5' };
     expect(sayLine('[soft breathy giggle]<soft>ねえ？聞こえる？</soft>', v5)).toEqual({
