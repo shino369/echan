@@ -424,7 +424,7 @@ describe('main', () => {
     expect(out.join('')).toContain('hookSpecificOutput');
     const reminder = JSON.parse(out.join('')).hookSpecificOutput.additionalContext;
     expect(reminder).toContain('Full control is on');
-    expect(reminder).not.toContain('react to your work');
+    expect(reminder).not.toMatch(/react to your work/i);
     expect(reminder).toContain('control off');
     // The native DSH observer shares deliver(), which also skips in control mode.
     expect(

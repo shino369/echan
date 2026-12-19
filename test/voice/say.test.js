@@ -1644,6 +1644,15 @@ describe('sayLine', () => {
     });
   });
 
+  test.each(['10:30だよ。', '3.14', '12/25', 'Note: wait'])(
+    'preserves parenthesized dialogue containing %s after a sound',
+    (words) => {
+      const v5 = { ...config, engine: /** @type {const} */ ('irodori'), model: 'irodori-tts-v5' };
+      const line = `[soft inhale](${words})`;
+      expect(sayLine(line, v5)).toMatchObject({ requests: [line] });
+    }
+  );
+
   test('keeps a leading v5 sound at its original position across sentences', () => {
     const v5 = { ...config, engine: /** @type {const} */ ('irodori'), model: 'irodori-tts-v5' };
     expect(sayLine('[soft breathy giggle]<soft>ねえ？聞こえる？</soft>', v5)).toEqual({

@@ -47,6 +47,9 @@ const SCOPED_TAG_RE = new RegExp(`</?(?:${SCOPED_NAMES})>`, 'g');
 const SCOPED_TOKEN_RE = new RegExp(`</?(${SCOPED_NAMES})>`, 'g');
 const EMPTY_SCOPE_RE = new RegExp(`<(${SCOPED_NAMES})>\\s*</\\1>`, 'g');
 const HTML_BLOCK = /<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+// Only an identifiable link destination takes precedence over scripted dialogue.
+const LINK_TARGET =
+  /^(?:[a-z][\w+.-]*:\/\/|mailto:|tel:|#|(?:\.{0,2}|[a-z]:)[/\\])|^[^\s?#]+\.[a-z][a-z\d]*(?:[?#].*)?$/i;
 const SCRIPT_HTML_BLOCK = new RegExp(`(?!<(?:${SCOPED_NAMES})>)${HTML_BLOCK.source}`, 'gi');
 // Include opening punctuation up to the first spoken letter or number.
 const TAG_RUN = /(?:(?:\[[^\]\n]*\]|<[^>\n]*>)[^\p{L}\p{N}[<]*)+/gu;
@@ -297,7 +300,7 @@ function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = fa
       .replace(/(!?)\[([^\]]*)\]\(([^)]*)\)/g, (match, image, label, target) => {
         // In a script, [soft inhale](Are you awake?) is dialogue. Still strip
         // actual Markdown destinations such as URLs, paths and anchors.
-        if (isTag?.(`[${label}]`) && !/^(?:[\w+.-]+:|#)|[/\\]|\.\w+$/u.test(target)) return match;
+        if (isTag?.(`[${label}]`) && !LINK_TARGET.test(target.trim())) return match;
         return image ? ' ' : label || match;
       })
       .replace(/https?:\/\/[^<\s()（）「」、。]+/g, ' ')
