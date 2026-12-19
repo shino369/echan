@@ -515,7 +515,10 @@ export function createDaemon(deps) {
       if (queued >= MAX_QUEUE) return Promise.resolve({ ok: false, error: 'daemon queue full' });
       const parsed = sayLine(body.text, config);
       if (!parsed.ok) return Promise.resolve(parsed);
-      const cue = /** @type {string | null | undefined} */ (body.cue);
+      // A free-form delivery tag must not trigger a same-named avatar cue.
+      const cue = /** @type {string | null | undefined} */ (
+        body.cue === undefined && parsed.freeTag ? null : body.cue
+      );
       const job = {
         requests: parsed.requests,
         tags: parsed.requests.map(() => parsed.tag),

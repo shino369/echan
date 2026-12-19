@@ -23,7 +23,7 @@ import {
 } from './config.js';
 import { claimGeneration, isCurrentGeneration, stopRecorded } from './proc.js';
 import { needsSpoken, spokenParts } from './spoken.js';
-import { scriptRequests, V5_SCOPED_TAGS } from './speech.js';
+import { balanceScopes, scriptRequests, V5_SCOPED_TAGS } from './speech.js';
 import { pickTags, rulesTag } from './tag.js';
 import { engineErrorDetail, wavFile } from './voice.js';
 
@@ -265,51 +265,22 @@ const spokenChars = (/** @type {string} */ text) =>
 const hasSpeech = (text) => /[\p{L}\p{N}]/u.test(text.replace(UNSPOKEN, ''));
 
 /**
- * Split a joined request into its sentences for a per-sentence retry: the leading
- * `[tag]` goes on every piece, a tag-only leftover after the last stop (such as a
- * closing `</soft>`) stays with the sentence before it, and scoped tags are closed
- * and reopened around each piece so no piece has a missing or stray `<name>` tag.
+ * Split the request body for a per-sentence retry. Inline events stay in place.
+ * Keep trailing tags with the preceding sentence and balance scopes per piece.
  * Null when the request is a single sentence.
  *
  * @param {string} input
  * @returns {string[] | null}
  */
 function retryPieces(input) {
-  const tag = input.match(/^\[[^\]\n]*\]/)?.[0] ?? '';
-  const raw = input.slice(tag.length).match(/[^。！？!?]+[。！？!?]*/g) ?? [];
+  const raw = input.match(/[^。！？!?]+[。！？!?]*/g) ?? [];
   /** @type {string[]} */
   const merged = [];
   for (const piece of raw) {
     if (merged.length > 0 && !hasSpeech(piece)) merged[merged.length - 1] += piece;
     else merged.push(piece);
   }
-  if (merged.length <= 1) return null;
-  /** @type {string[]} */
-  const open = [];
-  return merged.map((piece) => {
-    let body = open.map((name) => `<${name}>`).join('');
-    let last = 0;
-    for (const m of piece.matchAll(SCOPED_TAG_RE)) {
-      body += piece.slice(last, m.index);
-      last = /** @type {number} */ (m.index) + m[0].length;
-      const name = m[0].slice(m[0].startsWith('</') ? 2 : 1, -1);
-      if (m[0].startsWith('</')) {
-        const at = open.lastIndexOf(name);
-        if (at < 0) continue;
-        open.splice(at, 1);
-        body += m[0];
-      } else {
-        open.push(name);
-        body += m[0];
-      }
-    }
-    body += piece.slice(last);
-    body += [...open]
-      .reverse()
-      .map((name) => `</${name}>`)
-      .join('');
-    return `${tag}${body.replace(EMPTY_SCOPE, '')}`;
-  });
+  return merged.length > 1 ? balanceScopes(merged) : null;
 }
 
 /**
@@ -392,11 +363,13 @@ function scoreTake(input, take, cut, heard, heardOk) {
  * Make one request, check every attempt (including the final retry), split
  * multi-sentence failures sentence by sentence, and play the best take.
  *
- * @param {string} input
+ * @param {string} text
+ * @param {string | null} tag Only the line tag repeats on each retry piece.
  * @param {SpeakDeps} deps
  * @param {(line: string) => void} log
  */
-async function speakOne(input, deps, log) {
+async function speakOne(text, tag, deps, log) {
+  const input = (tag ?? '') + text;
   const alive = deps.isAlive ?? (() => true);
   if (!alive()) return;
   const minCoverage = deps.asrMinCoverage ?? DEFAULT_ASR_MIN_COVERAGE;
@@ -448,11 +421,11 @@ async function speakOne(input, deps, log) {
     // A joined request is remade one sentence at a time on its first failure:
     // the first short take is ready quickly, avoiding long retry silence.
     if (attempt < MAX_RETRIES) {
-      const pieces = retryPieces(input);
+      const pieces = retryPieces(text);
       if (pieces) {
         for (const piece of pieces) {
           if (!alive()) return;
-          await speakOne(piece, deps, log);
+          await speakOne(piece, tag, deps, log);
         }
         return;
       }
@@ -524,8 +497,7 @@ export async function speakAll(requests, deps) {
         : { requests: slice, tags: sliceTags };
     for (let j = 0; j < packed.requests.length; j++) {
       if (!alive()) return;
-      const tag = packed.tags[j];
-      await speakOne(tag ? `${tag}${packed.requests[j]}` : packed.requests[j], deps, log);
+      await speakOne(packed.requests[j], packed.tags[j], deps, log);
     }
   };
 
@@ -544,7 +516,7 @@ export async function speakAll(requests, deps) {
     }
     const tag = deps.fallback(i);
     const text = packChars > 0 ? ended(requests[i]) : requests[i];
-    await speakOne(tag ? `${tag}${text}` : text, deps, log);
+    await speakOne(text, tag, deps, log);
   }
 }
 
@@ -567,7 +539,7 @@ export async function speakParts(parts, deps) {
     for (let i = 0; i < part.requests.length; i++) {
       if (!alive()) return;
       const tag = part.tags[i] ?? deps.fallback(part.requests[i]);
-      await speakOne(tag ? `${tag}${part.requests[i]}` : part.requests[i], deps, log);
+      await speakOne(part.requests[i], tag, deps, log);
     }
   }
 }
@@ -666,7 +638,7 @@ export const isV5FreeTag = (tag) => tag.length <= 60 && V5_FREE_TAG.test(tag);
  *
  * @param {string} text
  * @param {import('./config.js').VoiceConfig} config
- * @returns {{ ok: true, requests: string[], tag: string | null } | { ok: false, error: string, fix: string }}
+ * @returns {{ ok: true, requests: string[], tag: string | null, freeTag?: boolean } | { ok: false, error: string, fix: string }}
  */
 export function sayLine(text, config) {
   text = text.trim();
@@ -679,7 +651,8 @@ export function sayLine(text, config) {
           (tag) => typeof mapping[tag] === 'string' && mapping[tag].trim()
         )
       : Object.keys(config.style?.tags ?? STYLE_DEFAULTS.tags);
-  if (lead && !allowed.includes(lead) && !(v5 && isV5FreeTag(lead))) {
+  const freeTag = lead !== null && !allowed.includes(lead);
+  if (freeTag && !(v5 && isV5FreeTag(lead))) {
     return {
       ok: false,
       error: `unknown voice tag ${lead}`,
@@ -702,7 +675,7 @@ export function sayLine(text, config) {
       fix: 'give a line, e.g. echan say "[囁き]こんにちは"',
     };
   }
-  return { ok: true, requests, tag: lead };
+  return { ok: true, requests, tag: lead, ...(freeTag && { freeTag }) };
 }
 
 /**

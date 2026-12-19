@@ -5,6 +5,15 @@ import { japaneseShare, scriptRequests, splitRequests, toSpeech } from '../../sr
 const config = { maxChars: 600, chunkChars: 80 };
 
 describe('toSpeech', () => {
+  test('keeps automatic pronunciation and chunk limits for ordinary bracketed text', () => {
+    expect(toSpeech('テストは [pnpm] だよ。', config)).toEqual(['テストは [PNPM] だよ。']);
+    const line = '[' + 'あ'.repeat(60) + ']以上です。';
+    expect(toSpeech(line, { ...config, chunkChars: 50 })).toEqual([
+      line.slice(0, 50),
+      line.slice(50),
+    ]);
+  });
+
   test('drops fenced code blocks, tables, HTML, and images', () => {
     const text = [
       '設計書を直したよ。',
@@ -350,6 +359,33 @@ describe('splitRequests', () => {
     expect(splitRequests(scoped, 50)).toEqual([
       'あ'.repeat(44),
       '<emphasis>とくべつ</emphasis>' + 'い'.repeat(6),
+    ]);
+  });
+
+  test('keeps adjacent tags with their words even when the tags alone exceed the limit', () => {
+    const line = '[calm, reflective narrative tone][soft breathy giggle]今日はこんなお話だよ。';
+    expect(scriptRequests(line, 50, true, true)).toEqual([line]);
+    const spaced = line.replace('][', '] [');
+    expect(scriptRequests('ねえ。' + spaced, 50, true, true)).toEqual(['ねえ。', spaced]);
+    expect(scriptRequests('ねえ' + line, 50, true, true)).toEqual(['ねえ', line]);
+    expect(splitRequests('[pause]𠮟るよ。', 8)).toEqual(['[pause]𠮟', 'るよ。']);
+  });
+
+  test('balances literal scopes at stops inside quotes without a mapped voice tag', () => {
+    expect(scriptRequests('<soft>「本当？好き?本当に？」</soft>', 50, false, true)).toEqual([
+      '<soft>「本当？</soft>',
+      '<soft>好き?</soft>',
+      '<soft>本当に？」</soft>',
+    ]);
+  });
+
+  test('drops URLs and HTML within scopes without losing the words after them', () => {
+    expect(scriptRequests('<soft>https://example.com</soft>おやすみ。', 50, true, true)).toEqual([
+      'おやすみ。',
+    ]);
+    expect(scriptRequests('<soft>ねえ。<b>hidden</b>しっ。</soft>', 50, true, true)).toEqual([
+      '<soft>ねえ。</soft>',
+      '<soft>しっ。</soft>',
     ]);
   });
 

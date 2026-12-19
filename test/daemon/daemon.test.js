@@ -1186,6 +1186,11 @@ describe('createDaemon', () => {
       ['[囁き]お耳を貸してね。', undefined],
       ['[囁き]ねえ。', undefined],
     ]);
+    // A free-form tag has no cue, even if the avatar maps the same name.
+    const free = await daemon.say({ text: '[gentle]おやすみ。' });
+    if (!free.ok) throw new Error(free.error);
+    await free.done;
+    expect(lines.at(-1)).toEqual(['[gentle]おやすみ。', null]);
   });
 
   it('say plays no cue for an inline tag when the line has no leading tag', async () => {

@@ -45,7 +45,10 @@ export const V5_SCOPED_TAGS = new Set([
 const SCOPED_NAMES = [...V5_SCOPED_TAGS].join('|');
 const SCOPED_TAG_RE = new RegExp(`</?(?:${SCOPED_NAMES})>`, 'g');
 const SCOPED_TOKEN_RE = new RegExp(`</?(${SCOPED_NAMES})>`, 'g');
-const EMPTY_SCOPE_RE = new RegExp(`<(${SCOPED_NAMES})></\\1>`, 'g');
+const EMPTY_SCOPE_RE = new RegExp(`<(${SCOPED_NAMES})>\\s*</\\1>`, 'g');
+const HTML_BLOCK = /<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/gi;
+const SCRIPT_HTML_BLOCK = new RegExp(`(?!<(?:${SCOPED_NAMES})>)${HTML_BLOCK.source}`, 'gi');
+const TAG_RUN = /(?:(?:\[[^\]\n]*\]|<[^>\n]*>)[ \t「『（(…]*)+/g;
 const SCRIPT_TAG_RE = new RegExp(`\\[[^\\]\\n]*\\]|</?(?:${SCOPED_NAMES})>`);
 
 /**
@@ -285,21 +288,14 @@ function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = fa
     safe
       .split(REDACTED)
       .join(' ')
-      .replace(/<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, (match, name) =>
-        keepScopes &&
-        V5_SCOPED_TAGS.has(name) &&
-        match.startsWith(`<${name}>`) &&
-        match.endsWith(`</${name}>`)
-          ? match
-          : ' '
-      )
+      .replace(keepScopes ? SCRIPT_HTML_BLOCK : HTML_BLOCK, ' ')
       .replace(/<[^>]+>/g, (tag) => {
         const scoped = /^<(\/?)([a-z][\w-]*)>$/.exec(tag);
         return keepScopes && scoped && V5_SCOPED_TAGS.has(scoped[2]) ? tag : ' ';
       })
       .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-      .replace(/https?:\/\/[^\s()（）「」、。]+/g, ' ')
+      .replace(/https?:\/\/[^<\s()（）「」、。]+/g, ' ')
   );
   return (
     withoutPaths
@@ -319,8 +315,10 @@ function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = fa
       .replace(/#(?=\d)/g, '')
       .replace(/(?<=[A-Za-z0-9])_(?=[A-Za-z0-9])/g, ' ')
       .replace(
-        /(\[[^\]\n]*\])|\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g,
-        (match, tag) => tag ?? match.toUpperCase()
+        keepScopes
+          ? /\[[^\]\n]*\]|\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g
+          : /\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g,
+        (match) => (match.startsWith('[') ? match : match.toUpperCase())
       )
       .replace(/[（(「『[]\s*[）)」』\]]/g, '')
   );
@@ -364,20 +362,25 @@ const WORD_CHAR = /[A-Za-z0-9._-]/;
  *
  * @param {string} piece
  * @param {number} limit
+ * @param {boolean} protectTags
  * @returns {string[]}
  */
-function sliceLongPiece(piece, limit) {
+function sliceLongPiece(piece, limit, protectTags) {
   let rest = piece.trim();
-  const max = Number.isFinite(limit) ? Math.floor(limit) : Infinity;
-  if (max < 1) return rest ? [rest] : [];
+  const width = Number.isFinite(limit) ? Math.floor(limit) : Infinity;
+  if (width < 1) return rest ? [rest] : [];
   const parts = [];
-  while (rest.length > max) {
-    const minSoft = Math.max(1, Math.floor(max / 2));
-    // A tag is one unit with the text after it: never cut inside it or right after it.
-    const spans = [...rest.matchAll(/\[[^\]\n]*\]|<[^>\n]*>/g)].map((m) => [
+  while (rest.length > width) {
+    // Adjacent tags describe the same words. If the prefix fills the budget,
+    // allow a normal chunk of speech after it instead of sending tags alone.
+    const spans = (protectTags ? [...rest.matchAll(TAG_RUN)] : []).map((m) => [
       /** @type {number} */ (m.index),
       /** @type {number} */ (m.index) + m[0].length,
     ]);
+    const prefix = spans[0]?.[0] === 0 ? spans[0][1] : 0;
+    const max = prefix >= width ? prefix + width : width;
+    if (rest.length <= max) break;
+    const minSoft = Math.max(1, Math.floor(max / 2));
     const blocked = (/** @type {number} */ k) => spans.some(([s, e]) => k > s && k <= e);
     let cut = -1;
     let dropSep = false;
@@ -427,14 +430,14 @@ function sliceLongPiece(piece, limit) {
       cut = max;
       dropSep = false;
       const code = rest.charCodeAt(cut - 1);
-      if (cut > 1 && code >= 0xd800 && code <= 0xdbff) cut -= 1;
+      // Keep the first spoken code point with its tags even if it needs two units.
+      if (code >= 0xd800 && code <= 0xdbff) cut += cut === prefix + 1 ? 1 : -1;
     }
 
     // 5. Never cut inside a [tag] or a <scoped> tag, or right after one.
     const span = spans.find(([s, e]) => cut > s && cut <= e);
     if (span) {
-      const [start, end] = span;
-      cut = start > 0 ? start : end;
+      cut = span[0];
       dropSep = false;
     }
 
@@ -454,9 +457,10 @@ function sliceLongPiece(piece, limit) {
  *
  * @param {string} text
  * @param {number} chunkChars
+ * @param {boolean} [protectTags]
  * @returns {string[]}
  */
-export function splitRequests(text, chunkChars) {
+export function splitRequests(text, chunkChars, protectTags = true) {
   const sentences = text
     .split(/\n+/)
     .flatMap(sentencesOf)
@@ -468,7 +472,7 @@ export function splitRequests(text, chunkChars) {
     const pieces = sentence.match(/[^、]+(?:、|$)/g) ?? [sentence];
     const out = [];
     for (const piece of pieces) {
-      const parts = sliceLongPiece(piece, chunkChars);
+      const parts = sliceLongPiece(piece, chunkChars, protectTags);
       for (let i = 0; i < parts.length; i += 1) {
         const part = parts[i];
         const last = out.length - 1;
@@ -519,7 +523,7 @@ function mergeEventRequests(requests) {
  * sentences never leaves a missing or stray `<name>` tag.
  * @param {string[]} requests
  */
-function balanceScopes(requests) {
+export function balanceScopes(requests) {
   /** @type {string[]} */
   const open = [];
   /** @type {string[]} */
@@ -567,7 +571,9 @@ export function scriptRequests(text, chunkChars, scoped, v5 = false) {
   const shaped = stripMarkup(text, { keepNumbers: true, keepScopes: true });
   const prose = v5 ? shaped : shaped.replace(SCOPED_TAG_RE, '');
   const requests = splitRequests(
-    scoped ? prose.replace(/[。！？!?]+[」』）)】］\]]*/gu, '$&\n') : prose,
+    scoped || (v5 && prose.includes('<'))
+      ? prose.replace(/[。！？!?]+[」』）)】］\]]*/gu, '$&\n')
+      : prose,
     chunkChars
   );
   return v5 ? balanceScopes(mergeEventRequests(requests)) : requests;
@@ -587,7 +593,7 @@ export function toSpeech(text, config, options = {}) {
   if (japaneseShare(prose) < MIN_JAPANESE_SHARE) return [];
   const out = [];
   let total = 0;
-  for (const request of splitRequests(prose, config.chunkChars)) {
+  for (const request of splitRequests(prose, config.chunkChars, false)) {
     if (!hasJapanese(request)) continue;
     if (total + request.length > config.maxChars) break;
     out.push(request);

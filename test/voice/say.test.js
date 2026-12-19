@@ -556,6 +556,26 @@ describe('speakAll', () => {
     expect(/** @type {any} */ (synth).mock.calls[0][0]).toBe('えらいね。');
   });
 
+  test('should keep an inline breath only on the first piece of a retried quote', async () => {
+    const quote = '[soft inhalation]「本当？好き？」';
+    const synth = vi.fn(async (input) => ({ pcm: pcm(input === quote ? 0.1 : 2), rate: 44100 }));
+    await speakAll(['ねえ。', quote], {
+      tags: Promise.resolve({ tags: [null, null] }),
+      fallback: () => null,
+      firstWaitMs: 0,
+      synth,
+      play: vi.fn(),
+      gapMs: 0,
+      verifyTakes: true,
+    });
+    expect(synth.mock.calls.map(([input]) => input)).toEqual([
+      'ねえ。',
+      quote,
+      '[soft inhalation]「本当？',
+      '好き？」',
+    ]);
+  });
+
   test('should retry a cut take with another seed at most twice', async () => {
     const synth = vi
       .fn()
@@ -1596,6 +1616,7 @@ describe('sayLine', () => {
       ok: true,
       requests: ['ねえ、聞こえてる？'],
       tag: '[gentle, breathy]',
+      freeTag: true,
     });
     expect(
       sayLine('[囁き][gentle, intimate]こんばんは。[soft inhale]よく頑張ったね。', v5)
