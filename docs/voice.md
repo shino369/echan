@@ -731,8 +731,9 @@ node cli/echan.js control off                                   # back to automa
   `[soft breathy giggle]`, `[pause]`) and the seven scoped tags (`<soft>`, `<whisper>`, `<slow>`,
   `<fast>`, `<forceful>`, `<emphasis>`, `<stress>`), re-balanced per sentence so a scope may
   wrap the line. Drama-3-Japanese passes Japanese inline tags from its tag list (`[吐息]`,
-  `[照れながら]`, `[少し間を置いて]`, …) through as written; Irodori-TTS v4.1 keeps only the
-  leading voice tag. Manual lines keep countdowns and non-Japanese sentences that automatic
+  `[照れながら]`, `[少し間を置いて]`, …) through as written; Irodori-TTS v4.1 maps the configured
+  voice tags to their emoji (inline ones included) and drops other tags. Manual lines keep
+  countdowns and non-Japanese sentences that automatic
   replies filter out. Markup cleanup and secret redaction still apply.
 - When a sentence's audio starts, the spoken words appear in the dialogue box — the leading tag
   is stripped and the line's other tags are removed — and the leading tag's cue from

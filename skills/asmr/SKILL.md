@@ -87,9 +87,9 @@ sound-only take.
 
 ### All engines
 
-- English free-form tags and `<scoped>` tags are Irodori-TTS v5 only. On Drama-3-Japanese only
-  its Japanese tags apply; on Irodori-TTS v4.1 only the leading voice tag applies (mapped to its
-  emoji), and other tags are dropped.
+- English free-form tags and `<scoped>` tags are Irodori-TTS v5 only; on Drama-3-Japanese only
+  its Japanese tags apply. On Irodori-TTS v4.1 the configured voice tags map to their emoji
+  (inline ones included), and other tags are dropped.
 - The cue comes from the leading configured voice tag (`motions.json`); inline tags never change
   it, so use `--cue <name>` for the avatar.
 - The line is spoken exactly as written — no tagger, no summary, no reply-length cap — after
