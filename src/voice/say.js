@@ -14,7 +14,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { settingsPath, statePath } from '../shared/paths.js';
 import { migrateLegacyConfigSafely } from '../shared/config.js';
-import { IRODORI_DEFAULTS, irodoriVersion, isPddModel, loadConfig } from './config.js';
+import {
+  IRODORI_DEFAULTS,
+  STYLE_DEFAULTS,
+  irodoriVersion,
+  isPddModel,
+  loadConfig,
+} from './config.js';
 import { claimGeneration, isCurrentGeneration, stopRecorded } from './proc.js';
 import { needsSpoken, spokenParts } from './spoken.js';
 import { scriptRequests } from './speech.js';
@@ -401,6 +407,7 @@ async function speakOne(input, deps, log) {
 
   if (!bestTake || !alive()) return;
   const audio = fadeMs > 0 ? polishPcm(bestTake.pcm, bestTake.rate, fadeMs) : bestTake.pcm;
+  if (!audio.length) throw new Error('engine returned empty audio');
   // The line (with its tag) starts where this take starts: the avatar shows it then.
   deps.onLine?.(input);
   deps.play(audio, bestTake.rate);
@@ -592,7 +599,7 @@ const LEADING_TAG = /^\[[^\]\n]*\]/;
 
 /**
  * Split a full-control `say` line into its explicit voice tag and speech requests. The leading
- * `[tag]` must be one of the configured voice tags (style tags, else the Irodori tag map); the
+ * `[tag]` must be one of the configured voice tags (the active engine's tag map); the
  * text is shaped and split like a reply, with no tagger and no summary.
  *
  * @param {string} text
@@ -600,9 +607,14 @@ const LEADING_TAG = /^\[[^\]\n]*\]/;
  * @returns {{ ok: true, requests: string[], tag: string | null } | { ok: false, error: string, fix: string }}
  */
 export function sayLine(text, config) {
+  text = text.trim();
   const lead = text.match(LEADING_TAG)?.[0] ?? null;
-  const tagMap = config.irodori?.tagMap ?? IRODORI_DEFAULTS.tagMap;
-  const allowed = [...new Set([...Object.keys(config.style?.tags ?? {}), ...Object.keys(tagMap)])];
+  const mapping = irodoriVersion(config.model) === 5 ? 'tagMap' : 'tagEmoji';
+  const allowed = Object.keys(
+    config.engine === 'irodori'
+      ? config.irodori[mapping]
+      : (config.style?.tags ?? STYLE_DEFAULTS.tags)
+  );
   if (lead && !allowed.includes(lead)) {
     return {
       ok: false,
@@ -610,7 +622,7 @@ export function sayLine(text, config) {
       fix: `use one of: ${allowed.join(' ')} — e.g. echan say "${allowed[0]}こんにちは"`,
     };
   }
-  const body = lead ? text.slice(lead.length).trim() : text.trim();
+  const body = lead ? text.slice(lead.length).trimStart() : text;
   const requests = scriptRequests(
     body,
     config.chunkChars,
@@ -802,6 +814,7 @@ async function transcribeTake(port, pcm, rate, timeoutMs) {
  *   play: (pcm: Buffer, rate: number) => void, onLine?: (input: string) => void,
  *   isAlive: () => boolean, log: (line: string) => void,
  * }} deps
+ * @returns {Promise<void | false>} false on synthesis failure
  */
 /* c8 ignore start -- talks to the engine and the writer; covered by daemon e2e and live runs */
 export async function speakJob(job, config, { play, onLine, isAlive, log }) {
@@ -875,7 +888,7 @@ export async function speakJob(job, config, { play, onLine, isAlive, log }) {
           : pickTags(requests, config, { harness: job.harness }),
         fallback: explicit ? () => null : (i) => (style ? rulesTag(requests[i], style) : null),
         firstWaitMs: explicit ? 0 : (style?.firstWaitMs ?? 0),
-        packChars: config.packChars,
+        packChars: explicit ? 0 : config.packChars,
         chunkChars: config.chunkChars,
         firstChunkChars: config.firstChunkChars,
         noPackTags,
@@ -883,6 +896,7 @@ export async function speakJob(job, config, { play, onLine, isAlive, log }) {
     }
   } catch (error) {
     log(`say: ${error instanceof Error ? error.message : error}`);
+    return false;
   }
 }
 /* c8 ignore stop */

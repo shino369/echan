@@ -46,6 +46,8 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
   let samples = 0;
   let rate = 0;
   let dead = false;
+  /** @type {Error | undefined} */
+  let failure;
   let stopped = false;
 
   /**
@@ -64,6 +66,9 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
     } else {
       // A connection failure leaves the unread buffered PCM; already-sent PCM may have played.
       const source = /** @type {PassThrough} */ (stream);
+      if (source.readableLength < samples * 2) {
+        failure = error instanceof Error ? error : new Error(String(error));
+      }
       /** @type {Buffer[]} */
       const unread = [];
       let chunk = /** @type {Buffer | null} */ (source.read());
@@ -147,6 +152,7 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
       stream?.end();
       await done;
       await other?.finish();
+      if (failure) throw failure;
     },
     stop: () => {
       stopped = true;

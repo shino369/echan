@@ -5,7 +5,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -28,6 +27,8 @@ import {
   socketPath,
   userMotionsPath,
 } from '../src/shared/paths.js';
+import { loadJson } from '../src/shared/store.js';
+import { mergeUserCues, motionSet } from '../src/shared/motions.js';
 import { setFlag, updateConfig } from '../src/shared/config.js';
 import {
   BUILTIN_MODEL,
@@ -781,38 +782,24 @@ async function startDaemonDetached(deps) {
 function motionCueNames(deps) {
   const ctx = cliCtx(deps);
   const env = deps.env ?? process.env;
-  /** @type {string[]} */
-  const files = [];
+  const fallback = path.join(deps.root ?? ROOT, 'motions.json');
+  const user = loadJson(userMotionsPath(ctx), null);
   try {
     const dir = env.ECHAN_MODEL
       ? path.resolve(env.ECHAN_MODEL)
       : modelDirFor(configuredModelName(settingsFileOf(deps)), ctx);
-    files.push(path.join(dir, 'motions.json'));
-  } catch {
-    // an unreadable model setting falls back to the clone's motion set
-  }
-  files.push(path.join(deps.root ?? ROOT, 'motions.json'));
-  /** @type {Record<string, any> | null} */
-  let set = null;
-  for (const file of files) {
-    try {
-      const raw = JSON.parse(readFileSync(file, 'utf8'));
-      if (raw && typeof raw === 'object' && raw.cues && typeof raw.cues === 'object') {
-        set = raw;
-        break;
-      }
-    } catch {
-      // try the next file
+    const own = path.join(dir, 'motions.json');
+    const ownMotions = existsSync(own);
+    const motions = loadJson(ownMotions ? own : fallback, null);
+    const rig = loadJson(path.join(dir, 'rig.json'), null);
+    if (rig) {
+      const set = motionSet({ motions, ownMotions }, rig);
+      return Object.keys(mergeUserCues(set, user, rig).set.cues);
     }
-  }
-  const names = new Set(set ? Object.keys(set.cues) : []);
-  try {
-    const user = JSON.parse(readFileSync(userMotionsPath(ctx), 'utf8'));
-    for (const name of Object.keys(user?.cues ?? {})) names.add(name);
+    return Object.keys({ ...motions?.cues, ...user?.cues });
   } catch {
-    // no saved user cues
+    return [];
   }
-  return [...names];
 }
 
 /** @param {string[]} args @param {Deps} deps */

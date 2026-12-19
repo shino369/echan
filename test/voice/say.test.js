@@ -1421,6 +1421,22 @@ describe('sayLine', () => {
     expect(sayLine('[ねむい]ねえ。', noStyle)).toMatchObject({ ok: false });
   });
 
+  test('checks tags against the active Irodori version', () => {
+    const v4 = loadConfig('/unused', {
+      read: () =>
+        JSON.stringify({
+          tts: {
+            model: 'irodori-tts',
+            style: null,
+            irodori: { tagEmoji: { '[追加]': '😊' }, tagMap: { '[別]': '[other]' } },
+          },
+        }),
+    });
+    expect(sayLine('[追加]ねえ。', v4)).toMatchObject({ ok: true, tag: '[追加]' });
+    expect(sayLine('[別]ねえ。', v4)).toMatchObject({ ok: false });
+    expect(sayLine('　[別]ねえ。', v4)).toMatchObject({ ok: false });
+  });
+
   test('keeps countdowns and mixed language lines in a script', () => {
     expect(sayLine('始めるよ。3、2、1。Go! おやすみ。', config)).toMatchObject({
       requests: ['始めるよ。', '3、2、1。', 'Go!', 'おやすみ。'],

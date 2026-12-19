@@ -7,9 +7,8 @@ import {
   MotionError,
   clipChoices,
   clipReference,
-  loadMotionSet,
   mergeUserCues,
-  minimalMotions,
+  motionSet,
 } from '../shared/motions.js';
 import { BodyFollow } from '../shared/procedural.js';
 import { parseCommand } from '../shared/protocol.js';
@@ -19,22 +18,6 @@ import { parseCommand } from '../shared/protocol.js';
  * @typedef {import('../shared/mixer.js').Speech} Speech
  * @typedef {import('../shared/motions.js').Rig} Rig
  */
-
-/**
- * The model's own motions.json; else E-chan's, when this rig can play it; else a minimal set.
- * @param {{ motions: unknown, ownMotions?: boolean }} config @param {Rig} rig
- */
-export function motionSet(config, rig) {
-  try {
-    return loadMotionSet(config.motions, rig);
-  } catch (error) {
-    if (config.ownMotions) throw error;
-    console.warn(
-      `motions.json does not fit this model (${/** @type {Error} */ (error).message}); using a minimal set`
-    );
-    return loadMotionSet(minimalMotions(rig), rig);
-  }
-}
 
 /** Reads the authored LipSync role from the loaded rig. @param {any} player */
 function mouthParameters({ rt, rig, parameters }) {

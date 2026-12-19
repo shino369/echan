@@ -1561,7 +1561,7 @@ async function main() {
       console.log(started.message);
       if (!started.ok) failed = true;
     }
-    if (config.style?.tagger === 'local') {
+    if (config.style?.tagger === 'local' && loadRawConfig(configFile).control !== true) {
       const started = await startLocalTagger(config, {
         ...engineDeps(config),
         up: () => serverUp(config.tagger.local.url),

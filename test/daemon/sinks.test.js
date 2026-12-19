@@ -269,7 +269,7 @@ describe('appSink', () => {
       request: /** @type {any} */ (request),
     });
     sink.play(pcm(10), 8000);
-    await sink.finish();
+    await expect(sink.finish()).rejects.toThrow('renderer never confirmed playback');
     expect(consumed).toBe(pcm(10).length);
     expect(log).toHaveBeenCalledWith(
       'app audio: renderer never confirmed playback; the player takes over'

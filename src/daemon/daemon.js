@@ -72,6 +72,7 @@ export function createDaemon(deps) {
   /** @type {(() => void) | undefined} */
   let interruptReply;
   const now = deps.now ?? Date.now;
+  const automatic = () => !deps.loadSwitches().control;
   let engineFailedAt = -Infinity;
   /** @type {Promise<boolean> | undefined} */
   let startingEngine;
@@ -129,20 +130,20 @@ export function createDaemon(deps) {
    */
 
   /**
-   * speakJob logs synthesis errors and returns normally. Only a PCM write means playback began.
+   * A partial synthesis can already have sent PCM. Drain the sink before reporting failure.
    * @param {Job} job @param {VoiceConfig} config @param {boolean} toApp @param {RunContext} ctx
    */
   async function play(job, config, toApp, ctx) {
     const sink = deps.makeSink(config, toApp);
     ctx.onCancel(() => sink.stop());
     let played = false;
-    await deps.speak(job, config, {
+    const result = await deps.speak(job, config, {
       play: (pcm, rate) => {
         if (pcm.length) played = true;
         sink.play(pcm, rate);
       },
       onLine: (input) => sink.line?.(input, job.cue),
-      isAlive: ctx.isAlive,
+      isAlive: job.tags ? ctx.isAlive : () => ctx.isAlive() && automatic(),
       log,
     });
     if (!ctx.isAlive()) return false;
@@ -152,7 +153,7 @@ export function createDaemon(deps) {
       log(`playback: ${error instanceof Error ? error.message : error}`);
       return false;
     }
-    return ctx.isAlive() && played;
+    return ctx.isAlive() && played && result !== false;
   }
 
   /** @param {() => boolean} isAlive */
@@ -171,14 +172,14 @@ export function createDaemon(deps) {
     let toApp = false;
     if (switches.avatar) {
       toApp = await waitForAvatar(ctx.isAlive);
-      if (!ctx.isAlive()) return;
+      if (!ctx.isAlive() || !automatic()) return;
       if (toApp) void deps.app.send({ hook: 'approval' });
     }
     const bubble = toApp && switches.bubble !== false;
     if (switches.voice && deps.loadSwitches().voice) {
       const config = { ...deps.loadVoiceConfig(), style: null };
       if (await upOrStart(config.port, !bubble)) {
-        if (!ctx.isAlive()) return;
+        if (!ctx.isAlive() || !automatic()) return;
         if (deps.loadSwitches().voice) {
           log(`${harness} approval: speaking`);
           if (await play({ requests: [line], harness }, config, toApp, ctx)) return;
@@ -189,7 +190,7 @@ export function createDaemon(deps) {
     }
     if (bubble && ctx.isAlive()) {
       const current = deps.loadSwitches();
-      if (!current.avatar || current.bubble === false) return;
+      if (current.control || !current.avatar || current.bubble === false) return;
       log(`${harness} approval: dialogue box`);
       await showLines([{ text: line, tag: null }], { send: deps.app.send, isAlive: ctx.isAlive });
     }
@@ -206,7 +207,10 @@ export function createDaemon(deps) {
           progress: task.progress,
           clean: task.clean === true,
         });
-        await showLines(lines, { send: deps.app.send, isAlive: ctx.isAlive });
+        await showLines(lines, {
+          send: deps.app.send,
+          isAlive: () => ctx.isAlive() && automatic(),
+        });
         return;
       }
       return play(task.job, task.config, task.toApp, ctx);
@@ -282,11 +286,7 @@ export function createDaemon(deps) {
   /** @param {import('./events.js').DaemonEvent} input */
   async function handle(input) {
     const switches = deps.loadSwitches();
-    // Full control mode: the agent speaks lines itself with echan say; hooks stay silent.
-    if (switches.control) {
-      log(`${input.harness} ${input.event}: control mode`);
-      return;
-    }
+    if (switches.control) return;
     if (input.event === 'approval') {
       if (!switches.voice && !switches.avatar) return;
       const harness = input.harness ?? 'claude';
@@ -299,6 +299,7 @@ export function createDaemon(deps) {
       return;
     }
     const toApp = switches.avatar ? await deps.app.ensure() : false;
+    if (switches.avatar && !automatic()) return;
     const hook = toApp ? toolHook(input) : null;
     if (hook) void deps.app.send({ hook });
     if (input.event === 'pre_tool' || queuedApprovals || (!switches.voice && !toApp)) return;
@@ -323,6 +324,7 @@ export function createDaemon(deps) {
     // Transfer the writer to playback. Skipped events release it in the queue.
     /** @param {Task} task */
     function start(task) {
+      if (!automatic()) return;
       const id = input.writerId;
       input.writerId = undefined;
       void runner.start(task).finally(() => releaseWriter(id));
@@ -355,7 +357,7 @@ export function createDaemon(deps) {
       }
       if (switches.voice) {
         const up = await replyEngine(effectiveConfig.port);
-        if (queuedApprovals) return;
+        if (queuedApprovals || !automatic()) return;
         if (up) {
           writeState({ lastId: picked.key, lastAt: picked.now });
           start({
@@ -425,6 +427,11 @@ export function createDaemon(deps) {
     event(body) {
       const input = toHookInput(body);
       if (!input) return { ok: false, error: 'not a hook event' };
+      if (!automatic()) {
+        log(`${input.harness} ${input.event}: control mode`);
+        void releaseWriter(input.writerId);
+        return { ok: true };
+      }
       // A matching native reply takes the bridge's existing place in the queue.
       const full = queued >= MAX_QUEUE;
       const selected = selectEvent(input, full);
@@ -460,7 +467,7 @@ export function createDaemon(deps) {
     /**
      * Full-control speech: one line as written, with its leading voice tag, through the runner
      * (no tagger, no summary). Needs `control` and `voice` on. Resolves when the line is accepted
-     * (or refused); `done` settles with whether any audio played.
+     * (or refused); `done` settles with whether the line finished.
      * @param {unknown} body
      * @returns {Promise<{ ok: true, done: Promise<{ spoken: boolean }> } | { ok: false, error: string, fix?: string }>}
      */

@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { motionSet } from '../src/renderer/avatar.js';
 import {
   MotionError,
   applyState,
@@ -8,6 +7,7 @@ import {
   loadMotionSet,
   mergeUserCues,
   minimalMotions,
+  motionSet,
   stateParams,
   validateCue,
 } from '../src/shared/motions.js';

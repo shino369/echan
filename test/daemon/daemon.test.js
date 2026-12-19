@@ -9,6 +9,7 @@ import {
   startDaemonServer,
 } from '../../src/daemon/daemon.js';
 import { spokenParts } from '../../src/voice/spoken.js';
+import { speakJob } from '../../src/voice/say.js';
 import { playerSink } from '../../src/daemon/sinks.js';
 import { pickTags } from '../../src/voice/tag.js';
 import { loadConfig } from '../../src/voice/config.js';
@@ -996,6 +997,55 @@ describe('createDaemon', () => {
 
   const manual = () => ({ voice: true, avatar: false, control: true });
 
+  it('drops hooks on both sides of a control switch during engine startup', async () => {
+    const flags = { ...manual(), control: false };
+    const ready = Promise.withResolvers();
+    const { daemon, spoken } = setup({
+      loadSwitches: () => ({ ...flags }),
+      engineUp: () => ready.promise,
+    });
+    open.push(daemon);
+    daemon.event(stop('自動返信。'));
+    await new Promise((r) => setImmediate(r));
+    flags.control = true;
+    ready.resolve(true);
+    await flush(daemon);
+    daemon.event(stop('制御中。'));
+    flags.control = false;
+    await flush(daemon);
+    expect(spoken).toEqual([]);
+  });
+
+  it.each(['empty', 'partial', 'complete'])('reports %s scripted synthesis', async (mode) => {
+    const fetch = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(null, { status: 503 }));
+    try {
+      fetch.mockResolvedValueOnce(new Response(mode === 'empty' ? null : new Uint8Array(16)));
+      if (mode === 'complete') fetch.mockResolvedValueOnce(new Response(new Uint8Array(16)));
+      const { daemon } = setup({
+        loadSwitches: manual,
+        loadVoiceConfig: () => ({
+          ...config,
+          model: 'irodori-tts-v5',
+          engine: 'irodori',
+          verifyTakes: false,
+        }),
+        speak: speakJob,
+      });
+      open.push(daemon);
+      const answer = await daemon.say({ text: '　[優しく]One. Two.' });
+      expect(answer.ok && (await answer.done)).toEqual({ spoken: mode === 'complete' });
+      if (mode === 'complete') {
+        expect(
+          fetch.mock.calls.map(([, options]) => JSON.parse(String(options?.body)).input)
+        ).toEqual(['[gentle]One.', '[gentle]Two.']);
+      }
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
   it('reports no speech when the external player cannot start', async () => {
     const { daemon } = setup({
       loadSwitches: manual,
@@ -1047,7 +1097,7 @@ describe('createDaemon', () => {
   it('rejects say when the shared queue fills and accepts it again after draining', async () => {
     const { daemon } = setup({ loadSwitches: manual });
     open.push(daemon);
-    for (let i = 0; i < MAX_QUEUE; i++) daemon.event(stop('こんにちは。'));
+    for (let i = 0; i < MAX_QUEUE; i++) void daemon.say({ text: 'こんにちは。' });
     expect(await daemon.say({ text: 'こんにちは。' })).toEqual({
       ok: false,
       error: 'daemon queue full',

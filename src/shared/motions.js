@@ -230,6 +230,22 @@ export function minimalMotions(rig) {
 }
 
 /**
+ * The model's own motions.json; else E-chan's, when this rig can play it; else a minimal set.
+ * @param {{ motions: unknown, ownMotions?: boolean }} config @param {Rig} rig
+ */
+export function motionSet(config, rig) {
+  try {
+    return loadMotionSet(config.motions, rig);
+  } catch (error) {
+    if (config.ownMotions) throw error;
+    console.warn(
+      `motions.json does not fit this model (${/** @type {Error} */ (error).message}); using a minimal set`
+    );
+    return loadMotionSet(minimalMotions(rig), rig);
+  }
+}
+
+/**
  * @param {unknown} raw parsed motions.json
  * @param {Rig} rig
  * @returns {MotionSet}

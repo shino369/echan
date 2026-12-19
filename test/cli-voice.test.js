@@ -385,6 +385,28 @@ describe('echan control and say', () => {
     expect(bad.err).toEqual(['Error: unknown cue "dance"\nFix: use one of: whisper, pat, peek']);
   });
 
+  it('uses the imported rig’s expression cues when the default motions do not fit', async () => {
+    const dir = fresh();
+    writeFileSync(
+      path.join(dir, 'rig.json'),
+      JSON.stringify({
+        clips: [],
+        expressions: ['Happy Face'],
+        parameters: [],
+      })
+    );
+    const t = io({
+      root: process.cwd(),
+      env: { ECHAN_MODEL: dir, ECHAN_HOME: fresh() },
+      request: async (/** @type {any} */ opts) => {
+        if (opts.path === '/v1/cues') throw new NotRunningError('no');
+        return { status: 200, json: { ok: true } };
+      },
+    });
+    expect(await main(['say', 'ねえ。', '--cue', 'happy_face'], t.deps)).toBe(0);
+    expect(await main(['say', 'ねえ。', '--cue', 'pat'], t.deps)).toBe(1);
+  });
+
   it('say --cue passes through when neither the app nor a motion set is available', async () => {
     const request = vi.fn(async (/** @type {any} */ opts) => {
       if (opts.path === '/v1/cues') throw new NotRunningError('no');
