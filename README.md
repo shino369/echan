@@ -236,8 +236,9 @@ pnpm plugin run echan voice on              # and/or avatar on
 For stock DSH, run `pnpm plugin run echan install --harness dsh --scope global` and
 restart DSH. kyoten already manages the other CLI hooks, so `install` refuses those
 on this path. The prompt reminder
-comes through kyoten's `prompt` plugin event and names `pnpm plugin run echan <command>`; a kyoten
-version older than that event rejects `hook.json`, so update kyoten first.
+comes through kyoten's `prompt` plugin event and names `pnpm plugin run echan <command>`, and
+approval prompts use kyoten's `approval` event; a kyoten version older than those events rejects
+`hook.json`, so update kyoten first.
 
 kyoten forwards the fields supplied by the DSH bridge. To follow the model selected in the
 current session, install the native plugin above. If an older bridge sends reply text without

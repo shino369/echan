@@ -276,6 +276,7 @@ test('voice and avatar: an approval prompt is spoken with no model call', async 
   });
   await expect.poll(() => asked.length, { timeout: 10_000 }).toBe(before + 1);
   expect(asked.at(-1)).toBe('おじさん、ファイル編集の許可待ちだよ。');
+  await expect.poll(async () => (await state()).speaking, { timeout: 5000 }).toBe(true);
   await expect.poll(async () => (await state()).speaking, { timeout: 5000 }).toBe(false);
 });
 

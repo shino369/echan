@@ -312,6 +312,7 @@ describe('createDaemon', () => {
     const job = deps.speak.mock.calls[0][0];
     expect(job.reply).toBeUndefined();
     expect(job.progress).toBeUndefined();
+    expect(deps.speak.mock.calls[0][1].style).toBeNull();
     expect(deps.log).toHaveBeenCalledWith('claude approval: speaking');
     expect(deps.app.send).not.toHaveBeenCalled();
   });
@@ -362,6 +363,7 @@ describe('createDaemon', () => {
     expect(deps.engineUp).not.toHaveBeenCalled();
     expect(deps.speak).not.toHaveBeenCalled();
     expect(deps.bubble.mock.calls[0][0]).toBe('おじさん、ファイル読み込みの許可待ちだよ');
+    expect(deps.bubble.mock.calls[0][1].style).toBeNull();
     expect(deps.bubble.mock.calls[0][2]).toMatchObject({ clean: true });
     expect(deps.app.send).toHaveBeenCalledWith({ hook: 'approval' });
     expect(deps.app.send).toHaveBeenCalledWith(

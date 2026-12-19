@@ -162,7 +162,7 @@ pnpm plugin run echan fetch                 # the E-chan model (verified against
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
-如果使用官方版 DSH，請執行 `pnpm plugin run echan install --harness dsh --scope global`，然後重新啟動 DSH。其他 CLI 的 hook 已由 kyoten 管理，因此透過 kyoten 執行 `install` 時，系統會拒絕安裝這些 hook。提示詞提醒會透過 kyoten 的 `prompt` 外掛事件傳遞，並指示代理程式使用 `pnpm plugin run echan <command>`；若 kyoten 版本過舊而尚未支援該事件，將會拒絕載入 `hook.json`，請先更新 kyoten。
+如果使用官方版 DSH，請執行 `pnpm plugin run echan install --harness dsh --scope global`，然後重新啟動 DSH。其他 CLI 的 hook 已由 kyoten 管理，因此透過 kyoten 執行 `install` 時，系統會拒絕安裝這些 hook。提示詞提醒會透過 kyoten 的 `prompt` 外掛事件傳遞，並指示代理程式使用 `pnpm plugin run echan <command>`；核准提示則使用 `approval` 事件。若 kyoten 版本過舊而尚未支援這些事件，將會拒絕載入 `hook.json`，請先更新 kyoten。
 
 kyoten 會原樣轉送 DSH 橋接程式提供的欄位。若要使用目前工作階段中選取的模型產生摘要，請安裝上述原生外掛。如果舊版橋接程式傳送回覆文字時未附上 `dsh_model`，也可以在 **Summary settings… → DSH → DSH profile** 指定現有的設定檔（例如 `web`）。此時會使用該設定檔儲存的預設模型。若兩者皆未設定，E-chan 會使用回覆開頭的幾句話。
 

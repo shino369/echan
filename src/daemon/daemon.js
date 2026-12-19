@@ -213,14 +213,17 @@ export function createDaemon(deps) {
 
     if (input.event === 'approval') {
       // The agent is blocked until the user answers: say one fixed line at
-      // once, with no model call, or show it in the dialogue box.
+      // once, with no model call, or show it in the dialogue box. No style
+      // tag: the approval cue belongs to the hook event, and a rules tag would
+      // replace it with another cue as soon as the line plays.
       const line = approvalLine(input.raw);
+      const approvalConfig = { ...effectiveConfig, style: null };
       if (switches.voice) {
         if (await upOrStart(effectiveConfig.port)) {
           start({
             kind: 'speak',
             job: { requests: [line], harness: input.harness ?? 'claude' },
-            config: effectiveConfig,
+            config: approvalConfig,
             toApp,
           });
           log(`${input.harness} approval: speaking`);
@@ -234,7 +237,7 @@ export function createDaemon(deps) {
         reply: line,
         clean: true,
         harness: input.harness ?? 'claude',
-        config: effectiveConfig,
+        config: approvalConfig,
       });
       log(`${input.harness} approval: dialogue box`);
       return;
