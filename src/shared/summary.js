@@ -9,7 +9,7 @@ export const HARNESS_NAMES = {
 export const SUMMARY_MODELS = {
   claude: 'haiku',
   codex: 'gpt-6-luna',
-  agy: 'gemini-4-hydrogen-low',
+  agy: 'gemini-4-helium-low',
   dscc: 'deepseek-flash',
 };
 

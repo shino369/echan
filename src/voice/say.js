@@ -573,7 +573,7 @@ export function lazyPlayer(start, leadMs) {
  * Whether a job should go through the LLM spoken-rewrite path (`spokenParts`)
  * instead of direct `toSpeech` + tagger playback. When `config.jev === false`,
  * every reply (including short replies and progress notes) is rewritten by the
- * configured writer (e.g. Haiku / Luna / Hydrogen for `writer: "agent"`).
+ * configured writer (e.g. Haiku / Luna / Helium for `writer: "agent"`).
  *
  * @param {{ reply?: unknown, progress?: boolean }} job
  * @param {string[]} requests

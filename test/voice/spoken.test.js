@@ -148,7 +148,7 @@ describe('spokenPrompt', () => {
     expect(prompt).toContain('Do not read code, commands, file paths');
   });
 
-  test('should route writer=agent to haiku on claude, luna on codex, and hydrogen on agy', async () => {
+  test('should route writer=agent to haiku on claude, luna on codex, and helium on agy', async () => {
     const progConfig = { ...config, speak: 'progress' };
     const runClaude = ok('[甘えるように]プラグインのファイルを直すね。');
     const [claudePart] = spokenParts('utils/plugins/hooks.js を直すよ。', progConfig, {
@@ -183,7 +183,7 @@ describe('spokenPrompt', () => {
     });
     expect((await agyPart).requests).toEqual(['プラグインのファイルを直すね。']);
     expect(/** @type {any} */ (runAgy).mock.calls[0][0]).toBe('agy');
-    expect(/** @type {any} */ (runAgy).mock.calls[0][1]).toContain('gemini-4-hydrogen-low');
+    expect(/** @type {any} */ (runAgy).mock.calls[0][1]).toContain('gemini-4-helium-low');
   });
 });
 

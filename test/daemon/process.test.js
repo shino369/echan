@@ -319,7 +319,7 @@ describe('originating harness environment', () => {
       expect(asked[offset]).toContain('進捗だよ。');
       for (const [i, harness] of ['dsh', 'codex', 'claude', 'agy', 'dsh', 'claude'].entries()) {
         const bin = fresh('ec-bin-');
-        const expected = ['公式版', 'ルナの代わり', 'ハイク', '水素', '別の公式版', '短文'][i];
+        const expected = ['公式版', 'ルナの代わり', 'ハイク', 'ヘリウム', '別の公式版', '短文'][i];
         const script = `
           let text='';
           process.stdin.on('data',b=>text+=b).on('end',()=>{
@@ -330,7 +330,7 @@ describe('originating harness environment', () => {
               if(input.main?.model!=='qwen'||input.main.provider!=='splash'||!process.argv.includes('web'))process.exit(2);
               console.log(JSON.stringify({output}));
             } else if(text.startsWith('Pick the best')) console.log('1 [囁き]\\n2 [囁き]');
-            else if (process.argv.includes('${{ claude: 'haiku', codex: 'gpt-6-sol', agy: 'gemini-4-hydrogen-low', dsh: '' }[harness]}')) console.log(output);
+            else if (process.argv.includes('${{ claude: 'haiku', codex: 'gpt-6-sol', agy: 'gemini-4-helium-low', dsh: '' }[harness]}')) console.log(output);
           });`;
         writeFileSync(path.join(bin, harness), '#!/usr/bin/env node\n' + script, { mode: 0o755 });
         writeFileSync(path.join(bin, 'cli.cjs'), script);

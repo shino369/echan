@@ -323,7 +323,7 @@ export function statusLines(config, facts) {
     const used = resolveTagger(config.style, facts.key);
     if (used === 'jev') tagger = 'jev (key found)';
     else if (used === 'agy') {
-      tagger = `agy (${config.tagger?.agy?.model ?? 'gemini-4-hydrogen-low'})`;
+      tagger = `agy (${config.tagger?.agy?.model ?? 'gemini-4-helium-low'})`;
     } else if (config.style.tagger === 'jev' || config.style.tagger === undefined) {
       tagger = `${used} (jev has no key: set TYPESAFE_API_KEY or the Keychain item)`;
     } else tagger = used;

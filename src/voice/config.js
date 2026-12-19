@@ -298,7 +298,7 @@ export const DEFAULTS = {
    * When true (default), short replies and progress notes use Jev for fast
    * tagging and direct speech. When false, Jev is disabled and every reply
    * (including short replies and progress notes) is rewritten into natural
-   * spoken Japanese by the harness's low-tier LLM (Haiku / Luna / Hydrogen).
+   * spoken Japanese by the harness's low-tier LLM (Haiku / Luna / Helium).
    */
   jev: true,
   /** Long replies (docs/voice.md §1.3): "summary" (one call), "chunks" (1-2 sentences per part), or "full" (read as shaped). */
