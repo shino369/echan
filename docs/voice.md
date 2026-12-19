@@ -464,6 +464,17 @@ Enter a model ID or leave it blank for the displayed default. For example, enter
 blank to follow the session. A different CLI or profile may send text to another service.
 The editor checks the format locally. Model availability is resolved when a reply arrives.
 
+Model IDs are passed to the chosen CLI unchanged, so each CLI's own names and aliases apply.
+For Claude Code (and DSCC), `haiku` is an alias: on the Anthropic API it resolves to the
+newest Haiku model (currently Haiku 5.5, `claude-haiku-5-5`), while some cloud providers map
+the same alias to Haiku 4.5. Enter a full ID such as `claude-haiku-5-5` to pin a version. The
+`ANTHROPIC_DEFAULT_HAIKU_MODEL` environment variable can also redirect the alias (DSCC uses
+that). Codex passes the value to `codex exec -m` (`luna` means its default `gpt-6-luna`), and
+Antigravity passes it as `agy --model`. On DSH, the value must match a model ID from the
+session provider (or a unique `-<id>` suffix) and falls back to the session model. See
+[Claude Code's model aliases](https://code.claude.com/docs/en/model-config#model-aliases) for
+the provider table.
+
 **Reset** clears one override. **Save** applies the selection to new replies.
 **Cancel** or Escape discards edits. Selecting a global writer keeps previously saved
 per-harness settings for when you switch back. These settings are separate from the

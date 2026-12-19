@@ -188,7 +188,9 @@ Right-click E-chan or click the tray / menu bar icon to open the avatar menu.
 
 **Summary settings…** lets each harness use **Automatic** (the harness’s own model) or a chosen
 model and model ID for reply summaries in speech bubbles and voice. **Reset** restores one row’s
-defaults, and **Save** applies changes to new replies; DSH can also use a saved profile.
+defaults, and **Save** applies changes to new replies; DSH can also use a saved profile. See
+[Summary models by harness](docs/voice.md#summary-models-by-harness) for defaults, model IDs,
+and alias behavior.
 
 <img src="./docs/images/summary-settings.png" alt="Summary settings window" width="560" />
 

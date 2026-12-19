@@ -128,7 +128,7 @@ Claude Code または Codex が `PermissionRequest` を送信すると、エー�
 - **Lock position**・**Always click through**・**Reset position** — ウィンドウの位置と操作を制御します。
 - **Import** — アバターモデルのフォルダー、ビューアー HTML、音声サンプルを追加します。**Open models folder** と **Open data folder** で各フォルダーを開きます。**Quit E-chan** で終了します。
 
-**Summary settings…** では、ハーネスごとに **Automatic**（そのハーネス自身のモデル）か、任意のモデルとモデル ID を、セリフ枠と読み上げに使う返信要約用に選べます。**Reset** でその行をデフォルトに戻し、**Save** で新しい返信から反映します。DSH は保存済みプロファイルも指定できます。
+**Summary settings…** では、ハーネスごとに **Automatic**（そのハーネス自身のモデル）か、任意のモデルとモデル ID を、セリフ枠と読み上げに使う返信要約用に選べます。**Reset** でその行をデフォルトに戻し、**Save** で新しい返信から反映します。DSH は保存済みプロファイルも指定できます。デフォルトやモデル ID・エイリアスの扱いは [ハーネス別の要約モデル](docs/voice.md#summary-models-by-harness) を参照してください。
 
 <img src="./docs/images/summary-settings.png" alt="Summary settings ウィンドウ" width="560" />
 

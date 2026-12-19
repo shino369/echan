@@ -128,7 +128,7 @@ Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon�
 - **Lock position**、**Always click through**、**Reset position** — 控制視窗位置與操作方式。
 - **Import** — 匯入角色模型資料夾、預覽器 HTML 或語音樣本；**Open models folder** 與 **Open data folder** 會開啟對應的資料夾。**Quit E-chan** 則結束程式。
 
-在 **Summary settings…** 中，可以為每個 CLI 選擇 **Automatic**（使用該 CLI 本身的模型），或指定摘要模型與模型 ID，用於對話框與語音的摘要；**Reset** 可還原該列預設值，**Save** 會從下一則回覆開始套用。DSH 也可以指定已儲存的設定檔。
+在 **Summary settings…** 中，可以為每個 CLI 選擇 **Automatic**（使用該 CLI 本身的模型），或指定摘要模型與模型 ID，用於對話框與語音的摘要；**Reset** 可還原該列預設值，**Save** 會從下一則回覆開始套用。DSH 也可以指定已儲存的設定檔。預設值、模型 ID 與別名的處理方式請見[各 CLI 的摘要模型](docs/voice.md#summary-models-by-harness)。
 
 <img src="./docs/images/summary-settings.png" alt="Summary settings 視窗" width="560" />
 
