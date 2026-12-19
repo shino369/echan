@@ -144,11 +144,12 @@ a new reply stops the one playing. With voice on and the engine stopped, it star
 using the dialogue box meanwhile). `node cli/echan.js daemon status` inspects it. Voice settings
 live in `src/voice/config.json` (git-ignored); see [docs/voice.md](docs/voice.md).
 
-When Claude Code shows an approval prompt for a tool call (`PermissionRequest`), E-chan says a short
-line chosen from the tool's kind — such as 「おじさん、コマンドの許可待ちだよ」 — with no model call,
-or shows it in the dialogue box when voice is off or the engine is down, and plays her `approval`
-cue. Claude Code gets that hook entry when `install` runs: run `node cli/echan.js install` again
-after updating echan.
+When Claude Code or Codex shows an approval prompt for a tool call (`PermissionRequest`), E-chan
+says a short line chosen from the tool's kind — such as 「おじさん、コマンドの許可待ちだよ」 — with
+no model call, or shows it in the dialogue box when voice is off or the engine is down, and plays
+her `approval` cue. Claude Code and Codex get that hook entry when `install` runs (trust the new
+Codex hook with `/hooks`): run `node cli/echan.js install` again after updating echan. In DSH, the
+native plugin says the same lines from DSH's own approval prompt; agy has no approval hook.
 
 ## Using her
 
@@ -237,7 +238,8 @@ For stock DSH, run `pnpm plugin run echan install --harness dsh --scope global` 
 restart DSH. kyoten already manages the other CLI hooks, so `install` refuses those
 on this path. The prompt reminder
 comes through kyoten's `prompt` plugin event and names `pnpm plugin run echan <command>`, and
-approval prompts use kyoten's `approval` event; a kyoten version older than those events rejects
+Claude Code and Codex approval prompts use kyoten's `approval` event (DSH announces its own approval
+prompts through the native plugin above); a kyoten version older than those events rejects
 `hook.json`, so update kyoten first.
 
 kyoten forwards the fields supplied by the DSH bridge. To follow the model selected in the

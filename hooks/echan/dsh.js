@@ -5,9 +5,13 @@ export const name = 'echan-dsh';
 
 /**
  * @typedef {{header:{id:string,origin?:string}}} Session
- * @typedef {{get:(key:'profileContext')=>{name:string}|undefined,
- * on:(name:'session/event',fn:(session:Session,event:{type:string,data:Record<string,any>})=>void)=>void}} Context
- * @typedef {{harness:'dsh', event:'stop'|'post_tool'|'pre_tool', payload:Record<string,unknown>}} Body
+ * @typedef {{toolName?:unknown, agent?:{session?:{id?:unknown}}}} ApprovalRequest
+ * @typedef {{
+ *   (name:'session/event', fn:(session:Session, event:{type:string,data:Record<string,any>})=>void): void,
+ *   (name:'approval/request', fn:(request:ApprovalRequest, next:()=>Promise<unknown>)=>unknown): void,
+ * }} ContextOn
+ * @typedef {{get:(key:'profileContext')=>{name:string}|undefined, on: ContextOn}} Context
+ * @typedef {{harness:'dsh', event:'stop'|'post_tool'|'pre_tool'|'approval', payload:Record<string,unknown>}} Body
  */
 
 /** @param {Context} ctx @param {(body:Body)=>void} send */
@@ -62,6 +66,26 @@ export function observe(ctx, send) {
       });
     }
     send({ harness: 'dsh', event: stop ? 'stop' : 'post_tool', payload });
+  });
+
+  // DSH asks its answerers to allow a tool call through this waterfall event.
+  // Announce it and always delegate, so the normal approval prompt stays.
+  ctx.on('approval/request', (request, next) => {
+    const sessionId = request?.agent?.session?.id;
+    const toolName = request?.toolName;
+    try {
+      send({
+        harness: 'dsh',
+        event: 'approval',
+        payload: {
+          ...(typeof sessionId === 'string' && { session_id: sessionId }),
+          ...(typeof toolName === 'string' && toolName && { tool_name: toolName }),
+        },
+      });
+    } catch {
+      // fail open like the CLI hook
+    }
+    return next();
   });
 }
 

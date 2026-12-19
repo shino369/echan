@@ -31,8 +31,8 @@ describe('targets', () => {
     expect(target('codex', 'global', ctx)).toMatchObject({
       hooksFile: path.join('/h', '.codex', 'hooks.json'),
       skillDir: path.join('/h', '.codex', 'skills', 'echan'),
+      events: { approval: 'PermissionRequest' },
     });
-    expect(target('codex', 'global', ctx)).not.toHaveProperty('events.approval');
     expect(target('codex', 'global', { ...ctx, env: { CODEX_HOME: '/c' } })).toMatchObject({
       hooksFile: path.join(path.resolve('/c'), 'hooks.json'),
     });
@@ -159,8 +159,8 @@ describe('install and uninstall', () => {
       read(path.join(project, '.codex', 'hooks.json')).hooks.UserPromptSubmit[0].hooks[0].command
     ).toMatch(/--harness codex --event prompt$/);
     expect(
-      read(path.join(project, '.codex', 'hooks.json')).hooks.PermissionRequest
-    ).toBeUndefined();
+      read(path.join(project, '.codex', 'hooks.json')).hooks.PermissionRequest[0].hooks[0].command
+    ).toMatch(/--harness codex --event approval$/);
     expect(
       read(path.join(project, '.agents', 'hooks.json')).echan.PreInvocation[0].command
     ).toMatch(/--harness agy --event prompt$/);

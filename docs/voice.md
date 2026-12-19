@@ -25,7 +25,7 @@ flowchart TD
     A["Stop hook (final reply)"] --> B["hooks/echan/hook.js (~60 ms, fail-open) -> daemon"]
     A2["PostToolUse / PostInvocation (optional progress: true)"] --> B2["Dedup step/uuid + cooldown + skip-while-playing"]
     B2 -- "New progress note" --> E2["toSpeech() <= 140ch (+ raw note when jev: false)"] --> F
-    A3["PermissionRequest (Claude Code approval prompt)"] --> E3["approvalLine(): fixed line by tool kind, no model call"]
+    A3["PermissionRequest (Claude Code / Codex approval prompt) or DSH approval/request"] --> E3["approvalLine(): fixed line by tool kind, no model call"]
     E3 --> F
     B --> C{"Engine up & >= 20% Japanese?"}
     C -- "Engine down" --> Z["Start it (voice.js on), or the dialogue box if it will not start"]
@@ -55,10 +55,11 @@ flowchart TD
     Q --> T["Stream to the app (avatar on: lip sync + timed lines) or to one ffplay"]
 ```
 
-Claude Code approval prompts (`PermissionRequest`) skip text shaping and the tagger: the daemon
-speaks one fixed line from `approvalLine()` (「おじさん、コマンドの許可待ちだよ」 and the like, by
-tool kind) through the same one-job runner, shows it in the dialogue box when voice is off or the
-engine is down, and sends the `approval` hook cue.
+Approval prompts — Claude Code and Codex `PermissionRequest`, and DSH's `approval/request` through
+the native plugin — skip text shaping and the tagger: the daemon speaks one fixed line from
+`approvalLine()` (「おじさん、コマンドの許可待ちだよ」 and the like, by tool kind) through the same
+one-job runner, shows it in the dialogue box when voice is off or the engine is down, and sends the
+`approval` hook cue.
 
 ### 1.2 Overlap-Free Interruption
 
@@ -183,9 +184,10 @@ steps:
 - To hear or display mid-task progress notes (`PostToolUse`, agy `PostInvocation`), toggle
   `Progress notes` in the avatar menu, run `echan progress on`, or set top-level `"progress": true`
   in `<data>/config.json`.
-- Claude Code approval prompts need no setting: with voice on she says the fixed line (or the
-  dialogue box shows it when voice is off or the engine is down). Run `echan install` again after
-  updating so Claude Code gets the `PermissionRequest` entry.
+- Claude Code and Codex approval prompts need no setting: with voice on she says the fixed line
+  (or the dialogue box shows it when voice is off or the engine is down). Run `echan install` again
+  after updating so Claude Code and Codex get the `PermissionRequest` entry (trust the Codex hook
+  with `/hooks`). DSH announces approvals through its native plugin; agy has no approval hook.
 
 ---
 

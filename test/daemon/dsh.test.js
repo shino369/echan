@@ -46,6 +46,50 @@ describe('native DSH observer', () => {
   });
 });
 
+it('forwards DSH approval requests with the tool name and delegates to the prompt', async () => {
+  const send = vi.fn();
+  const on = vi.fn();
+  observe({ get: () => ({ name: 'web' }), on }, send);
+  const listener = on.mock.calls.find(([name]) => name === 'approval/request')?.[1];
+  expect(listener).toBeTypeOf('function');
+  const next = vi.fn(async () => 'unavailable');
+  await expect(
+    listener({ toolName: 'bash', agent: { session: { id: 'primary' } } }, next)
+  ).resolves.toBe('unavailable');
+  expect(next).toHaveBeenCalledOnce();
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toEqual({
+    harness: 'dsh',
+    event: 'approval',
+    payload: { session_id: 'primary', tool_name: 'bash' },
+  });
+  expect(toHookInput(send.mock.calls[0][0])).toMatchObject({
+    harness: 'dsh',
+    event: 'approval',
+    session: 'primary',
+    raw: { session_id: 'primary', tool_name: 'bash' },
+  });
+});
+
+it('still delegates an approval when the request is bare or the notify fails', async () => {
+  const send = vi.fn(
+    /** @param {unknown} _body */ (_body) => {
+      throw new Error('daemon down');
+    }
+  );
+  const on = vi.fn();
+  observe({ get: () => ({ name: 'web' }), on }, send);
+  const listener = on.mock.calls.find(([name]) => name === 'approval/request')?.[1];
+  const next = vi.fn(async () => 'allowed-once');
+  await expect(listener({}, next)).resolves.toBe('allowed-once');
+  expect(next).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toEqual({
+    harness: 'dsh',
+    event: 'approval',
+    payload: {},
+  });
+});
+
 it('keeps progress with the requesting step, without sending arguments or tool output', () => {
   const { emit, send } = setup();
   emit('assistant/message', {

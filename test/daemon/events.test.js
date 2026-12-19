@@ -67,6 +67,12 @@ describe('toHookInput', () => {
     expect(
       toHookInput({ harness: 'agy', payload: { hookEventName: 'PreInvocation' } })?.event
     ).toBe('pre_tool');
+    expect(
+      toHookInput({
+        harness: 'codex',
+        payload: { hook_event_name: 'PermissionRequest', session_id: 'x', tool_name: 'Bash' },
+      })
+    ).toMatchObject({ event: 'approval', harness: 'codex', session: 'x' });
   });
 
   it('prefers the event the installer passed', () => {

@@ -29,7 +29,7 @@ export function dshHome(home, env) {
  * @returns {Target | {format:'dsh',hooksFile:string} | { refused: string }}
  */
 export function target(harness, scope, { project, home = os.homedir(), env = process.env }) {
-  // Claude Code only: PermissionRequest asks for the user's approval of a tool call.
+  // Claude Code and Codex: PermissionRequest asks for the user's approval of a tool call.
   const claudeEvents = {
     stop: 'Stop',
     post_tool: 'PostToolUse',
@@ -37,12 +37,12 @@ export function target(harness, scope, { project, home = os.homedir(), env = pro
     prompt: 'UserPromptSubmit',
     approval: 'PermissionRequest',
   };
-  // Codex has no approval-prompt hook yet.
   const codexEvents = {
     stop: 'Stop',
     post_tool: 'PostToolUse',
     pre_tool: 'PreToolUse',
     prompt: 'UserPromptSubmit',
+    approval: 'PermissionRequest',
   };
   if (harness === 'claude') {
     return scope === 'global'

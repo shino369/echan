@@ -99,7 +99,7 @@ node cli/echan.js voice off    # or avatar off; any of the four mixes works
 
 Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon），一次只朗讀一則回覆：當新回覆到來時，會中斷正在播放的內容。若已開啟語音但引擎尚未啟動，常駐程式會先啟動語音引擎（該則回覆會等待模型載入完成；若啟動失敗，則會等待一分鐘後再重試，期間先以對話框顯示內容）。可透過 `node cli/echan.js daemon status` 檢查其狀態。語音設定位於 `src/voice/config.json`（已由 git 忽略），詳見 [docs/voice.md](docs/voice.md)。
 
-當 Claude Code 顯示工具呼叫的核准提示（`PermissionRequest`）時，E-chan 會依工具類型朗讀一句固定短句（例如「おじさん、コマンドの許可待ちだよ」），不呼叫模型；若語音關閉或引擎未啟動，則改在對話框顯示，並播放 `approval` 動作提示。此 hook 會在執行 `install` 時加入，更新 echan 後請再執行一次 `node cli/echan.js install`。
+當 Claude Code 或 Codex 顯示工具呼叫的核准提示（`PermissionRequest`）時，E-chan 會依工具類型朗讀一句固定短句（例如「おじさん、コマンドの許可待ちだよ」），不呼叫模型；若語音關閉或引擎未啟動，則改在對話框顯示，並播放 `approval` 動作提示。此 hook 會在執行 `install` 時加入（Codex 的新 hook 請以 `/hooks` 設為信任），更新 echan 後請再執行一次 `node cli/echan.js install`。在 DSH 中，原生外掛會從 DSH 本身的核准提示朗讀相同的短句；agy 則沒有核准 hook。
 
 ## 操作方式
 
@@ -162,7 +162,7 @@ pnpm plugin run echan fetch                 # the E-chan model (verified against
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
-如果使用官方版 DSH，請執行 `pnpm plugin run echan install --harness dsh --scope global`，然後重新啟動 DSH。其他 CLI 的 hook 已由 kyoten 管理，因此透過 kyoten 執行 `install` 時，系統會拒絕安裝這些 hook。提示詞提醒會透過 kyoten 的 `prompt` 外掛事件傳遞，並指示代理程式使用 `pnpm plugin run echan <command>`；核准提示則使用 `approval` 事件。若 kyoten 版本過舊而尚未支援這些事件，將會拒絕載入 `hook.json`，請先更新 kyoten。
+如果使用官方版 DSH，請執行 `pnpm plugin run echan install --harness dsh --scope global`，然後重新啟動 DSH。其他 CLI 的 hook 已由 kyoten 管理，因此透過 kyoten 執行 `install` 時，系統會拒絕安裝這些 hook。提示詞提醒會透過 kyoten 的 `prompt` 外掛事件傳遞，並指示代理程式使用 `pnpm plugin run echan <command>`；Claude Code 與 Codex 的核准提示則使用 `approval` 事件（DSH 的核准提示由上述原生外掛通知）。若 kyoten 版本過舊而尚未支援這些事件，將會拒絕載入 `hook.json`，請先更新 kyoten。
 
 kyoten 會原樣轉送 DSH 橋接程式提供的欄位。若要使用目前工作階段中選取的模型產生摘要，請安裝上述原生外掛。如果舊版橋接程式傳送回覆文字時未附上 `dsh_model`，也可以在 **Summary settings… → DSH → DSH profile** 指定現有的設定檔（例如 `web`）。此時會使用該設定檔儲存的預設模型。若兩者皆未設定，E-chan 會使用回覆開頭的幾句話。
 

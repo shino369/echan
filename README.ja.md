@@ -99,7 +99,7 @@ node cli/echan.js voice off    # or avatar off; any of the four mixes works
 
 フックは各イベントを小さなバックグラウンドプロセス（デーモン）に渡し、返答を 1 件ずつ読み上げます。新しい返答が届くと、再生中の音声は停止します。音声がオンの状態でエンジンが停止している場合は、まずエンジンを起動します（その返答はモデルの読み込み完了を待ちます。起動に失敗した場合は 1 分待ってから再試行し、その間はセリフ枠で表示します）。状態の確認には `node cli/echan.js daemon status` を使います。音声設定は `src/voice/config.json`（Git 管理対象外）に保存されます。詳細は [docs/voice.md](docs/voice.md) を参照してください。
 
-Claude Code がツール呼び出しの承認プロンプト（`PermissionRequest`）を表示すると、エーちゃんはツールの種類に応じた短いひとこと（例: 「おじさん、コマンドの許可待ちだよ」）をモデル呼び出しなしで読み上げます。音声がオフかエンジンが停止しているときはセリフ枠に表示し、`approval` のキューも再生します。このフックは `install` で追加されるので、echan を更新したら `node cli/echan.js install` をもう一度実行してください。
+Claude Code または Codex がツール呼び出しの承認プロンプト（`PermissionRequest`）を表示すると、エーちゃんはツールの種類に応じた短いひとこと（例: 「おじさん、コマンドの許可待ちだよ」）をモデル呼び出しなしで読み上げます。音声がオフかエンジンが停止しているときはセリフ枠に表示し、`approval` のキューも再生します。このフックは `install` で追加されるので（Codex の新しいフックは `/hooks` で信頼を許可）、echan を更新したら `node cli/echan.js install` をもう一度実行してください。DSH ではネイティブプラグインが DSH 自身の承認プロンプトから同じひとことを読み上げます。agy には承認フックがありません。
 
 ## 使い方
 
@@ -162,7 +162,7 @@ pnpm plugin run echan fetch                 # the E-chan model (verified against
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
-公式版 DSH を使う場合は、`pnpm plugin run echan install --harness dsh --scope global` を実行し、DSH を再起動してください。ほかの CLI のフックは kyoten が管理しているため、この構成では `install` はそれらのインストールを拒否します。プロンプト時の通知は kyoten の `prompt` プラグインイベント経由で行われ、`pnpm plugin run echan <command>` の形式でコマンドを案内します。承認プロンプトは `approval` イベントを使います。これらのイベントに対応していない古いバージョンの kyoten では `hook.json` が拒否されるため、先に kyoten を更新してください。
+公式版 DSH を使う場合は、`pnpm plugin run echan install --harness dsh --scope global` を実行し、DSH を再起動してください。ほかの CLI のフックは kyoten が管理しているため、この構成では `install` はそれらのインストールを拒否します。プロンプト時の通知は kyoten の `prompt` プラグインイベント経由で行われ、`pnpm plugin run echan <command>` の形式でコマンドを案内します。Claude Code と Codex の承認プロンプトは `approval` イベントを使います（DSH の承認は上記のネイティブプラグインが通知します）。これらのイベントに対応していない古いバージョンの kyoten では `hook.json` が拒否されるため、先に kyoten を更新してください。
 
 kyoten は DSH ブリッジから受け取ったフィールドをそのまま転送します。現在のセッションで選択したモデルを要約にも使うには、上記のネイティブプラグインをインストールしてください。古いブリッジが返信本文に `dsh_model` を付けずに送信する場合は、**Summary settings… → DSH → DSH profile** に `web` などの既存のプロファイルを指定することもできます。その場合は、プロファイルに保存されたデフォルトのモデルが使われます。どちらも設定しない場合、エーちゃんは返信の冒頭の数文を使います。
 

@@ -146,12 +146,14 @@ daemon reads (`raw` slimmed), plus the harness and event the installer put on it
 - DSCC events carry a source marker. Only their DeepSeek writer uses the provider overrides.
   A helper that starts playback clears those overrides before serving other events.
 - The daemon (`src/daemon/events.js`) maps each CLI's own hook names to `stop`, `post_tool`,
-  `pre_tool`, or `approval` (Claude Code `PermissionRequest`), reads the reply (or the transcript),
-  and redacts secrets before any text reaches a model, the engine, or the app.
+  `pre_tool`, or `approval` (Claude Code and Codex `PermissionRequest`), reads the reply (or the
+  transcript), and redacts secrets before any text reaches a model, the engine, or the app. DSH's
+  native plugin (`hooks/echan/dsh.js`) sends `approval` itself from DSH's `approval/request` event.
 - The `approval` event speaks one fixed line for the tool's kind (`src/daemon/approval.js`: no model
   call, never the tool input), or shows it in the dialogue box when voice is off or the engine is
-  down, and sends the `approval` hook cue (`surprised`). Claude Code is the only CLI that sends it so
-  far; `PermissionRequest` fires as soon as the prompt appears, unlike the delayed `Notification`.
+  down, and sends the `approval` hook cue (`surprised`). Claude Code and Codex send `PermissionRequest`
+  as soon as the prompt appears, unlike the delayed `Notification`; DSH announces from its own
+  approval event; agy has no approval hook.
 - The `prompt` event never reaches the daemon. While the avatar is on, the hook answers it with a
   one-line reminder of her cue names, state options, and commands, read from her motion set (only
   plain one-word names, each list capped, since a downloaded model's `motions.json` must not be
@@ -191,8 +193,9 @@ hooks.
 
 `echan install` writes hook entries that run `node <clone>/hooks/echan/hook.js --harness <h>
 --event <e>`, backs up every file it touches, and recognizes its entries by that command, so
-`echan uninstall` removes exactly those (and a skill copy only with its `.echan-install` mark). It is idempotent and prints what each CLI still needs (Codex: trust via `/hooks`). Claude Code also
-gets the `approval` entry on `PermissionRequest`; Codex, agy, and DSH do not send approval hooks yet.
+`echan uninstall` removes exactly those (and a skill copy only with its `.echan-install` mark). It is idempotent and prints what each CLI still needs (Codex: trust via `/hooks`). Claude Code and Codex
+also get the `approval` entry on `PermissionRequest` (Codex after trusting it via `/hooks`). DSH
+announces approvals from its native plugin; agy has no approval hook.
 The per-CLI files are in the README's Agent CLIs table and `install/targets.js`; the choices
 behind them:
 
