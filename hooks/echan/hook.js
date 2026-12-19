@@ -94,7 +94,7 @@ export function daemonSocket(ctx = {}) {
 /** @param {unknown} v @returns {v is Record<string, any>} */
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-/** The voice and avatar switches in <data>/config.json; each off unless true. @param {string} dir */
+/** The voice, avatar, and control switches in <data>/config.json; each off unless true. @param {string} dir */
 export function switches(dir) {
   try {
     const data = JSON.parse(readFileSync(path.join(dir, 'config.json'), 'utf8'));
@@ -102,6 +102,7 @@ export function switches(dir) {
       return {
         voice: data.voice === true,
         avatar: data.avatar === true,
+        control: data.control === true,
         ...(data.progress === true && data.voice === true && { voiceProgress: true }),
         ...(data.tts?.style === null || (!data.voice && data.bubble === false)
           ? { noWriter: true }
@@ -110,7 +111,7 @@ export function switches(dir) {
   } catch {
     // missing or not JSON: both off
   }
-  return { voice: false, avatar: false };
+  return { voice: false, avatar: false, control: false };
 }
 
 /** @param {NodeJS.ProcessEnv} env */
@@ -471,6 +472,8 @@ export async function main({
     write(JSON.stringify({ context }));
     return 'context';
   }
+  // Full control mode: the agent drives voice, bubble, and avatar itself (echan say/cue/text).
+  if (on.control) return 'skipped';
   const body = envelope(payload, argv);
   if (!body) return 'skipped';
   return deliver(body, { dir, env, hookDir, timeoutMs, spawn, on });
@@ -480,12 +483,14 @@ export async function main({
  * Shared transport for shell hooks and the native DSH observer.
  * @param {{harness?:string,event?:string,payload:Record<string,any>}} body
  * @param {{dir:string,env:NodeJS.ProcessEnv,on:ReturnType<typeof switches>,hookDir?:string,timeoutMs?:number,spawn?:typeof nodeSpawn}} io
- * @returns {Promise<'ok'|'down'|'failed'|'started'>}
+ * @returns {Promise<'ok'|'down'|'failed'|'started'|'skipped'>}
  */
 export async function deliver(
   body,
   { dir, env, on, hookDir = path.dirname(fileURLToPath(import.meta.url)), timeoutMs = 800, spawn }
 ) {
+  // Full control mode: the agent drives voice, bubble, and avatar itself (echan say/cue/text).
+  if (on.control) return 'skipped';
   const { payload } = body;
   const dispatched = isObject(payload.raw) && typeof payload.event === 'string';
   const source = dispatched ? payload.harness : body.harness;

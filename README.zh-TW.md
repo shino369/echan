@@ -96,6 +96,10 @@ Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon�
 
 當 Claude Code 或 Codex 送出 `PermissionRequest` 時，E-chan 會播放 `approval` 動作提示，並依工具類型朗讀固定短句，不會呼叫模型。Codex 有時會自動審查請求而不顯示提示，因此遇到指令時，E-chan 會說「おじさん、コマンドの許可を確認中だよ」。使用 Claude Code 或 DSH 原生外掛時，她會說「おじさん、コマンドの許可待ちだよ」。agy 沒有核准 hook。只要開啟桌面角色和對話框，即使語音已關閉、引擎正在啟動，或語音合成在播放前失敗，對話框仍會顯示完整的句子。
 
+### 完全控制模式
+
+遇到自動標籤不適合的腳本（輕聲 ASMR、朗讀等）時，可以暫停 hook，逐行自行控制：`echan control on` 會讓常駐程式忽略回覆、進度與桌面角色的 hook 事件，`echan say "[囁き]しーっ……" --wait` 會依原樣以開頭的語音標籤朗讀該行（不做標籤判斷，也不摘要）。去掉標籤的文字會顯示在對話框，並隨語音播放該標籤的動作提示；`--cue <name>` 可覆寫動作提示。執行 `echan control off`（或 `echan off`）即可恢復自動模式。詳見 [docs/voice.md](docs/voice.md)。
+
 ### 更新後啟用核准通知的步驟
 
 1. 如果是獨立安裝的 hook，請指定與上次相同的安裝範圍和目標 CLI，再次執行 `node cli/echan.js install`。如果使用 kyoten，請先更新 kyoten，再依照下方說明更新 hook 和技能的複本。在 Codex 中，請以 `/hooks` 將新的 hook 設為信任。如果使用 DSH，請重新啟動 DSH。

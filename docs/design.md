@@ -98,9 +98,9 @@ guessing the name and creating the pipe first.
 
 ## 4. Modes
 
-Four independent boolean switches — `avatar`, `voice`, `bubble`, and `progress` — live at the top
-level of `<data>/config.json`, mirrored in the avatar menu (`Voice`, `Speech bubble`,
-`Progress notes`) and CLI (`echan voice|bubble|progress|avatar on|off`).
+Five independent boolean switches — `avatar`, `voice`, `bubble`, `progress`, and `control` — live
+at the top level of `<data>/config.json`, mirrored in the avatar menu (`Voice`, `Speech bubble`,
+`Progress notes`) and CLI (`echan voice|bubble|progress|avatar|control on|off`).
 
 - `echan voice on` also starts the engine; `off` stops it. With voice on and the engine down, the
   daemon starts it itself before the reply (at most once a minute after a failure; the bubble
@@ -116,8 +116,18 @@ level of `<data>/config.json`, mirrored in the avatar menu (`Voice`, `Speech bub
   daemon carry `ECHAN_LAUNCHED=1`: once the control socket is bound, the app re-reads `avatar`
   and quits if it was switched off while Electron was still starting. A direct `pnpm start` has
   no marker and stays open.
-- `echan off` stops both halves at once: it clears `avatar` and `voice` in one config update,
-  quits the app, stops playback, stops the engine, and stops the daemon. Every step is
+- **Full control mode** (`echan control on`): the daemon ignores every hook event — `stop`,
+  `post_tool`, `pre_tool`, and `approval` only log `control mode` — so no automatic replies,
+  summaries, progress notes, dialogue box, or avatar hook cues run; the hook skips delivery too.
+  The agent drives everything itself with `echan say "[tag]line" [--cue <name>|none] [--wait]`
+  (`POST /v1/say`): the line is shaped and split as written with its leading voice tag applied to
+  every sentence (no tagger, no summary), streamed through the runner to the app, and at each
+  take's audio offset its tagless text goes in the bubble and its tag's cue plays (`--cue`
+  overrides it, `none` plays none; `POST /v1/chunk` carries the override). `--wait` holds the
+  response until playback ends and reports `spoken`. `say` needs `control` and `voice` on, starts
+  a stopped daemon or engine like a reply would, and interrupts a line already playing.
+- `echan off` stops both halves at once: it clears `avatar`, `voice`, and `control` in one config
+  update, quits the app, stops playback, stops the engine, and stops the daemon. Every step is
   attempted even if an earlier one fails (a held config lock does not skip the quit and stop
   requests), and the command exits non-zero if any failed. Stopping the engine waits up to
   `tts.stopTimeoutMs` (15 s) for its port to stop answering and exits non-zero with a Fix line
@@ -163,7 +173,8 @@ daemon reads (`raw` slimmed), plus the harness and event the installer put on it
   the CLI's own format (`UserPromptSubmit` context; agy: a turn's first `PreInvocation`); under
   kyoten it answers `{"context": …}` and kyoten's dispatcher formats it.
 - The daemon decides everything else (modes, rate limits, the "busy" and "speaking" gates in the
-  avatar mixer).
+  avatar mixer). In full control mode it ignores these events altogether; the agent speaks and
+  poses her itself through `echan say`, `echan cue`, and `echan text`.
 
 ## 6. Repository layout
 
@@ -244,9 +255,9 @@ behind them:
 ## 9. Configuration
 
 - `<data>/config.json` is the single user config file: top-level boolean flags (`avatar`, `voice`,
-  `bubble`, `progress`), the active `model` name (`echan` for the built-in `<data>/model/`, else a
-  folder in `<data>/models/avatars/`), plus a `tts` object for engine/model/speaker/tagger/progress
-  tuning.
+  `bubble`, `progress`, `control`), the active `model` name (`echan` for the built-in
+  `<data>/model/`, else a folder in `<data>/models/avatars/`), plus a `tts` object for
+  engine/model/speaker/tagger/progress tuning.
   `<data>/state.json` holds ephemeral desktop window and avatar UI state only (`window`, `scale`,
   `locked`, `clickThrough`, `hooks`, `mute`, `outfit`, `look`).
 - Relative voice asset paths inside `tts` (such as `voices/echan.voice.gguf`) resolve against

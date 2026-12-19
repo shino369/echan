@@ -9,13 +9,13 @@
 /**
  * @template J
  * @param {{
- *   run: (job: J, ctx: RunContext<J>) => Promise<void>,
+ *   run: (job: J, ctx: RunContext<J>) => unknown,
  *   log: (line: string) => void,
  *   onIdle?: () => void,
  * }} options
  */
 export function createRunner({ run, log, onIdle = () => {} }) {
-  /** @type {{ alive: boolean, cancels: (() => void)[], done: Promise<void> } | null} */
+  /** @type {{ alive: boolean, cancels: (() => void)[], done: Promise<unknown> } | null} */
   let current = null;
 
   /** @param {NonNullable<typeof current>} task */
@@ -37,7 +37,7 @@ export function createRunner({ run, log, onIdle = () => {} }) {
     end(task);
   }
 
-  /** @param {J} job @returns {Promise<void>} settles when the job ends or is cancelled */
+  /** @param {J} job @returns {Promise<unknown>} settles with run's result when the job ends or is cancelled */
   function start(job) {
     cancel();
     /** @type {NonNullable<typeof current>} */

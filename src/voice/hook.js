@@ -30,7 +30,7 @@ import { toSpeech } from './speech.js';
  *     session_id?: unknown,
  *   },
  * }} HookInput
- * @typedef {{ requests: string[], reply?: string, clean?: boolean, harness: string, progress?: boolean }} Job
+ * @typedef {{ requests: string[], reply?: string, clean?: boolean, harness: string, progress?: boolean, tags?: (string | null)[], cue?: string | null }} Job
  * @typedef {{ id: string, text: string }} ProgressNote
  * @typedef {{ lastId?: string, lastAt?: number }} ProgressState
  */

@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   statSync,
@@ -25,6 +26,7 @@ import {
   samePath,
   settingsPath,
   socketPath,
+  userMotionsPath,
 } from '../src/shared/paths.js';
 import { setFlag, updateConfig } from '../src/shared/config.js';
 import {
@@ -84,10 +86,18 @@ copied out of it, such as the kyoten plugin)
                                   make, import (echan voice help prints their usage)
   bubble on|off                   Show or hide the speech bubble (also controls bubble fallback)
   progress on|off                 Speak or show mid-task progress notes on PostToolUse
+  control on|off                  Full control mode: hook replies, summaries, progress notes and
+                                  avatar cues stay silent, so you drive voice, bubble and avatar
+                                  yourself (say, cue, text)
+  say [--cue <name>|none] [--wait] <line>
+                                  Speak one line as written with its leading voice tag, no tagger
+                                  and no summary, e.g. echan say "[囁き]しーっ……": the tagless text
+                                  goes in the bubble and the tag's cue plays; --cue overrides the
+                                  cue (none plays none); --wait returns when the line finishes
   avatar on|off                   Show E-chan on the desktop (starts the app), or quit her
   model [name]                    List installed models, or switch the avatar model (reloads the app)
   daemon status|stop              The background process that speaks: show it, or stop it
-  off                             Turn everything off: avatar, voice, engine, and daemon
+  off                             Turn everything off: avatar, voice, control mode, engine, and daemon
 
 Setup
   setup [--voice-config <kyoten-voice config.json>]
@@ -123,7 +133,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
  *   importViewer?: typeof importViewer, importModel?: typeof importModel, request?: typeof request, socketPath?: string,
  *   readStdin?: () => Promise<string>, writeFile?: (file: string, data: Buffer) => void,
  *   spawn?: typeof nodeSpawn, lockOptions?: { lockTimeoutMs?: number, staleMs?: number },
- *   installSpeech?: typeof installSpeech
+ *   daemonStartMs?: number, installSpeech?: typeof installSpeech
  * }} Deps
  */
 
@@ -670,6 +680,15 @@ async function runProgress(args, deps) {
   return 0;
 }
 
+/** @param {string[]} args @param {Deps} deps */
+async function runControlMode(args, deps) {
+  const [sub] = args;
+  if (sub !== 'on' && sub !== 'off') throw new UsageError('control takes on or off');
+  setFlag(settingsFileOf(deps), 'control', sub === 'on', deps.lockOptions);
+  deps.out(`control ${sub}`);
+  return 0;
+}
+
 /** Asks a running app to quit and reports it. @param {Deps} deps */
 async function quitApp(deps) {
   const res = await unlessDown(call(deps, '/v1/quit', { json: {} }));
@@ -719,6 +738,130 @@ async function runDaemon(args, deps) {
   return 0;
 }
 
+const DAEMON_START_MS = 5000;
+const SAY_START_MS = 120_000;
+const SAY_WAIT_MS = 600_000;
+
+/**
+ * Starts the daemon detached (no hook event) and waits until its status answers.
+ * @param {Deps} deps
+ * @returns {Promise<boolean>}
+ */
+async function startDaemonDetached(deps) {
+  const spawnImpl = deps.spawn ?? nodeSpawn;
+  const script = path.join(deps.root ?? ROOT, 'src', 'daemon', 'main.js');
+  try {
+    const child = spawnImpl(process.execPath, [script], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: { ...process.env, ...deps.env },
+    });
+    // An asynchronous spawn failure (EACCES, EMFILE) emits 'error' instead of throwing.
+    child.on('error', () => {});
+    child.unref?.();
+  } catch {
+    return false;
+  }
+  const deadline = Date.now() + (deps.daemonStartMs ?? DAEMON_START_MS);
+  for (;;) {
+    const res = await unlessDown(call(deps, '/v1/status', { daemon: true }));
+    if (res && res.status === 200) return true;
+    if (Date.now() >= deadline) return false;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+/**
+ * Cue names from the motion set on disk (the active model's motions.json, else the clone's, plus
+ * saved user cues), for checking --cue while the app is not running.
+ * @param {Deps} deps
+ * @returns {string[]}
+ */
+function motionCueNames(deps) {
+  const ctx = cliCtx(deps);
+  const env = deps.env ?? process.env;
+  /** @type {string[]} */
+  const files = [];
+  try {
+    const dir = env.ECHAN_MODEL
+      ? path.resolve(env.ECHAN_MODEL)
+      : modelDirFor(configuredModelName(settingsFileOf(deps)), ctx);
+    files.push(path.join(dir, 'motions.json'));
+  } catch {
+    // an unreadable model setting falls back to the clone's motion set
+  }
+  files.push(path.join(deps.root ?? ROOT, 'motions.json'));
+  /** @type {Record<string, any> | null} */
+  let set = null;
+  for (const file of files) {
+    try {
+      const raw = JSON.parse(readFileSync(file, 'utf8'));
+      if (raw && typeof raw === 'object' && raw.cues && typeof raw.cues === 'object') {
+        set = raw;
+        break;
+      }
+    } catch {
+      // try the next file
+    }
+  }
+  const names = new Set(set ? Object.keys(set.cues) : []);
+  try {
+    const user = JSON.parse(readFileSync(userMotionsPath(ctx), 'utf8'));
+    for (const name of Object.keys(user?.cues ?? {})) names.add(name);
+  } catch {
+    // no saved user cues
+  }
+  return [...names];
+}
+
+/** @param {string[]} args @param {Deps} deps */
+async function runSay(args, deps) {
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { cue: { type: 'string' }, wait: { type: 'boolean', default: false } },
+  });
+  if (positionals.length === 0) throw new UsageError('say takes the line to speak');
+  /** @type {{ text: string, cue?: string | null, wait?: boolean }} */
+  const body = { text: positionals.join(' ') };
+  if (values.cue !== undefined) {
+    if (values.cue === 'none') body.cue = null;
+    else {
+      // The running app is authoritative; without it, check the motion set on disk.
+      const res = await unlessDown(call(deps, '/v1/cues'));
+      if (res && res.status !== 200) return failed(deps, res);
+      const names = res
+        ? (res.json?.cues ?? []).map((/** @type {{ name: string }} */ c) => c.name)
+        : motionCueNames(deps);
+      // With no app and no motion set on disk there is nothing to check against.
+      if (names.length > 0 && !names.includes(values.cue)) {
+        deps.err(`Error: unknown cue "${values.cue}"\nFix: use one of: ${names.join(', ')}`);
+        return 1;
+      }
+      body.cue = values.cue;
+    }
+  }
+  if (values.wait) body.wait = true;
+  const timeoutMs = values.wait ? SAY_WAIT_MS : SAY_START_MS;
+  const post = () => call(deps, '/v1/say', { json: body, daemon: true, timeoutMs });
+  let res = await unlessDown(post());
+  if (res === undefined) {
+    if (!(await startDaemonDetached(deps))) {
+      deps.err('Error: the echan daemon did not start\nFix: echan daemon status');
+      return 1;
+    }
+    res = await post();
+  }
+  if (res.status !== 200) return failed(deps, res);
+  if (values.wait && res.json?.spoken === false) {
+    deps.err('Error: the line was not spoken\nFix: echan voice status');
+    return 1;
+  }
+  deps.out(values.wait ? 'say done' : 'say queued');
+  return 0;
+}
+
 /** @param {string[]} args @param {Deps} deps */
 async function runOff(args, deps) {
   if (args.length > 0) throw new UsageError('off takes no arguments');
@@ -740,7 +883,7 @@ async function runOff(args, deps) {
   await attempt(() => {
     updateConfig(
       settingsFileOf(deps),
-      (cur) => ({ ...cur, avatar: false, voice: false }),
+      (cur) => ({ ...cur, avatar: false, voice: false, control: false }),
       deps.lockOptions
     );
     return 0;
@@ -968,6 +1111,8 @@ export async function main(argv, deps = { out: console.log, err: console.error }
     avatar: runAvatar,
     bubble: runBubble,
     progress: runProgress,
+    control: runControlMode,
+    say: runSay,
     install: (args, d) => runInstall(args, d, 'install'),
     uninstall: (args, d) => runInstall(args, d, 'uninstall'),
     setup: runSetup,

@@ -43,6 +43,24 @@ describe('parseChunk', () => {
     expect(parseChunk({ offset: 1, text: 'あ'.repeat(500) }, set).text).toHaveLength(200);
   });
 
+  it('lets an explicit cue override the tag cue, and null plays no cue', () => {
+    const withCues = /** @type {any} */ ({
+      tags: { '[囁き]': 'whisper' },
+      cues: { whisper: {}, pat: {} },
+    });
+    expect(parseChunk({ offset: 0, text: '[囁き]ねぇ', cue: 'pat' }, withCues)).toMatchObject({
+      cue: 'pat',
+      text: 'ねぇ',
+    });
+    expect(parseChunk({ offset: 0, text: '[囁き]ねぇ', cue: null }, withCues).cue).toBeNull();
+    expect(() => parseChunk({ offset: 0, cue: 'nope' }, withCues)).toThrow(MotionError);
+    expect(() => parseChunk({ offset: 0, cue: 'nope' }, withCues)).toThrow(
+      /Use one of: whisper, pat/
+    );
+    expect(() => parseChunk({ offset: 0, cue: 5 }, withCues)).toThrow(/unknown cue/);
+    expect(() => parseChunk({ offset: 0, cue: 'pat' }, set)).toThrow(MotionError);
+  });
+
   for (const body of [
     null,
     [],

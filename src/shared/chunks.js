@@ -14,11 +14,11 @@ export const validGeneration = (s) => /^[\w.-]{1,128}$/.test(s);
 
 /**
  * @param {unknown} body
- * @param {{ tags: Record<string, string> }} set
+ * @param {{ tags: Record<string, string>, cues?: Record<string, unknown> }} set
  * @returns {Chunk}
  */
 export function parseChunk(body, set) {
-  const fix = 'send {"offset":<first sample>,"generation":"…","tag":"[…]","text":"…"}';
+  const fix = 'send {"offset":<first sample>,"generation":"…","tag":"[…]","text":"…","cue":"…"}';
   if (!body || typeof body !== 'object' || Array.isArray(body))
     throw new MotionError('a chunk event is a JSON object', fix);
   const b = /** @type {Record<string, unknown>} */ (body);
@@ -32,6 +32,19 @@ export function parseChunk(body, set) {
     b.generation === undefined || b.generation === null ? null : String(b.generation);
   if (generation !== null && !validGeneration(generation))
     throw new MotionError('chunk generation must be a short id (letters, digits, . _ -)', fix);
+  // An explicit `cue` overrides the tag's cue: a cue name, or null to play none.
+  /** @type {string | null | undefined} */
+  let override;
+  if (Object.hasOwn(b, 'cue')) {
+    const cues = set.cues ?? {};
+    if (b.cue === null) override = null;
+    else if (typeof b.cue === 'string' && Object.hasOwn(cues, b.cue)) override = b.cue;
+    else
+      throw new MotionError(
+        `unknown cue ${JSON.stringify(b.cue)}`,
+        `Use one of: ${Object.keys(cues).join(', ')}`
+      );
+  }
   let text = /** @type {string} */ (b.text ?? '');
   const lead = text.match(LEADING_TAG)?.[0];
   const tag = /** @type {string | undefined} */ (b.tag) || lead;
@@ -43,7 +56,10 @@ export function parseChunk(body, set) {
   return {
     generation,
     offset: /** @type {number} */ (b.offset),
-    cue: (tag && Object.hasOwn(set.tags, tag) && set.tags[tag]) || null,
+    cue:
+      override !== undefined
+        ? override
+        : (tag && Object.hasOwn(set.tags, tag) && set.tags[tag]) || null,
     text,
   };
 }

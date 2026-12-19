@@ -1,5 +1,5 @@
 // Single user config at <dataDir>/config.json:
-// - Four independent top-level boolean flags: avatar, voice, bubble, progress
+// - Five independent top-level boolean flags: avatar, voice, bubble, progress, control
 // - Nested `tts` object for TTS engine, model, speaker voice, style, and progress tuning
 import { randomUUID } from 'node:crypto';
 import {
@@ -18,17 +18,18 @@ import { stopDaemon } from './client.js';
 import { isObject } from './motions.js';
 import { loadJson, saveJson } from './store.js';
 
-export const FLAGS = /** @type {const} */ (['avatar', 'voice', 'bubble', 'progress']);
+export const FLAGS = /** @type {const} */ (['avatar', 'voice', 'bubble', 'progress', 'control']);
 
 export const FLAG_DEFAULTS = Object.freeze({
   avatar: false,
   voice: false,
   bubble: true,
   progress: false,
+  control: false,
 });
 
 /** @typedef {(typeof FLAGS)[number]} FlagName */
-/** @typedef {{ avatar: boolean, voice: boolean, bubble: boolean, progress: boolean }} Flags */
+/** @typedef {{ avatar: boolean, voice: boolean, bubble: boolean, progress: boolean, control: boolean }} Flags */
 /** @typedef {{ lockTimeoutMs?: number, staleMs?: number }} LockOptions */
 /** @typedef {'acquired' | 'retry' | 'wait'} LockOutcome */
 
@@ -206,7 +207,7 @@ export function loadRawConfig(file) {
 }
 
 /**
- * Reads the four top-level boolean feature flags with safe defaults.
+ * Reads the five top-level boolean feature flags with safe defaults.
  * @param {string} file
  * @returns {Flags}
  */
@@ -217,6 +218,7 @@ export function loadFlags(file) {
     voice: typeof raw.voice === 'boolean' ? raw.voice : FLAG_DEFAULTS.voice,
     bubble: typeof raw.bubble === 'boolean' ? raw.bubble : FLAG_DEFAULTS.bubble,
     progress: typeof raw.progress === 'boolean' ? raw.progress : FLAG_DEFAULTS.progress,
+    control: typeof raw.control === 'boolean' ? raw.control : FLAG_DEFAULTS.control,
   };
 }
 

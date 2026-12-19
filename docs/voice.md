@@ -396,9 +396,9 @@ with any Drama 3 quantization sharing that codec.
 
 Every setting has a built-in default in [`config.js`](../src/voice/config.js). Override only what
 differs on your machine in `<data>/config.json`: top-level booleans (`avatar`, `voice`, `bubble`,
-`progress`) control feature switches, and all engine/synthesis keys below live inside the `tts`
-object. Paths starting with `~/` expand under your home directory; relative paths resolve under
-`src/voice/`.
+`progress`, `control`) control feature switches, and all engine/synthesis keys below live inside
+the `tts` object. Paths starting with `~/` expand under your home directory; relative paths
+resolve under `src/voice/`.
 
 ### 6.1 Key Settings Reference
 
@@ -704,6 +704,35 @@ node cli/echan.js voice off                                    # switch off: sto
 Catalog models (Irodori, the ASR checkers) download on the first engine start that uses them;
 Drama is a manual download (§2.3). A model switch with the engine running restarts it, so speech
 pauses for a few seconds.
+
+### Full control mode (ASMR, readings, manual lines)
+
+Automatic mode lets the tagger choose each line's voice tag, so it fits daily work rather than
+scripts where every line should be whispered or delivered a certain way. Full control mode pauses
+the hook-driven path and lets the agent drive voice, bubble, and avatar cue line by line:
+
+```bash
+node cli/echan.js control on                                    # hooks stop speaking/summarizing
+node cli/echan.js say "[囁き]しーっ……お耳元でお話ししてあげるね。" --wait
+node cli/echan.js say "[囁き]ねえ、聞こえてる？" --cue pat       # override the tag's cue
+node cli/echan.js control off                                   # back to automatic mode
+```
+
+- While `control` is on, the daemon ignores `stop`, `post_tool`, `pre_tool`, and `approval`
+  events (and the hook skips delivery): no automatic replies, summaries, progress notes,
+  dialogue box, or avatar hook cues — nothing overlaps a manual line.
+- `say` speaks the line exactly as written with its leading `[tag]` applied to every sentence:
+  no Jev/agent tagger and no summary. The tag must be a configured voice tag (`[囁き]`,
+  `[優しく]`, `[甘えるように]`, …; the error lists them); without a tag the voice speaks plainly.
+  On Irodori-TTS v5 the tag maps through `irodori.tagMap`, so `[囁き]` becomes a `<whisper>` scope
+  per sentence.
+- When a sentence's audio starts, its tagless text appears in the dialogue box and the tag's cue
+  from `motions.json` `tags` plays (`[囁き]` → `whisper`). `--cue <name>` replaces that cue,
+  `--cue none` plays none. The chat reply itself is the plain text without the tag.
+- `--wait` blocks until the line has finished playing (and fails if nothing was spoken), so a
+  script is simply: say one line with `--wait`, then the next. A new `say` interrupts the line
+  playing; `echan voice stop` stops it. `say` needs `control` and `voice` on, and starts the
+  daemon and engine itself when they are down. `echan off` also clears `control`.
 
 ---
 

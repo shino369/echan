@@ -88,13 +88,13 @@ test.afterAll(async () => {
   await ctx?.app.close();
 });
 
-/** @param {{ voice: boolean, avatar: boolean, bubble?: boolean, progress?: boolean }} switches */
-const setSwitches = (switches) =>
+/** @param {{ voice: boolean, avatar: boolean, bubble?: boolean, progress?: boolean, control?: boolean }} switches @param {Record<string, unknown>} [tts] */
+const setSwitches = (switches, tts = {}) =>
   writeFileSync(
     path.join(ctx.home, 'config.json'),
     JSON.stringify({
       ...switches,
-      tts: { port, style: null, asr: null, verifyTakes: false, leadMs: 0, gapMs: 0 },
+      tts: { port, style: null, asr: null, verifyTakes: false, leadMs: 0, gapMs: 0, ...tts },
     })
   );
 
@@ -362,6 +362,38 @@ test('avatar only: a DSH native approval request plays her cue and shows the fix
   setSwitches({ voice: true, avatar: true, bubble: true });
 });
 
+test('full control: hooks stay silent, and /v1/say speaks the tagged line with its cue and tagless bubble', async () => {
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('');
+  setSwitches(
+    { voice: true, avatar: true, bubble: true, control: true },
+    { model: 'irodori-tts-v5' }
+  );
+  const before = asked.length;
+  await hook(stop('自動ではしゃべらないよ。', 'control'));
+  await new Promise((r) => setTimeout(r, 400));
+  expect(asked.length).toBe(before);
+  expect((await state()).speaking).toBe(false);
+  expect(await bubbleText()).toBe('');
+
+  const res = await request({
+    socketPath: ctx.daemonSock,
+    token: ctx.token,
+    method: 'POST',
+    path: '/v1/say',
+    json: { text: '[囁き]しーっ、お耳を貸してね。', cue: 'pat' },
+  });
+  expect(res.json).toEqual({ ok: true });
+  // The explicit tag reaches the v5 engine as a <whisper> scope, with no tagger call.
+  await expect
+    .poll(() => asked.at(-1), { timeout: 5000 })
+    .toBe('<whisper>しーっ、お耳を貸してね。</whisper>');
+  await expect.poll(async () => (await state()).cue, { timeout: 5000 }).toBe('pat');
+  await expect.poll(bubbleText, { timeout: 5000 }).toBe('しーっ、お耳を貸してね。');
+  await expect.poll(async () => (await state()).speaking, { timeout: 5000 }).toBe(false);
+
+  setSwitches({ voice: true, avatar: true, bubble: true });
+});
+
 test('quitting from the CLI turns the avatar off and closes the app', async () => {
   const closed = new Promise((r) => ctx.app.process().once('exit', r));
   const child = spawn(process.execPath, ['cli/echan.js', 'avatar', 'off'], {
@@ -376,5 +408,6 @@ test('quitting from the CLI turns the avatar off and closes the app', async () =
     voice: true,
     bubble: true,
     progress: false,
+    control: false,
   });
 });

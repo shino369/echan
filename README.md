@@ -146,6 +146,15 @@ Claude Code and the native DSH plugin use 「おじさん、コマンドの許�
 approval hook. With the avatar and dialogue box enabled, the full line appears even if voice
 is off, the engine is starting, or synthesis fails before playback.
 
+### Full control mode
+
+For scripts where the automatic tagger gets in the way (whispered ASMR, readings), pause the
+hooks and drive each line yourself: `echan control on` makes the daemon ignore reply, progress,
+and avatar hook events, and `echan say "[囁き]しーっ……" --wait` speaks the line as written with its
+leading voice tag (no tagger, no summary). Its tagless text appears in the dialogue box and the
+tag's cue plays with the audio; `--cue <name>` overrides the cue. `echan control off` (or
+`echan off`) resumes automatic mode. Details: [docs/voice.md](docs/voice.md#full-control-mode-asmr-readings-manual-lines).
+
 ### Upgrading to approval notifications
 
 1. For standalone hooks, repeat your original `node cli/echan.js install` command with the same

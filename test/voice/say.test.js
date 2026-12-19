@@ -22,6 +22,7 @@ import {
   packPart,
   playerArgs,
   polishPcm,
+  sayLine,
   scopedTags,
   shouldUseSpoken,
   speakAll,
@@ -1383,6 +1384,51 @@ describe('formatIrodoriInput on v5', () => {
       '<whisper>ここだけの話だよ。</whisper>',
       '[gentle]えらいね。すごいね。',
     ]);
+  });
+});
+
+describe('sayLine', () => {
+  const config = loadConfig('/data/config.json', {
+    voiceDir: '/plug',
+    read: vi.fn(() => '{}'),
+    home: '/home/me',
+  });
+
+  test('should take a known leading tag and split the text like a reply', () => {
+    expect(sayLine('[囁き]しーっ……お耳を貸してね。', config)).toEqual({
+      ok: true,
+      requests: ['しーっ……お耳を貸してね。'],
+      tag: '[囁き]',
+    });
+    expect(sayLine('おはよう。', config)).toEqual({
+      ok: true,
+      requests: ['おはよう。'],
+      tag: null,
+    });
+  });
+
+  test('should refuse an unknown tag with the tag list, and empty text', () => {
+    const unknown = sayLine('[ねむい]ねえ。', config);
+    expect(unknown).toMatchObject({ ok: false, error: 'unknown voice tag [ねむい]' });
+    expect(!unknown.ok && unknown.fix).toContain('use one of:');
+    expect(!unknown.ok && unknown.fix).toContain('[囁き]');
+    expect(sayLine('[囁き]', config)).toMatchObject({ ok: false, error: 'nothing to speak' });
+  });
+
+  test('should keep the tag map tags when style is disabled', () => {
+    const noStyle = { ...config, style: null };
+    expect(sayLine('[囁き]ねえ。', noStyle)).toMatchObject({ ok: true, tag: '[囁き]' });
+    expect(sayLine('[ねむい]ねえ。', noStyle)).toMatchObject({ ok: false });
+  });
+
+  test('should speak the whole line past the reply-length cap', () => {
+    const long = 'おじさん、だいすきだよ。'.repeat(60);
+    expect(long.length).toBeGreaterThan(config.maxChars);
+    const parsed = sayLine(`[囁き]${long}`, config);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.requests.length).toBe(60);
+    expect(parsed.requests.join('')).toBe(long);
   });
 });
 

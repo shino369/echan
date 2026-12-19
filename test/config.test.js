@@ -20,29 +20,35 @@ const configFile = () => path.join(fresh(), 'config.json');
 
 describe('unified config flags', () => {
   test('returns safe defaults when config.json does not exist', () => {
-    expect(FLAGS).toEqual(['avatar', 'voice', 'bubble', 'progress']);
+    expect(FLAGS).toEqual(['avatar', 'voice', 'bubble', 'progress', 'control']);
     expect(FLAG_DEFAULTS).toEqual({
       avatar: false,
       voice: false,
       bubble: true,
       progress: false,
+      control: false,
     });
     expect(loadFlags(configFile())).toEqual({
       avatar: false,
       voice: false,
       bubble: true,
       progress: false,
+      control: false,
     });
   });
 
   test('only accepts strict booleans and falls back to defaults otherwise', () => {
     const file = configFile();
-    writeFileSync(file, JSON.stringify({ avatar: true, voice: 'yes', bubble: 'no', progress: 1 }));
+    writeFileSync(
+      file,
+      JSON.stringify({ avatar: true, voice: 'yes', bubble: 'no', progress: 1, control: 'on' })
+    );
     expect(loadFlags(file)).toEqual({
       avatar: true,
       voice: false,
       bubble: true,
       progress: false,
+      control: false,
     });
 
     writeFileSync(file, '[true]');
@@ -61,18 +67,28 @@ describe('unified config flags', () => {
       voice: true,
       bubble: true,
       progress: false,
+      control: false,
     });
     expect(setFlag(file, 'bubble', false)).toEqual({
       avatar: true,
       voice: true,
       bubble: false,
       progress: false,
+      control: false,
     });
     expect(setFlag(file, 'progress', true)).toEqual({
       avatar: true,
       voice: true,
       bubble: false,
       progress: true,
+      control: false,
+    });
+    expect(setFlag(file, 'control', true)).toEqual({
+      avatar: true,
+      voice: true,
+      bubble: false,
+      progress: true,
+      control: true,
     });
 
     expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({
@@ -80,6 +96,7 @@ describe('unified config flags', () => {
       voice: true,
       bubble: false,
       progress: true,
+      control: true,
       tts: { model: 'irodori-tts-v5', voice: 'echan' },
     });
   });
@@ -92,6 +109,7 @@ describe('unified config flags', () => {
       voice: false,
       bubble: true,
       progress: true,
+      control: false,
     });
 
     expect(() => setFlag(file, /** @type {any} */ ('mute'), true)).toThrow('unknown flag "mute"');
@@ -121,6 +139,7 @@ describe('unified config flags', () => {
       voice: true,
       bubble: true,
       progress: true,
+      control: false,
     });
   });
 
@@ -314,7 +333,13 @@ describe('extractLegacyVoiceConfig and migrateLegacyConfig', () => {
       migratedBubble: false,
     });
     expect(loadRawConfig(file).tts).toEqual({ model: 'drama' });
-    expect(loadFlags(file)).toEqual({ avatar: true, voice: false, bubble: true, progress: false });
+    expect(loadFlags(file)).toEqual({
+      avatar: true,
+      voice: false,
+      bubble: true,
+      progress: false,
+      control: false,
+    });
   });
 
   test('ignores invalid legacy voice/state files and handles object progress without enabled', () => {

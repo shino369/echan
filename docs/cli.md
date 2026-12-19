@@ -47,10 +47,18 @@ copied out of it, such as the kyoten plugin)
                                   make, import (echan voice help prints their usage)
   bubble on|off                   Show or hide the speech bubble (also controls bubble fallback)
   progress on|off                 Speak or show mid-task progress notes on PostToolUse
+  control on|off                  Full control mode: hook replies, summaries, progress notes and
+                                  avatar cues stay silent, so you drive voice, bubble and avatar
+                                  yourself (say, cue, text)
+  say [--cue <name>|none] [--wait] <line>
+                                  Speak one line as written with its leading voice tag, no tagger
+                                  and no summary, e.g. echan say "[囁き]しーっ……": the tagless text
+                                  goes in the bubble and the tag's cue plays; --cue overrides the
+                                  cue (none plays none); --wait returns when the line finishes
   avatar on|off                   Show E-chan on the desktop (starts the app), or quit her
   model [name]                    List installed models, or switch the avatar model (reloads the app)
   daemon status|stop              The background process that speaks: show it, or stop it
-  off                             Turn everything off: avatar, voice, engine, and daemon
+  off                             Turn everything off: avatar, voice, control mode, engine, and daemon
 
 Setup
   setup [--voice-config <kyoten-voice config.json>]

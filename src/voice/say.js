@@ -17,6 +17,7 @@ import { migrateLegacyConfigSafely } from '../shared/config.js';
 import { IRODORI_DEFAULTS, irodoriVersion, isPddModel, loadConfig } from './config.js';
 import { claimGeneration, isCurrentGeneration, stopRecorded } from './proc.js';
 import { needsSpoken, spokenParts } from './spoken.js';
+import { toSpeech } from './speech.js';
 import { pickTags, rulesTag } from './tag.js';
 import { engineErrorDetail, wavFile } from './voice.js';
 
@@ -587,6 +588,41 @@ export function shouldUseSpoken(job, requests, config) {
   return !job.progress && needsSpoken(requests, config);
 }
 
+const LEADING_TAG = /^\[[^\]\n]*\]/;
+
+/**
+ * Split a full-control `say` line into its explicit voice tag and speech requests. The leading
+ * `[tag]` must be one of the configured voice tags (style tags, else the Irodori tag map); the
+ * text is shaped and split like a reply, with no tagger and no summary.
+ *
+ * @param {string} text
+ * @param {import('./config.js').VoiceConfig} config
+ * @returns {{ ok: true, requests: string[], tag: string | null } | { ok: false, error: string, fix: string }}
+ */
+export function sayLine(text, config) {
+  const lead = text.match(LEADING_TAG)?.[0] ?? null;
+  const tagMap = config.irodori?.tagMap ?? IRODORI_DEFAULTS.tagMap;
+  const allowed = [...new Set([...Object.keys(config.style?.tags ?? {}), ...Object.keys(tagMap)])];
+  if (lead && !allowed.includes(lead)) {
+    return {
+      ok: false,
+      error: `unknown voice tag ${lead}`,
+      fix: `use one of: ${allowed.join(' ')} — e.g. echan say "${allowed[0]}こんにちは"`,
+    };
+  }
+  const body = lead ? text.slice(lead.length).trim() : text.trim();
+  // Full control reads the whole line: the reply-length cap does not apply.
+  const requests = toSpeech(body, { ...config, maxChars: Infinity });
+  if (requests.length === 0) {
+    return {
+      ok: false,
+      error: 'nothing to speak',
+      fix: 'give a Japanese line, e.g. echan say "[囁き]こんにちは"',
+    };
+  }
+  return { ok: true, requests, tag: lead };
+}
+
 const V5_SCOPE_TAG = /^<([A-Za-z][\w-]*)>$/;
 
 /**
@@ -757,7 +793,7 @@ async function transcribeTake(port, pcm, rate, timeoutMs) {
  * Speak one job (a reply or a progress note) to `play`: the spoken rewrite when the config asks
  * for it, else the tagged sentences. Stops as soon as `isAlive` turns false. Never throws.
  *
- * @param {{ requests: string[], reply?: string, clean?: boolean, harness: string, progress?: boolean }} job
+ * @param {{ requests: string[], reply?: string, clean?: boolean, harness: string, progress?: boolean, tags?: (string | null)[], cue?: string | null }} job
  * @param {import('./config.js').VoiceConfig} config
  * @param {{
  *   play: (pcm: Buffer, rate: number) => void, onLine?: (input: string) => void,
@@ -827,11 +863,15 @@ export async function speakJob(job, config, { play, onLine, isAlive, log }) {
         fallback: (text) => rulesTag(text, spokenConfig.style),
       });
     } else {
+      // Full-control jobs carry their tags already: no tagger call and no rules fallback.
+      const explicit = Array.isArray(job.tags);
       await speakAll(requests, {
         ...common,
-        tags: pickTags(requests, config, { harness: job.harness }),
-        fallback: (i) => (style ? rulesTag(requests[i], style) : null),
-        firstWaitMs: style?.firstWaitMs ?? 0,
+        tags: explicit
+          ? Promise.resolve({ tags: /** @type {(string | null)[]} */ (job.tags) })
+          : pickTags(requests, config, { harness: job.harness }),
+        fallback: explicit ? () => null : (i) => (style ? rulesTag(requests[i], style) : null),
+        firstWaitMs: explicit ? 0 : (style?.firstWaitMs ?? 0),
         packChars: config.packChars,
         chunkChars: config.chunkChars,
         firstChunkChars: config.firstChunkChars,

@@ -75,15 +75,17 @@ describe('paths', () => {
 describe('switches', () => {
   it('reads each switch as on only when it is true', () => {
     const dir = fresh();
-    const off = { voice: false, avatar: false };
+    const off = { voice: false, avatar: false, control: false };
     expect(hook.switches(dir)).toEqual(off);
     const write = (/** @type {unknown} */ v) =>
       writeFileSync(path.join(dir, 'config.json'), JSON.stringify(v));
     write({ voice: true });
-    expect(hook.switches(dir)).toEqual({ voice: true, avatar: false });
+    expect(hook.switches(dir)).toEqual({ voice: true, avatar: false, control: false });
     write({ avatar: true });
-    expect(hook.switches(dir)).toEqual({ voice: false, avatar: true });
-    write({ voice: 1, avatar: 'on' });
+    expect(hook.switches(dir)).toEqual({ voice: false, avatar: true, control: false });
+    write({ control: true });
+    expect(hook.switches(dir)).toEqual({ voice: false, avatar: false, control: true });
+    write({ voice: 1, avatar: 'on', control: 'yes' });
     expect(hook.switches(dir)).toEqual(off);
     write([true]);
     expect(hook.switches(dir)).toEqual(off);
@@ -396,6 +398,38 @@ describe('main', () => {
     expect(await hook.main({ argv: [], env, stdin: input(stopPayload) })).toBe('off');
     writeFileSync(path.join(dir, 'config.json'), '{"voice":true}');
     expect(await hook.main({ argv: [], env, stdin: input('nope') })).toBe('skipped');
+  });
+
+  it('skips hook events in full control mode, while the prompt reminder still answers', async () => {
+    const dir = fresh();
+    writeFileSync(
+      path.join(dir, 'config.json'),
+      JSON.stringify({ voice: true, avatar: true, control: true })
+    );
+    const env = { ECHAN_HOME: dir };
+    const spawn = vi.fn();
+    expect(await hook.main({ argv: [], env, stdin: input(stopPayload), spawn })).toBe('skipped');
+    expect(spawn).not.toHaveBeenCalled();
+    /** @type {string[]} */
+    const out = [];
+    expect(
+      await hook.main({
+        argv: ['--harness', 'claude', '--event', 'prompt'],
+        env,
+        stdin: input({ hook_event_name: 'UserPromptSubmit', prompt: 'hi' }),
+        hookDir: path.resolve('hooks/echan'),
+        write: (text) => out.push(text),
+      })
+    ).toBe('context');
+    expect(out.join('')).toContain('hookSpecificOutput');
+    // The native DSH observer shares deliver(), which also skips in control mode.
+    expect(
+      await hook.deliver(
+        { harness: 'dsh', event: 'stop', payload: {} },
+        { dir, env, on: hook.switches(dir), spawn }
+      )
+    ).toBe('skipped');
+    expect(spawn).not.toHaveBeenCalled();
   });
 
   it('only hands off the DSCC source marker, including rewritten progress', async () => {

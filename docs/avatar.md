@@ -184,9 +184,11 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
 
 ### 3.4 Dialogue box
 
-- For each spoken line the daemon posts `POST /v1/chunk` `{"generation","offset","text"}`, where
-  `offset` is the line's first sample in the stream. When the played position reaches it, the
-  renderer shows the text and plays the cue its leading voice tag maps to (`motions.json` `tags`).
+- For each spoken line the daemon posts `POST /v1/chunk`
+  `{"generation","offset","text","cue"}`, where `offset` is the line's first sample in the stream.
+  When the played position reaches it, the renderer shows the text and plays the cue its leading
+  voice tag maps to (`motions.json` `tags`). An optional `cue` overrides that cue with a cue name,
+  or `null` to play none (full control mode, `echan say --cue`).
 - The line is typed out (at most 60 ms a character, done within 1.5 s) and then hidden. The box
   draws over her model, stays inside whatever part of the window is on screen, narrows to the
   visible width, and slides between the screen edges with its tail still pointing at her head.

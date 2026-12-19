@@ -137,6 +137,26 @@ describe('appSink', () => {
     ]);
   });
 
+  it('passes an explicit cue override in the chunk, and null suppresses the tag cue', async () => {
+    const app = fakeApp();
+    const sink = appSink({
+      socketPath: '/s',
+      log: () => {},
+      fallback: recorder,
+      request: app.request,
+    });
+    sink.line?.('[囁き]しーっ。', 'pat');
+    sink.play(pcm(50), 8000);
+    sink.line?.('[囁き]ねぇ。', null);
+    sink.play(pcm(50), 8000);
+    sink.line?.('[囁き]ほら。');
+    sink.play(pcm(50), 8000);
+    await sink.finish();
+    expect(app.chunks[0]).toMatchObject({ text: '[囁き]しーっ。', cue: 'pat' });
+    expect(app.chunks[1]).toMatchObject({ text: '[囁き]ねぇ。', cue: null });
+    expect('cue' in app.chunks[2]).toBe(false);
+  });
+
   it('gives the rest to the fallback when the app is gone', async () => {
     const app = fakeApp({ failAudio: true });
     const log = vi.fn();

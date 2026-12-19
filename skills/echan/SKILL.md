@@ -13,7 +13,8 @@ app is not running (skip the avatar; `avatar on` starts her, only when asked).
 Hooks already move her on their own: `focus` while tools run, `worried` on a failed tool, `idle`
 at the end of a turn, and voice tags drive her face while she speaks (or her dialogue box when
 the voice is off). Add a cue only when
-it adds something, about once per reply.
+it adds something, about once per reply. In full control mode (`control on`) hooks stay silent
+and `say` plays the cue with the line (see below).
 
 ## Cue level (use these first)
 
@@ -52,6 +53,30 @@ Main ranges: `ParamAngleX` −30..30 (turn), `ParamAngleY` −20..20 (nod), `Par
 `ParamEyeBallX/Y` −1..1, `ParamBrowLY`/`ParamBrowRY` −1..1, `ParamMouthOpenY` 0..1,
 `ParamMouthForm` −1..1 (frown..smile), `ParamCheek` 0..1 (blush). Easings: linear easeIn easeOut
 easeInOut step. `define … save` makes a pose one cue name for later turns.
+
+## Full control mode (ASMR, readings, manual lines)
+
+When you want exact control of voice, bubble, and cue line by line (the automatic tagger suits
+daily work, not whispered scripts), pause the hooks and drive each line yourself:
+
+```bash
+pnpm plugin run echan control on                                  # hooks go silent
+pnpm plugin run echan say "[囁き]しーっ……お耳元でお話ししてあげるね。" --wait
+pnpm plugin run echan say "[囁き]ねえ、聞こえてる？" --cue pat       # override the tag's cue
+pnpm plugin run echan control off                                 # back to automatic mode
+```
+
+- `control on` stops automatic replies, summaries, progress notes, dialogue box, and hook cues;
+  `control off` (or `echan off`) brings them back. While it is on, reply in chat with the plain
+  line and let `say` do the voice, bubble, and cue.
+- `say` speaks the line exactly as written with its leading `[tag]` on every sentence — no
+  tagger, no summary. The tagless text appears in the bubble and the tag's cue plays when the
+  line's audio starts; `--cue <name>` overrides the cue, `--cue none` plays none. The tag must be
+  one of the configured voice tags (`[囁き]`, `[優しく]`, `[甘えるように]`, …); an unknown tag is
+  refused with the valid list.
+- `--wait` returns when the line finishes speaking (use it as the timer between lines). `say`
+  needs `control` and `voice` on and starts a stopped daemon or engine by itself; a new `say`
+  interrupts the line playing.
 
 ## Check what you did
 

@@ -12,6 +12,10 @@ import { approvalLine } from './approval.js';
 import { bubbleLines, showLines, toolHook } from './avatar.js';
 import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
+import { sayLine } from '../voice/say.js';
+
+/** @param {unknown} v @returns {v is Record<string, any>} */
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 export const IDLE_MS = 30 * 60 * 1000;
 export { MAX_EVENT_BYTES };
@@ -135,7 +139,7 @@ export function createDaemon(deps) {
         if (pcm.length) played = true;
         sink.play(pcm, rate);
       },
-      onLine: sink.line,
+      onLine: (input) => sink.line?.(input, job.cue),
       isAlive: ctx.isAlive,
       log,
     });
@@ -194,7 +198,7 @@ export function createDaemon(deps) {
         await showLines(lines, { send: deps.app.send, isAlive: ctx.isAlive });
         return;
       }
-      await play(task.job, task.config, task.toApp, ctx);
+      return play(task.job, task.config, task.toApp, ctx);
     },
     log,
     onIdle: () => armIdle(),
@@ -267,6 +271,11 @@ export function createDaemon(deps) {
   /** @param {import('./events.js').DaemonEvent} input */
   async function handle(input) {
     const switches = deps.loadSwitches();
+    // Full control mode: the agent speaks lines itself with echan say; hooks stay silent.
+    if (switches.control) {
+      log(`${input.harness} ${input.event}: control mode`);
+      return;
+    }
     if (input.event === 'approval') {
       if (!switches.voice && !switches.avatar) return;
       const harness = input.harness ?? 'claude';
@@ -437,6 +446,84 @@ export function createDaemon(deps) {
         });
       return { ok: true };
     },
+    /**
+     * Full-control speech: one line as written, with its leading voice tag, through the runner
+     * (no tagger, no summary). Needs `control` and `voice` on. Resolves when the line is accepted
+     * (or refused); `done` settles with whether any audio played.
+     * @param {unknown} body
+     * @returns {Promise<{ ok: true, done: Promise<{ spoken: boolean }> } | { ok: false, error: string, fix?: string }>}
+     */
+    say(body) {
+      if (!isObject(body) || typeof body.text !== 'string' || !body.text.trim()) {
+        return Promise.resolve({
+          ok: false,
+          error: 'say takes { text: "[囁き]…" }',
+          fix: 'echan say "[囁き]こんにちは"',
+        });
+      }
+      if (body.cue !== undefined && body.cue !== null && typeof body.cue !== 'string') {
+        return Promise.resolve({
+          ok: false,
+          error: 'cue must be a cue name or null',
+          fix: 'echan cues',
+        });
+      }
+      const switches = deps.loadSwitches();
+      if (!switches.control) {
+        return Promise.resolve({
+          ok: false,
+          error: 'control mode is off',
+          fix: 'echan control on',
+        });
+      }
+      if (!switches.voice) {
+        return Promise.resolve({ ok: false, error: 'voice is off', fix: 'echan voice on' });
+      }
+      /** @type {VoiceConfig} */
+      let config;
+      try {
+        config = deps.loadVoiceConfig();
+      } catch (error) {
+        return Promise.resolve({
+          ok: false,
+          error: `could not load the voice config: ${error instanceof Error ? error.message : error}`,
+          fix: 'check the "tts" settings in config.json, then: echan voice status',
+        });
+      }
+      const parsed = sayLine(body.text, config);
+      if (!parsed.ok) return Promise.resolve(parsed);
+      const cue = /** @type {string | null | undefined} */ (body.cue);
+      const job = {
+        requests: parsed.requests,
+        tags: parsed.requests.map(() => parsed.tag),
+        harness: 'say',
+        ...(cue !== undefined && { cue }),
+      };
+      armIdle();
+      queued++;
+      return new Promise((resolve) => {
+        /** @param {{ ok: true, done: Promise<{ spoken: boolean }> } | { ok: false, error: string, fix?: string }} value */
+        const answer = (value) => resolve(value);
+        queue = queue
+          .then(async () => {
+            if (!(await upOrStart(config.port))) {
+              answer({ ok: false, error: 'engine down', fix: 'echan voice on' });
+              return;
+            }
+            const toApp = switches.avatar ? await deps.app.ensure() : false;
+            log('say: speaking');
+            const done = runner.start({ kind: 'speak', job, config, toApp });
+            answer({ ok: true, done: done.then((played) => ({ spoken: played === true })) });
+          })
+          .catch((error) => {
+            log(`say: ${error instanceof Error ? error.message : error}`);
+            answer({ ok: false, error: 'say failed' });
+          })
+          .finally(() => {
+            queued--;
+          });
+      });
+    },
     /** Waits until every queued event is handled (tests and shutdown). */
     settled: () => queue,
     stop() {
@@ -479,8 +566,8 @@ async function readJson(req) {
 }
 
 /**
- * HTTP over the daemon's private socket: POST /v1/event, GET /v1/status, POST /v1/stop (stop
- * speaking), POST /v1/exit.
+ * HTTP over the daemon's private socket: POST /v1/event, POST /v1/say (full-control speech),
+ * GET /v1/status, POST /v1/stop (stop speaking), POST /v1/exit.
  * @param {{ socketPath: string, daemon: ReturnType<typeof createDaemon>, onExit: () => void, token?: string }} options
  */
 export async function startDaemonServer({ socketPath, daemon, onExit, token }) {
@@ -496,6 +583,30 @@ export async function startDaemonServer({ socketPath, daemon, onExit, token }) {
         return sendJson(res, 400, { ok: false, error: 'invalid or too large' });
       const answer = daemon.event(body);
       return sendJson(res, answer.ok ? 200 : 400, answer);
+    }
+    if (route === 'POST /v1/say') {
+      const body = await readJson(req);
+      if (body === undefined)
+        return sendJson(res, 400, { ok: false, error: 'invalid or too large' });
+      let answer;
+      try {
+        answer = await daemon.say(body);
+      } catch (error) {
+        return sendJson(res, 500, {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+      if (!answer.ok)
+        return sendJson(res, 400, {
+          ok: false,
+          error: answer.error,
+          ...(answer.fix !== undefined && { fix: answer.fix }),
+        });
+      if (isObject(body) && body.wait === true) {
+        return sendJson(res, 200, { ok: true, ...(await answer.done) });
+      }
+      return sendJson(res, 200, { ok: true });
     }
     req.resume();
     if (route === 'GET /v1/status') return sendJson(res, 200, daemon.status());

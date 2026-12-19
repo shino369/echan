@@ -8,7 +8,7 @@ import { lazyPlayer, playerArgs } from '../voice/say.js';
 /**
  * @typedef {{
  *   play: (pcm: Buffer, rate: number) => void,
- *   line?: (input: string) => void,
+ *   line?: (input: string, cue?: string | null) => void,
  *   finish: () => Promise<void>,
  *   stop: () => void,
  * }} Sink
@@ -38,6 +38,9 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
   let other = null;
   /** @type {string | null} */
   let pending = null;
+  /** An explicit cue for the pending line: undefined keeps the tag's cue, null plays none. */
+  /** @type {string | null | undefined} */
+  let pendingCue;
   /** @type {Buffer[]} PCM written to the app stream, replayed if it reads the stream and refuses. */
   let written = [];
   let samples = 0;
@@ -97,8 +100,9 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
   }
 
   return {
-    line: (input) => {
+    line: (input, cue) => {
       pending = input;
+      pendingCue = cue;
     },
     play: (pcm, r) => {
       if (stopped) return;
@@ -112,12 +116,19 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
         other ??= fallback();
         if (pending !== null) other.line?.(pending);
         pending = null;
+        pendingCue = undefined;
         return other.play(pcm, r);
       }
       if (!stream) open(r);
       if (pending !== null) {
-        const json = { generation, offset: samples, text: pending };
+        const json = {
+          generation,
+          offset: samples,
+          text: pending,
+          ...(pendingCue !== undefined && { cue: pendingCue }),
+        };
         pending = null;
+        pendingCue = undefined;
         request({
           socketPath,
           path: '/v1/chunk',
