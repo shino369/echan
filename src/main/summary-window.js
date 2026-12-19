@@ -10,6 +10,10 @@ let editor = null;
 export function openSummarySettings(hidden) {
   if (editor && !editor.isDestroyed()) {
     if (editor.isMinimized()) editor.restore();
+    if (!editor.isVisible()) {
+      if (hidden) editor.showInactive();
+      else editor.show();
+    }
     editor.focus();
     return;
   }
@@ -35,7 +39,21 @@ export function openSummarySettings(hidden) {
     if (editor === win) editor = null;
   });
   if (hidden) win.setOpacity(0);
-  win.once('ready-to-show', () => (hidden ? win.showInactive() : win.show()));
+  // On Windows a native menu is still closing when its click handler runs, and the
+  // first show() of a window created there can be ignored. Retry until it is visible.
+  let shown = false;
+  let attempts = 0;
+  const show = () => {
+    if (win.isDestroyed() || shown) return;
+    if (hidden) win.showInactive();
+    else win.show();
+    if (win.isVisible()) {
+      shown = true;
+      if (!hidden) win.focus();
+    } else if (attempts++ < 40) setTimeout(show, 50);
+  };
+  win.once('ready-to-show', show);
+  win.webContents.once('did-finish-load', () => setTimeout(show, 0));
   const contents = win.webContents;
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
   contents.on('will-navigate', (event) => event.preventDefault());

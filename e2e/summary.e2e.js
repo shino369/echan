@@ -163,3 +163,32 @@ test('keeps the replacement editor when reopening during the closed event', asyn
     await app.close();
   }
 });
+
+test('reveals the settings window again after it was hidden', async () => {
+  const { app } = await launch();
+  try {
+    const editor = await openEditor(app);
+    await expect(editor.getByLabel('Summary mode')).toBeVisible();
+    const summaryVisible = () =>
+      app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+          .find((w) => w.getTitle() === 'Summary settings')
+          ?.isVisible()
+      );
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'Summary settings');
+      if (!win) throw new Error('Missing summary window');
+      win.hide();
+    });
+    await expect.poll(summaryVisible).toBe(false);
+    await app.evaluate(() => {
+      /** @type {any} */ (globalThis)
+        .__echanTray()
+        .find((/** @type {any} */ item) => item.label === 'Summary settings…')
+        .click();
+    });
+    await expect.poll(summaryVisible).toBe(true);
+  } finally {
+    await app.close();
+  }
+});
