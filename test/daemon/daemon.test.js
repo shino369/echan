@@ -317,20 +317,23 @@ describe('createDaemon', () => {
     expect(deps.app.send).not.toHaveBeenCalled();
   });
 
-  it('reads the tool from a kyoten approval payload', async () => {
+  it.each([
+    ['claude', 'おじさん、ファイル編集の許可待ちだよ'],
+    ['codex', 'おじさん、ファイル編集の許可を確認中だよ'],
+  ])('uses the normalized %s harness for kyoten approval wording', async (harness, line) => {
     const { daemon, spoken } = setup();
     open.push(daemon);
     daemon.event({
       harness: 'claude',
       payload: {
         event: 'approval',
-        harness: 'claude',
+        harness,
         session: 'k',
         raw: { hook_event_name: 'PermissionRequest', tool_name: 'Edit' },
       },
     });
     await flush(daemon);
-    expect(spoken).toEqual(['おじさん、ファイル編集の許可待ちだよ']);
+    expect(spoken).toEqual([line]);
   });
 
   it('sends the approval hook cue and speaks through the app when the avatar is on', async () => {
@@ -350,6 +353,7 @@ describe('createDaemon', () => {
     expect(deps.app.send).toHaveBeenCalledWith({ hook: 'approval' });
     expect(makeSink).toHaveBeenCalledWith(expect.anything(), true);
     expect(spoken).toEqual(['おじさん、コマンドの許可待ちだよ']);
+    expect(deps.app.send).toHaveBeenCalledOnce();
   });
 
   it('avatar only: puts the approval line in the dialogue box', async () => {
@@ -362,9 +366,7 @@ describe('createDaemon', () => {
     await flush(daemon);
     expect(deps.engineUp).not.toHaveBeenCalled();
     expect(deps.speak).not.toHaveBeenCalled();
-    expect(deps.bubble.mock.calls[0][0]).toBe('おじさん、ファイル読み込みの許可待ちだよ');
-    expect(deps.bubble.mock.calls[0][1].style).toBeNull();
-    expect(deps.bubble.mock.calls[0][2]).toMatchObject({ clean: true });
+    expect(deps.bubble).not.toHaveBeenCalled();
     expect(deps.app.send).toHaveBeenCalledWith({ hook: 'approval' });
     expect(deps.app.send).toHaveBeenCalledWith(
       expect.objectContaining({ text: 'おじさん、ファイル読み込みの許可待ちだよ' })
@@ -383,7 +385,164 @@ describe('createDaemon', () => {
     expect(spoken).toEqual([]);
     expect(deps.log).toHaveBeenCalledWith('claude approval: engine down');
     expect(deps.log).toHaveBeenCalledWith('claude approval: dialogue box');
-    expect(deps.bubble).toHaveBeenCalledOnce();
+    expect(deps.app.send).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'おじさん、コマンドの許可待ちだよ' })
+    );
+  });
+
+  it('retries a starting avatar and displays one complete untagged approval despite speech limits', async () => {
+    const send = vi.fn(async () => true);
+    const ensure = vi.fn(async () => true).mockResolvedValueOnce(false);
+    const { daemon } = setup({
+      loadSwitches: () => ({ voice: false, avatar: true }),
+      loadVoiceConfig: () => ({ ...config, maxChars: 15, chunkChars: 8 }),
+      app: { ensure, send },
+    });
+    open.push(daemon);
+    vi.useFakeTimers();
+    try {
+      daemon.event(approval({ tool_name: 'Read' }));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(ensure).toHaveBeenCalledTimes(2);
+      expect(send.mock.calls).toEqual([
+        [{ hook: 'approval' }],
+        [{ text: 'おじさん、ファイル読み込みの許可待ちだよ', for: expect.any(Number) }],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds the avatar wait and still plays voice without the app', async () => {
+    const ensure = vi.fn(async () => false);
+    const { daemon, spoken } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true }),
+      app: { ensure, send: vi.fn(async () => true) },
+    });
+    open.push(daemon);
+    vi.useFakeTimers();
+    try {
+      daemon.event(approval());
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(ensure.mock.calls.length).toBeGreaterThan(1);
+      expect(spoken).toEqual(['おじさん、コマンドの許可待ちだよ']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['stop', 'progress'])(
+    'delivers an approval while an earlier %s waits for engine startup',
+    async (kind) => {
+      const starting = Promise.withResolvers();
+      const entered = Promise.withResolvers();
+      let up = false;
+      const startEngine = vi.fn(async () => {
+        entered.resolve(undefined);
+        await starting.promise;
+        up = true;
+        return true;
+      });
+      const { daemon, deps, spoken } = setup({
+        loadSwitches: () => ({ voice: true, avatar: true, progress: true }),
+        engineUp: async () => up,
+        startEngine,
+      });
+      open.push(daemon);
+      daemon.event(
+        kind === 'stop' ? stop('先の返事だよ。', 'first') : codexProgress('first', '進めているよ。')
+      );
+      await entered.promise;
+      daemon.event(approval({}, 'second'));
+      try {
+        await new Promise((r) => setImmediate(r));
+        expect(deps.app.send).toHaveBeenCalledWith({ hook: 'approval' });
+        expect(deps.app.send).toHaveBeenCalledWith(
+          expect.objectContaining({ text: 'おじさん、コマンドの許可待ちだよ' })
+        );
+      } finally {
+        starting.resolve(undefined);
+      }
+      await flush(daemon);
+      expect(startEngine).toHaveBeenCalledOnce();
+      expect(spoken).toEqual([]);
+      expect(deps.bubble).not.toHaveBeenCalled();
+      daemon.event(stop('次の返事だよ。', 'third'));
+      await flush(daemon);
+      expect(spoken).toEqual(['次の返事だよ。']);
+    }
+  );
+
+  it('shows approvals during one shared engine startup and does not speak them later', async () => {
+    const starting = Promise.withResolvers();
+    let up = false;
+    const startEngine = vi.fn(async () => {
+      await starting.promise;
+      up = true;
+      return true;
+    });
+    const { daemon, deps, spoken } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true }),
+      engineUp: async () => up,
+      startEngine,
+    });
+    open.push(daemon);
+    daemon.event(approval());
+    await new Promise((r) => setImmediate(r));
+    daemon.event(approval({ tool_name: 'Edit' }));
+    await new Promise((r) => setImmediate(r));
+    try {
+      expect(startEngine).toHaveBeenCalledOnce();
+      expect(deps.app.send).toHaveBeenCalledWith(
+        expect.objectContaining({ text: 'おじさん、コマンドの許可待ちだよ' })
+      );
+      expect(deps.app.send).toHaveBeenCalledWith(
+        expect.objectContaining({ text: 'おじさん、ファイル編集の許可待ちだよ' })
+      );
+    } finally {
+      starting.resolve(undefined);
+    }
+    await flush(daemon);
+    expect(spoken).toEqual([]);
+  });
+
+  it('does not revive a cancelled approval when synthesis ends without audio', async () => {
+    const synthesis = Promise.withResolvers();
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true }),
+      speak: async () => {
+        await synthesis.promise;
+      },
+    });
+    open.push(daemon);
+    daemon.event(approval());
+    await flush(daemon);
+    daemon.stop();
+    synthesis.resolve(undefined);
+    await flush(daemon);
+    expect(deps.app.send.mock.calls).toEqual([[{ hook: 'approval' }]]);
+  });
+
+  it('honors turning voice off while a voice-only approval waits for the engine', async () => {
+    let voice = true;
+    let up = false;
+    const starting = Promise.withResolvers();
+    const { daemon, spoken } = setup({
+      loadSwitches: () => ({ voice, avatar: false }),
+      engineUp: async () => up,
+      startEngine: async () => {
+        await starting.promise;
+        up = true;
+        return true;
+      },
+    });
+    open.push(daemon);
+    daemon.event(approval());
+    await new Promise((r) => setImmediate(r));
+    voice = false;
+    starting.resolve(undefined);
+    await flush(daemon);
+    expect(spoken).toEqual([]);
   });
 
   it('keeps the dialogue box out of an approval when the bubble is off', async () => {
