@@ -261,6 +261,57 @@ const fold = (/** @type {string} */ text) =>
 const spokenChars = (/** @type {string} */ text) =>
   fold(text.replace(UNSPOKEN, '')).replace(/[^\p{Script=Hiragana}\p{Script=Han}A-Za-z0-9]/gu, '');
 
+/** Whether a request holds letters or numbers besides tags. @param {string} text */
+const hasSpeech = (text) => /[\p{L}\p{N}]/u.test(text.replace(UNSPOKEN, ''));
+
+/**
+ * Split a joined request into its sentences for a per-sentence retry: the leading
+ * `[tag]` goes on every piece, a tag-only leftover after the last stop (such as a
+ * closing `</soft>`) stays with the sentence before it, and scoped tags are closed
+ * and reopened around each piece so no piece has a missing or stray `<name>` tag.
+ * Null when the request is a single sentence.
+ *
+ * @param {string} input
+ * @returns {string[] | null}
+ */
+function retryPieces(input) {
+  const tag = input.match(/^\[[^\]\n]*\]/)?.[0] ?? '';
+  const raw = input.slice(tag.length).match(/[^。！？!?]+[。！？!?]*/g) ?? [];
+  /** @type {string[]} */
+  const merged = [];
+  for (const piece of raw) {
+    if (merged.length > 0 && !hasSpeech(piece)) merged[merged.length - 1] += piece;
+    else merged.push(piece);
+  }
+  if (merged.length <= 1) return null;
+  /** @type {string[]} */
+  const open = [];
+  return merged.map((piece) => {
+    let body = open.map((name) => `<${name}>`).join('');
+    let last = 0;
+    for (const m of piece.matchAll(SCOPED_TAG_RE)) {
+      body += piece.slice(last, m.index);
+      last = /** @type {number} */ (m.index) + m[0].length;
+      const name = m[0].slice(m[0].startsWith('</') ? 2 : 1, -1);
+      if (m[0].startsWith('</')) {
+        const at = open.lastIndexOf(name);
+        if (at < 0) continue;
+        open.splice(at, 1);
+        body += m[0];
+      } else {
+        open.push(name);
+        body += m[0];
+      }
+    }
+    body += piece.slice(last);
+    body += [...open]
+      .reverse()
+      .map((name) => `</${name}>`)
+      .join('');
+    return `${tag}${body.replace(EMPTY_SCOPE, '')}`;
+  });
+}
+
 /**
  * Character-length coverage ratio of the ASR transcript vs the request (0..1).
  *
@@ -397,12 +448,11 @@ async function speakOne(input, deps, log) {
     // A joined request is remade one sentence at a time on its first failure:
     // the first short take is ready quickly, avoiding long retry silence.
     if (attempt < MAX_RETRIES) {
-      const tag = input.match(/^\[[^\]\n]*\]/)?.[0] ?? '';
-      const sentences = input.slice(tag.length).match(/[^。！？!?]+[。！？!?]*/g) ?? [];
-      if (sentences.length > 1) {
-        for (const sentence of sentences) {
+      const pieces = retryPieces(input);
+      if (pieces) {
+        for (const piece of pieces) {
           if (!alive()) return;
-          await speakOne(`${tag}${sentence}`, deps, log);
+          await speakOne(piece, deps, log);
         }
         return;
       }
@@ -656,18 +706,20 @@ export function sayLine(text, config) {
 }
 
 /**
- * The dialogue-box text of a full-control line: its leading `[tag]` stays (the app maps it to
- * the tag's cue and strips it from the text) while the other tags the voice uses are dropped.
+ * The dialogue-box text of a full-control line: the line's leading `[tag]` stays (the app maps
+ * it to the tag's cue and strips it from the text) while every other tag the voice uses —
+ * including a `[tag]` that starts a later sentence of a tagless line — is dropped.
  *
  * @param {string} input
+ * @param {string | null} [lead] the line's leading tag, or null when the line had none
  * @returns {string}
  */
-export function displayLine(input) {
-  const lead = input.match(LEADING_TAG)?.[0] ?? '';
+export function displayLine(input, lead = null) {
+  const keep = lead && input.startsWith(lead) ? lead : '';
   return (
-    lead +
+    keep +
     input
-      .slice(lead.length)
+      .slice(keep.length)
       .replace(/\[[^\]\n]*\]/g, '')
       .replace(SCOPED_TAG_RE, '')
   )
@@ -727,34 +779,50 @@ export function formatIrodoriInput(
   let out = '';
   let close = '';
   let last = 0;
-  // Literal scoped tags open in this request; the mapped scope waits for them to close.
+  // Literal scoped tags open in this request, and the depth at which `close` opened;
+  // a mapped scope opened inside literal scopes closes before the literal tag does.
   let literal = 0;
+  let scopeDepth = 0;
   for (const m of input.matchAll(/\[[^\]\n]*\]|[。！？!?]+|<[^>\n]*>/g)) {
     out += input.slice(last, m.index);
     last = m.index + m[0].length;
     const token = m[0];
     if (token.startsWith('[')) {
       if (Object.hasOwn(tagMap, token)) {
-        out += close;
         const mapped = tagMap[token] ?? '';
         const scope = V5_SCOPE_TAG.exec(mapped);
-        close = scope ? `</${scope[1]}>` : '';
-        out += mapped;
+        if (close === '' || literal <= scopeDepth) {
+          out += close;
+          close = scope ? `</${scope[1]}>` : '';
+          scopeDepth = literal;
+          out += mapped;
+        } else if (!scope) {
+          // A literal scope opened inside the mapped scope keeps it open; a non-scope
+          // mapped tag still applies inside it.
+          out += mapped;
+        }
       } else if (freeTags && isV5FreeTag(token)) {
         out += token;
-      } else {
+      } else if (literal <= scopeDepth) {
         out += close;
         close = '';
       }
     } else if (token.startsWith('<')) {
       if (SCOPED_TOKEN.exec(token)) {
-        if (token.startsWith('</')) literal = Math.max(0, literal - 1);
-        else literal += 1;
+        if (token.startsWith('</')) {
+          if (close !== '' && literal <= scopeDepth) {
+            out += close;
+            close = '';
+          }
+          literal = Math.max(0, literal - 1);
+        } else {
+          literal += 1;
+        }
       }
       out += token;
     } else {
       out += token;
-      if (literal === 0 && !ONLY_TAGS.test(input.slice(last))) {
+      if (literal <= scopeDepth && !ONLY_TAGS.test(input.slice(last))) {
         out += close;
         close = '';
       }

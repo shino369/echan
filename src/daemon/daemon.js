@@ -142,7 +142,11 @@ export function createDaemon(deps) {
         if (pcm.length) played = true;
         sink.play(pcm, rate);
       },
-      onLine: (input) => sink.line?.(Array.isArray(job.tags) ? displayLine(input) : input, job.cue),
+      onLine: (input) =>
+        sink.line?.(
+          Array.isArray(job.tags) ? displayLine(input, job.tags[0] ?? null) : input,
+          job.cue
+        ),
       isAlive: job.tags ? ctx.isAlive : () => ctx.isAlive() && automatic(),
       log,
     });

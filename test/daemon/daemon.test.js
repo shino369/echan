@@ -1188,6 +1188,41 @@ describe('createDaemon', () => {
     ]);
   });
 
+  it('say plays no cue for an inline tag when the line has no leading tag', async () => {
+    /** @type {any[]} */
+    const lines = [];
+    const v5 = loadConfig('/unused', {
+      read: () => JSON.stringify({ tts: { model: 'irodori-tts-v5' } }),
+      home: '/home/me',
+    });
+    const { daemon, deps } = setup({
+      loadSwitches: () => ({ voice: true, avatar: true, control: true }),
+      loadVoiceConfig: () => v5,
+      makeSink: () => ({
+        play: vi.fn(),
+        line: (input, cue) => lines.push([input, cue]),
+        finish: vi.fn(async () => {}),
+        stop: vi.fn(),
+      }),
+      speak: vi.fn(async (job, _config, { play, onLine, isAlive }) => {
+        for (let i = 0; i < job.requests.length; i++) {
+          onLine?.(`${job.tags?.[i] ?? ''}${job.requests[i]}`);
+        }
+        if (isAlive()) play(Buffer.alloc(4), 8000);
+      }),
+    });
+    open.push(daemon);
+    const answer = await daemon.say({ text: 'こんばんは。[優しく]ねえ。' });
+    expect(answer.ok).toBe(true);
+    if (!answer.ok) return;
+    await answer.done;
+    expect(deps.speak.mock.calls[0][0].tags).toEqual([null, null]);
+    expect(lines).toEqual([
+      ['こんばんは。', undefined],
+      ['ねえ。', undefined],
+    ]);
+  });
+
   it('say refuses invalid lines, control or voice off, an unknown tag, and an engine that will not start', async () => {
     const off = setup({ loadSwitches: () => ({ voice: true, avatar: false, control: false }) });
     open.push(off.daemon);

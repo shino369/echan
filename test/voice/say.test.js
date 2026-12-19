@@ -1075,6 +1075,44 @@ describe('speakParts when a joined take loses words', () => {
     ]);
     expect(play).toHaveBeenCalledTimes(2);
   });
+
+  test('should keep a single scoped sentence whole on retry instead of splitting off its closing tag', async () => {
+    const synth = vi.fn(async () => ({ pcm: pcm(3), rate: 44100 }));
+    const transcribe = vi
+      .fn()
+      .mockResolvedValueOnce('おやすみ。')
+      .mockResolvedValueOnce('おやすみなさい。');
+    const play = vi.fn();
+    await speakParts(
+      [Promise.resolve({ requests: ['<soft>おやすみなさい。</soft>'], tags: ['[囁き]'] })],
+      { fallback: () => null, synth, transcribe, play, gapMs: 0, verifyTakes: true }
+    );
+    expect(/** @type {any} */ (synth).mock.calls.map((/** @type {any} */ c) => c[0])).toEqual([
+      '[囁き]<soft>おやすみなさい。</soft>',
+      '[囁き]<soft>おやすみなさい。</soft>',
+    ]);
+    expect(play).toHaveBeenCalledTimes(1);
+  });
+
+  test('should close and reopen a scoped tag around each sentence when remaking a joined take', async () => {
+    const synth = vi.fn(async () => ({ pcm: pcm(3), rate: 44100 }));
+    const transcribe = vi
+      .fn()
+      .mockResolvedValueOnce('おやすみ。')
+      .mockResolvedValueOnce('おやすみ。')
+      .mockResolvedValueOnce('いい夢見てね。');
+    const play = vi.fn();
+    await speakParts(
+      [Promise.resolve({ requests: ['<soft>おやすみ。いい夢見てね。</soft>'], tags: ['[囁き]'] })],
+      { fallback: () => null, synth, transcribe, play, gapMs: 0, verifyTakes: true }
+    );
+    expect(/** @type {any} */ (synth).mock.calls.map((/** @type {any} */ c) => c[0])).toEqual([
+      '[囁き]<soft>おやすみ。いい夢見てね。</soft>',
+      '[囁き]<soft>おやすみ。</soft>',
+      '[囁き]<soft>いい夢見てね。</soft>',
+    ]);
+    expect(play).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('synthesize', () => {
@@ -1366,6 +1404,21 @@ describe('formatIrodoriInput on v5', () => {
     ).toBe('<soft>[gentle, breathy]おやすみなさい。[long pause]また明日ね。</soft>');
   });
 
+  test('should close literal scopes around a mapped scope in order', () => {
+    expect(formatIrodoriInput('<soft>[囁き]おやすみ。</soft>', v5, 5)).toBe(
+      '<soft><whisper>おやすみ。</whisper></soft>'
+    );
+    expect(formatIrodoriInput('[囁き]<soft>おやすみ[優しく]ねえ。</soft>', v5, 5)).toBe(
+      '<whisper><soft>おやすみ[gentle]ねえ。</soft></whisper>'
+    );
+    expect(formatIrodoriInput('<soft><slow>[囁き]おやすみ。</slow></soft>', v5, 5)).toBe(
+      '<soft><slow><whisper>おやすみ。</whisper></slow></soft>'
+    );
+    expect(formatIrodoriInput('<soft>[囁き][優しく]ねえ。</soft>', v5, 5)).toBe(
+      '<soft>[gentle]ねえ。</soft>'
+    );
+  });
+
   test('should pass free-form tags in the request body for a script line', () => {
     const v5Cfg = loadTts({ model: 'irodori-tts-v5' });
     expect(
@@ -1620,13 +1673,22 @@ describe('sayLine', () => {
 
 describe('displayLine', () => {
   test('keeps the leading tag for the cue and drops the other tags from the bubble', () => {
-    expect(displayLine('[囁き][gentle, intimate]こんばんは。[soft inhale]')).toBe(
+    expect(displayLine('[囁き][gentle, intimate]こんばんは。[soft inhale]', '[囁き]')).toBe(
       '[囁き]こんばんは。'
     );
-    expect(displayLine('こんばんは。[soft breathy giggle]')).toBe('こんばんは。');
-    expect(displayLine('[gentle, breathy]こんばんは。')).toBe('[gentle, breathy]こんばんは。');
-    expect(displayLine('[囁き]<soft>おやすみなさい。</soft>')).toBe('[囁き]おやすみなさい。');
-    expect(displayLine('<soft>[gentle]おやすみなさい。</soft>')).toBe('おやすみなさい。');
+    expect(displayLine('こんばんは。[soft breathy giggle]', null)).toBe('こんばんは。');
+    expect(displayLine('[gentle, breathy]こんばんは。', '[gentle, breathy]')).toBe(
+      '[gentle, breathy]こんばんは。'
+    );
+    expect(displayLine('[囁き]<soft>おやすみなさい。</soft>', '[囁き]')).toBe(
+      '[囁き]おやすみなさい。'
+    );
+    expect(displayLine('<soft>[gentle]おやすみなさい。</soft>', null)).toBe('おやすみなさい。');
+  });
+
+  test('strips a bracket tag that starts a later sentence when the line has no leading tag', () => {
+    expect(displayLine('[優しく]ねえ。', null)).toBe('ねえ。');
+    expect(displayLine('[囁き][gentle]こんばんは。', null)).toBe('こんばんは。');
   });
 });
 
