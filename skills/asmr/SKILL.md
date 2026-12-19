@@ -60,7 +60,9 @@ or `--cue none` to suppress it. Use `pnpm plugin run echan cues` for available n
 
 ### Irodori-TTS v5 including PDD
 
-- Give the delivery in short lowercase English descriptions like `[gentle, breathy]`.
+- **E-chan voice tag** — Keep the optional Japanese tag first. By default, E-chan converts
+  `[囁き]` to `<whisper>…</whisper>` around each sentence. Write the whisper instruction only once.
+- **Irodori tags** — Use short lowercase English descriptions like `[gentle, breathy]` for delivery.
   Place a sound where it happens, even at the start or end. Try `[soft inhalation]`,
   `[soft exhale]`, `[soft breathy giggle]`, `[breathy sigh]`, `[pause]` or `[long pause]`.
   You can put an event and delivery together, as in `[soft inhale][shy, breathy]`.
@@ -71,6 +73,14 @@ or `--cue none` to suppress it. Use `pnpm plugin run echan cues` for available n
 ```bash
 pnpm plugin run echan say --wait "[囁き][gentle, breathy]ねえ、[soft inhale]<slow>目を閉じて。</slow>" --cue pat
 ```
+
+E-chan sends the following text to Irodori automatically. The English tags stay in place.
+
+```text
+<whisper>[gentle, breathy]ねえ、[soft inhale]<slow>目を閉じて。</slow></whisper>
+```
+
+Send only `ねえ、目を閉じて。` in chat. `--cue pat` changes the avatar gesture and keeps the whisper.
 
 ### Drama-3-Japanese
 
