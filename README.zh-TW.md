@@ -16,7 +16,7 @@
 
 ## 示範
 
-<video src="https://github.com/user-attachments/assets/6e03bd7e-e33c-4885-ba8d-2cfbea1d484d"></video>
+https://github.com/user-attachments/assets/6e03bd7e-e33c-4885-ba8d-2cfbea1d484d
 
 ## 主要特色
 
