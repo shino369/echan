@@ -62,16 +62,41 @@ or `--cue none` to suppress it. Use `pnpm plugin run echan cues` for available n
 
 - **E-chan voice tag** — Keep the optional Japanese tag first. By default, E-chan converts
   `[囁き]` to `<whisper>…</whisper>` around each sentence. Write the whisper instruction only once.
-- **Irodori tags** — Use short lowercase English descriptions like `[gentle, breathy]` for delivery.
-  Place a sound where it happens, even at the start or end. Try `[soft inhalation]`,
-  `[soft exhale]`, `[soft breathy giggle]`, `[breathy sigh]`, `[pause]` or `[long pause]`.
-  You can put an event and delivery together, as in `[soft inhale][shy, breathy]`.
+- **Irodori tags** — Use short lowercase English descriptions (up to 60 characters each) like
+  `[gentle, breathy]` for delivery. Place a breath or giggle where it happens, even at the start
+  or end. Try `[soft inhalation]`, `[soft exhale]`, `[soft breathy giggle]`, `[breathy sigh]`,
+  `[pause]` or `[long pause]`. You can put an event and delivery together, as in
+  `[soft inhale][shy, breathy]`.
 - Wrap exact words in paired tags. Use `<soft>` or `<whisper>` for a line, `<slow>`,
   `<fast>` or `<forceful>` for a phrase, and `<emphasis>` or the rarer `<stress>` for a word.
   Close nested tags in reverse order. Repeat a delivery tag where needed after a sentence break.
+- **Hypnotic / sleep-induction voice** — For a warm, slow trance tone, omit `[囁き]` (do not mix
+  `[囁き]` and `<soft>` on the same line, as `[囁き]` forces pure unvoiced `<whisper>`). Wrap the
+  line in `<soft>` with `[soothing half-whisper, hypnotic, dreamy]` or
+  `[hypnotic tone, soothing half-whisper, languid]`, nest `<slow>` around countdowns or breathing
+  cues with `[pause]` / `[long pause]` (or `[rhythmic breathing]` for guided breathing), and use
+  `[trailing into a whisper]` near the end. Because
+  omitting `[囁き]` selects no automatic cue, pass `--cue whisper` (focused) or `--cue sleepy`
+  (wind-down); `--cue` sets the avatar pose without changing voice tags. Note that `say` accepts
+  only `--wait` and `--cue` (no `--duration-scale`, `--seed`, or CFG flags), so pace live lines
+  with `<slow>`, pauses, and `……`.
+- **Lip, kiss, and wet ASMR sounds** — A bare `[wet kissing sound]` often drops under a reference
+  voice. Pair compound plural tags with soft closed-mouth or breathy kana inside `[囁き]` or
+  `<soft>`:
+  - Light kiss: `[soft kissing sound]ちゅっ……[lip smack]ちゅっ……`
+  - Wet kiss / chupa: `[wet sucking and lip-smacking sounds]んむっ……[wet kissing sound]ちゅぱっ……[wet mouth sound and breathy sigh]はぁ……`
+  - Wet ear-licking / slurp: `[wet mouth and tongue sounds]んっ……[wet licking and sucking sounds]れろっ……ちゅるっ……[wet mouth sound and breathy sigh]はぁ……` (or `[wet sucking and slurping sounds]じゅるっ……`, `[audible swallow]ごくん……`)
+  - Continuous rhythm: `[accompanied by continuous wet mouth sounds]` + `[rhythmic wet mouth sounds]`
+  - Never end a line on a bare wet sound tag (it can clip or trigger cut-ending retries); finish
+    with a sigh or short word (`はぁ……`, `……好きだよ。`), and include at least some spoken kana
+    (`say` rejects tag-only lines). Keep the spoken kana (without `[...]` or `<...>` tags) in the
+    matching chat line so chat stays aligned with the speech bubble. Do not wrap wet onomatopoeia
+    like `れろっ` in `<slow>`.
 
 ```bash
 pnpm plugin run echan say --wait "[囁き][gentle, breathy]ねえ、[soft inhale]<slow>目を閉じて。</slow>" --cue pat
+pnpm plugin run echan say --wait "<soft>[soothing half-whisper, hypnotic, dreamy]<slow>じゅう……[pause]きゅう……[pause]はち……</slow>[soft breathy exhale][trailing into a whisper]ゆっくり、沈んでいこうね……</soft>" --cue sleepy
+pnpm plugin run echan say --wait "[囁き][intimate, breathy][wet sucking and lip-smacking sounds]んむっ……[wet kissing sound]ちゅぱっ……[wet mouth sound and breathy sigh]はぁ……好きだよ。" --cue shy
 ```
 
 E-chan sends the following text to Irodori automatically. The English tags stay in place.
