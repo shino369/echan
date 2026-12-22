@@ -206,6 +206,47 @@ test('scaling above 2x works via tray presets and the mouse wheel up to 4x', asy
   }
 });
 
+test('re-asserts always-on-top on Windows when the OS demotes the window', async () => {
+  test.skip(process.platform !== 'win32', 'Windows topmost recovery only');
+  const { app } = await launch();
+  try {
+    // Blur immediately restores topmost synchronously when Windows stripped WS_EX_TOPMOST.
+    const afterBlur = await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      win.setAlwaysOnTop(false);
+      win.emit('blur');
+      return win.isAlwaysOnTop();
+    });
+    expect(afterBlur).toBe(true);
+
+    // Silent demotion while unfocused (no blur event) recovers via the periodic topmost guard.
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows()[0].setAlwaysOnTop(false);
+    });
+    await expect
+      .poll(
+        () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isAlwaysOnTop()),
+        { timeout: 3000 }
+      )
+      .toBe(true);
+
+    // A hidden window stays hidden and is not touched by the topmost guard.
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      win.hide();
+      win.setAlwaysOnTop(false);
+    });
+    await new Promise((r) => setTimeout(r, 1200));
+    const hidden = await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows()[0];
+      return { visible: win.isVisible(), onTop: win.isAlwaysOnTop() };
+    });
+    expect(hidden).toEqual({ visible: false, onTop: false });
+  } finally {
+    await app.close();
+  }
+});
+
 test('exits with an error when the control server cannot start', async () => {
   // Named pipes have no path length limit, so this way of failing exists only on Unix.
   test.skip(process.platform === 'win32', 'Unix socket path limit only');

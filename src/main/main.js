@@ -14,6 +14,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  powerMonitor,
   protocol,
   screen,
   session,
@@ -423,8 +424,25 @@ ipcMain.on('window:scale', (event, direction) => {
     setScale(store.scale + 0.1 * Math.sign(direction));
 });
 ipcMain.on('window:menu', (event) => {
-  if (fromAvatar(event)) Menu.buildFromTemplate(menuTemplate()).popup();
+  if (fromAvatar(event)) {
+    Menu.buildFromTemplate(menuTemplate()).popup({
+      callback: () => {
+        if (process.platform === 'win32') ensureOnTop(true);
+      },
+    });
+  }
 });
+
+/**
+ * Re-asserts floating always-on-top when Windows strips WS_EX_TOPMOST behind Electron's back
+ * (taskbar, Win+D, lock screen, display changes, or switching to another app). When [force] is
+ * false, skips the call if the window is already topmost.
+ * @param {boolean} [force]
+ */
+function ensureOnTop(force = false) {
+  if (!win || win.isDestroyed() || !win.isVisible()) return;
+  if (force || !win.isAlwaysOnTop()) win.setAlwaysOnTop(true, 'floating');
+}
 
 /**
  * Sets [bounds] on [target], toggling resizable on Windows so a non-resizable window accepts the
@@ -1107,20 +1125,52 @@ async function start() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   if (HIDDEN) win.setOpacity(0); // the suite still reads her pixels
   win.once('ready-to-show', () => (E2E ? win?.showInactive() : win?.show()));
-  win.on('show', buildMenu);
+  win.on('show', () => {
+    ensureOnTop(true);
+    buildMenu();
+  });
   win.on('hide', buildMenu);
-  win.on('blur', stopDrag);
+  win.on('blur', () => {
+    stopDrag();
+    if (process.platform === 'win32') ensureOnTop();
+  });
+  const onDisplayChange = () => {
+    sendBubbleArea();
+    if (process.platform === 'win32') ensureOnTop(true);
+  };
+  const onTopGuard = () => ensureOnTop(true);
+  /** @type {NodeJS.Timeout | undefined} */
+  let onTopTimer;
+  if (process.platform === 'win32') {
+    powerMonitor.on('unlock-screen', onTopGuard);
+    powerMonitor.on('resume', onTopGuard);
+    // Windows can silently strip WS_EX_TOPMOST while another app is active (without firing blur
+    // on E-chan); checking isAlwaysOnTop() only calls setAlwaysOnTop() when demoted.
+    onTopTimer = setInterval(() => ensureOnTop(), 1000).unref();
+  }
+  const stopTopmostWatch = () => {
+    clearInterval(onTopTimer);
+    onTopTimer = undefined;
+    screen.off('display-metrics-changed', onDisplayChange);
+    screen.off('display-added', onDisplayChange);
+    screen.off('display-removed', onDisplayChange);
+    if (process.platform === 'win32') {
+      powerMonitor.off('unlock-screen', onTopGuard);
+      powerMonitor.off('resume', onTopGuard);
+    }
+  };
   win.on('closed', () => {
     stopDrag();
+    stopTopmostWatch();
     readiness.fail('the avatar window closed');
     rejectPending(new Error('the avatar window is closed'));
     win = null;
   });
   win.on('move', sendBubbleArea);
   win.on('resize', sendBubbleArea);
-  screen.on('display-metrics-changed', sendBubbleArea);
-  screen.on('display-added', sendBubbleArea);
-  screen.on('display-removed', sendBubbleArea);
+  screen.on('display-metrics-changed', onDisplayChange);
+  screen.on('display-added', onDisplayChange);
+  screen.on('display-removed', onDisplayChange);
   updateMouse();
   const initialUrl = nextAvatarUrl();
   win.loadURL(initialUrl).catch((error) => {
@@ -1297,12 +1347,16 @@ async function start() {
 
   app.on('before-quit', () => {
     quitting = true;
+    stopTopmostWatch();
     configWatcher?.close();
     for (const entry of [...modelWatchers.values()]) entry.stop();
     persist.flush();
     server.close();
   });
-  app.on('second-instance', () => win?.showInactive());
+  app.on('second-instance', () => {
+    win?.showInactive();
+    ensureOnTop(true);
+  });
 }
 
 app.on('window-all-closed', () => app.quit());
