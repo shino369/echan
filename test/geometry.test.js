@@ -67,6 +67,17 @@ describe('placeWindow', () => {
     expect(placeWindow({ x: 5000, y: 100 }, [primary], primary, 1).x).toBe(1512 - BASE.width - 16);
     // Barely grazing the right edge (< half the window visible) also resets.
     expect(placeWindow({ x: 1480, y: 100 }, [primary], primary, 1).x).toBe(1512 - BASE.width - 16);
+    // Only the transparent top bubble margin (480 px at 4x) is on screen; the avatar is off screen.
+    const small = { x: 0, y: 0, width: 1280, height: 696 };
+    expect(placeWindow({ x: 0, y: 300 }, [small], small, 4)).toEqual({
+      x: 1280 - BASE.width * 4 - 16,
+      y: 696 - BASE.height * 4,
+      width: BASE.width * 4,
+      height: BASE.height * 4,
+    });
+    // Only the transparent left bubble margin (480 px at 4x) is on screen.
+    const narrow = { x: 0, y: 0, width: 640, height: 1080 };
+    expect(placeWindow({ x: 200, y: 0 }, [narrow], narrow, 4).x).toBe(640 - BASE.width * 4 - 16);
   });
 });
 

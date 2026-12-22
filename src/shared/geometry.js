@@ -2,6 +2,8 @@
 
 /** The window at scale 1: a 360 x 640 avatar area at the bottom right plus room for the bubble. */
 export const BASE = { width: 480, height: 760, margin: 16 };
+/** The #stage avatar area inside BASE (bottom-right, matching style.css 75vw x 84.21vh). */
+const STAGE = { width: 360, height: 640 };
 /** Where her face is inside the window, as fractions of its width and height. */
 const HEAD = { x: 0.625, y: 0.31 };
 
@@ -22,20 +24,27 @@ export function windowSize(scale) {
 }
 
 /**
- * True when enough of [bounds] overlaps [workArea] to keep a saved position on that display
- * (at least half of the smaller of the window and display along each axis, matching a midpoint
- * check when the window fits inside the display while still keeping 3x–4x windows on shorter or
- * narrower monitors).
+ * True when enough of the avatar area (#stage, bottom-right of [bounds]) overlaps [workArea] to
+ * keep a saved position on that display — at least half of the smaller of the avatar area and
+ * display along each axis, ignoring the transparent bubble margin above and left of her.
  * @param {Rect} bounds
  * @param {Rect} workArea
  */
 function isVisibleOn(bounds, workArea) {
-  const area = visibleArea(bounds, workArea);
+  const width = bounds.width * (STAGE.width / BASE.width);
+  const height = bounds.height * (STAGE.height / BASE.height);
+  const stage = {
+    x: bounds.x + bounds.width - width,
+    y: bounds.y + bounds.height - height,
+    width,
+    height,
+  };
+  const area = visibleArea(stage, workArea);
   return (
     area.width > 0 &&
     area.height > 0 &&
-    area.width >= Math.min(bounds.width, workArea.width) / 2 &&
-    area.height >= Math.min(bounds.height, workArea.height) / 2
+    area.width >= Math.min(stage.width, workArea.width) / 2 &&
+    area.height >= Math.min(stage.height, workArea.height) / 2
   );
 }
 
