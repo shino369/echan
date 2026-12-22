@@ -70,7 +70,7 @@ const LEGACY_RULES = [
   },
   {
     pattern:
-      /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|ACCESS_KEY)[A-Za-z0-9_]*)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|\S+)/gi,
+      /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|ACCESS_KEY)[A-Za-z0-9_]*)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|[^\s`、。，,]+)/gi,
     replace: (match, name, separator, value) =>
       legacyIsNumericTokenCount(name, value) || legacyIsReference(value)
         ? match

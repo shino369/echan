@@ -81,7 +81,7 @@ const SECRET_RULES = [
     // The keyword lookahead keeps the match linear: a long identifier without a
     // separator fails it once instead of backtracking over every split.
     pattern:
-      /\b(?=[A-Za-z0-9_]*?(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|ACCESS_KEY))([A-Za-z0-9_]+)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|\S+)/gi,
+      /\b(?=[A-Za-z0-9_]*?(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|ACCESS_KEY))([A-Za-z0-9_]+)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|[^\s`、。，,]+)/gi,
     replace: (match, name, separator, value) =>
       isNumericTokenCount(name, value) || isReference(value)
         ? match
