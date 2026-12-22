@@ -114,6 +114,11 @@ describe('redact', () => {
       ['pin: 4321', `pin: ${REDACTED}`],
       ['x-api-key: 123456', `x-api-key: ${REDACTED}`],
       ['login_otp=987654', `login_otp=${REDACTED}`],
+      [
+        '値は `otp: 123456`、`pin: 4321` だよ。',
+        `値は \`otp: ${REDACTED}\`、\`pin: ${REDACTED}\` だよ。`,
+      ],
+      ['値は otp: 123456、pin: 4321 だよ。', `値は otp: ${REDACTED}、pin: ${REDACTED} だよ。`],
     ])('should keep the name and redact the value in %s', (input, expected) => {
       expect(redactSecrets(input)).toBe(expected);
     });

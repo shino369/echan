@@ -90,7 +90,7 @@ const SECRET_RULES = [
   {
     hint: /api-key|access-key|(?:^|[^a-z0-9])(?:otp|pin)\b/i,
     pattern:
-      /\b(?=[A-Za-z0-9_-]*?(?:api-key|access-key)|(?:[A-Za-z0-9_-]+[_-])?(?:otp|pin)(?=["']?\s*[=:]))([A-Za-z0-9_-]+)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|\S+)/gi,
+      /\b(?=[A-Za-z0-9_-]*?(?:api-key|access-key)|(?:[A-Za-z0-9_-]+[_-])?(?:otp|pin)(?=["']?\s*[=:]))([A-Za-z0-9_-]+)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|[^\s`、。，,]+)/gi,
     replace: (match, name, separator, value) =>
       isReference(value) ? match : `${name}${separator}${REDACTED}`,
   },
