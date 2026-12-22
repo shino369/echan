@@ -29,14 +29,45 @@ function isNumericTokenCount(name, value) {
  * Case-sensitive, so `$ecret` and `$Secret1` still count as values.
  */
 const REFERENCE_VALUE = /^(?:\$\{|\$\(|\$[A-Z_][A-Z0-9_]*\b|<[^>]*>$|\[REDACTED)/;
+// A code span can hold multiple words, so only exempt a complete reference.
+const CODE_REFERENCE = /^(?:\$\{\w+\}|\$\([\w ./-]+\)|\$[A-Z_][A-Z0-9_]*|<[^>]*>|\[REDACTED\])$/;
 
 /**
  * @param {string} value
+ * @param {string} [code]
  * @returns {boolean}
  */
-function isReference(value) {
+function isReference(value, code) {
+  if (code !== undefined) return CODE_REFERENCE.test(code);
   const unquoted = /^(["']).*\1$/s.test(value) ? value.slice(1, -1) : value;
   return REFERENCE_VALUE.test(unquoted);
+}
+
+// The keyword lookahead keeps long identifiers without a separator linear.
+const BASE_NAME =
+  /\b(?=[A-Za-z0-9_]*?(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|ACCESS_KEY))[A-Za-z0-9_]+/;
+const EXTRA_NAME =
+  /\b(?=[A-Za-z0-9_-]*?(?:api-key|access-key)|(?:[A-Za-z0-9_-]+[_-])?(?:otp|pin)(?=["']?\s*[=:]))[A-Za-z0-9_-]+/;
+
+/**
+ * A backtick before the value opens a code span. Inside a bare value it closes
+ * the surrounding assignment. Keep embedded commas unless a new field follows.
+ * @param {RegExp} name Pattern matching the assignment name.
+ */
+function assignmentPattern(name) {
+  const separator = /(["']?\s*[=:]\s*)/;
+  const quoted = /"[^"]*"|'[^']*'|<[^>\n]*>/;
+  // Match the entire opening run, then the same delimiter or the end of the line.
+  const span = /(?<ticks>`+)(?!`)([^\r\n]*?)(?:(?<!`)\k<ticks>(?!`)|(?=[\r\n]|$))/;
+  // A trailing '=' or '==' can be padding on part of a comma-containing value.
+  const nextField = `["']?(?:${BASE_NAME.source}|${EXTRA_NAME.source})["']?\\s*[:=]`;
+  const prose = /[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|$/u;
+  const atom = /[^\s`、。，,]/;
+  const bare = `(?:${atom.source}|,(?!${prose.source}|${nextField}))+`;
+  return new RegExp(
+    `(${name.source})${separator.source}(${quoted.source}|${span.source}|${bare})`,
+    'giu'
+  );
 }
 
 /**
@@ -78,21 +109,17 @@ const SECRET_RULES = [
   },
   {
     hint: /token|secret|password|api_key|apikey|access_key/i,
-    // The keyword lookahead keeps the match linear: a long identifier without a
-    // separator fails it once instead of backtracking over every split.
-    pattern:
-      /\b(?=[A-Za-z0-9_]*?(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|ACCESS_KEY))([A-Za-z0-9_]+)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|[^\s`、。，,]+)/gi,
-    replace: (match, name, separator, value) =>
-      isNumericTokenCount(name, value) || isReference(value)
+    pattern: assignmentPattern(BASE_NAME),
+    replace: (match, name, separator, value, _ticks, code) =>
+      isNumericTokenCount(name, code ?? value.split(',', 1)[0]) || isReference(value, code)
         ? match
         : `${name}${separator}${REDACTED}`,
   },
   {
     hint: /api-key|access-key|(?:^|[^a-z0-9])(?:otp|pin)\b/i,
-    pattern:
-      /\b(?=[A-Za-z0-9_-]*?(?:api-key|access-key)|(?:[A-Za-z0-9_-]+[_-])?(?:otp|pin)(?=["']?\s*[=:]))([A-Za-z0-9_-]+)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|[^\s`、。，,]+)/gi,
-    replace: (match, name, separator, value) =>
-      isReference(value) ? match : `${name}${separator}${REDACTED}`,
+    pattern: assignmentPattern(EXTRA_NAME),
+    replace: (match, name, separator, value, _ticks, code) =>
+      isReference(value, code) ? match : `${name}${separator}${REDACTED}`,
   },
   {
     hint: /akia|asia/i,

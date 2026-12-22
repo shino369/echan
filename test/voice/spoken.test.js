@@ -444,6 +444,16 @@ describe('spokenParts', () => {
     expect(prompt).not.toContain('999999');
   });
 
+  test('masks code-wrapped and comma-containing values in the writer prompt and fallback', async () => {
+    const run = ok('');
+    const reply = '確認中。password: `123456`、x-api-key=abcd,4321,pin: 9876 だよ。';
+    const part = await spokenParts(reply, config, { harness: 'claude', run, env: {} })[0];
+    const prompt = /** @type {any} */ (run).mock.calls[0][2].input;
+    expect(prompt).toContain('password: [REDACTED]、x-api-key=[REDACTED],pin: [REDACTED] だよ。');
+    expect(part.requests.join('')).not.toMatch(/123456|abcd|4321|9876/);
+    expect(part.requests[0]).toBe('確認中。');
+  });
+
   test('should pass an already clean reply to the writer without redacting it again', async () => {
     const run = ok('[甘えるように]できた。\n');
     const clean = `${'あ'.repeat(20)}。できたよ。`;
