@@ -42,6 +42,14 @@ const SAFE_NUM_KEYS = new Set([
   'round',
   'version',
   'status',
+  'chunkchars',
+  'maxchars',
+  'minchars',
+  'packchars',
+  'firstchunkchars',
+  'inputchars',
+  'timeoutms',
+  'firstwaitms',
 ]);
 const SECRET_KEY_RE = /(?:secret|token|key|pass|auth|otp|pin|cred)/i;
 /** A `file.ext:line` or `file.ext:line:col` reference (`speech.test.js:42`, `DESIGN.md:12`). */
@@ -97,6 +105,7 @@ function callName(word) {
   if (open < 1 || !word.endsWith(')')) return null;
   let depth = 0;
   let quote = '';
+  let prev = '(';
   for (let i = open; i < word.length; i += 1) {
     const ch = word[i];
     if (quote) {
@@ -104,13 +113,26 @@ function callName(word) {
       else if (ch === quote) quote = '';
       continue;
     }
+    if (ch === '/' && '(,=:!?[&|;'.includes(prev)) {
+      let inClass = false;
+      for (i += 1; i < word.length; i += 1) {
+        if (word[i] === '\\') i += 1;
+        else if (word[i] === '[') inClass = true;
+        else if (word[i] === ']') inClass = false;
+        else if (word[i] === '/' && !inClass) break;
+      }
+      prev = '/';
+      continue;
+    }
     if (ch === "'" || ch === '"') {
       quote = ch;
+      prev = ch;
       continue;
     }
     if (ch === '(') depth += 1;
     else if (ch === ')') depth -= 1;
     if (depth === 0 && i < word.length - 1) return null;
+    if (!/\s/.test(ch)) prev = ch;
   }
   if (depth !== 0 || quote) return null;
   const m = /^(?:[A-Za-z_][\w$-]{0,23}\.){0,3}\.?([A-Za-z_][\w-]{0,23})$/.exec(word.slice(0, open));

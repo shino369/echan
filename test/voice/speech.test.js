@@ -158,6 +158,7 @@ describe('toSpeech', () => {
     expect(toSpeech('`text.includes("(")` で判定するよ。', config)).toEqual([
       'includes で判定するよ。',
     ]);
+    expect(toSpeech('`text.replace(/"/g, "")` で消すよ。', config)).toEqual(['replace で消すよ。']);
     expect(toSpeech('`foo() + bar()` の結果だよ。', config)).toEqual(['その処理の結果だよ。']);
     expect(toSpeech('この条件 `area.width > 0 && area.height > 0` で判定するよ。', config)).toEqual(
       ['この条件 で判定するよ。']
@@ -175,6 +176,9 @@ describe('toSpeech', () => {
   test('keeps simple boolean or numeric key-value inline code and falls back for complex expressions', () => {
     expect(toSpeech('`jev: true` の時は `scale: 3.9` にしたよ。', config)).toEqual([
       'jev true の時は scale 3.9 にしたよ。',
+    ]);
+    expect(toSpeech('`chunkChars: 80` と `maxChars: 600` だよ。', config)).toEqual([
+      'chunkChars 80 と maxChars 600 だよ。',
     ]);
     expect(toSpeech('`area.width > 0 && area.height > 0` のときだよ。', config)).toEqual([
       'その処理のときだよ。',

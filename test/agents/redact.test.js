@@ -110,8 +110,17 @@ describe('redact', () => {
       ['{"api_key": "short-token"}', `{"api_key": ${REDACTED}}`],
       ['{"password": "hunter2"}', `{"password": ${REDACTED}}`],
       ["{'client_secret': 'xyz'}", `{'client_secret': ${REDACTED}}`],
+      ['otp: 123456', `otp: ${REDACTED}`],
+      ['pin: 4321', `pin: ${REDACTED}`],
+      ['x-api-key: 123456', `x-api-key: ${REDACTED}`],
+      ['login_otp=987654', `login_otp=${REDACTED}`],
     ])('should keep the name and redact the value in %s', (input, expected) => {
       expect(redactSecrets(input)).toBe(expected);
+    });
+
+    test('should not redact ordinary words containing pin or otp', () => {
+      const text = 'spin: 10, pinned: true, pin-version: 2';
+      expect(redactSecrets(text)).toBe(text);
     });
 
     test.each([

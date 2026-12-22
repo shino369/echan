@@ -88,6 +88,13 @@ const SECRET_RULES = [
         : `${name}${separator}${REDACTED}`,
   },
   {
+    hint: /api-key|access-key|(?:^|[^a-z0-9])(?:otp|pin)\b/i,
+    pattern:
+      /\b(?=[A-Za-z0-9_-]*?(?:api-key|access-key)|(?:[A-Za-z0-9_-]+[_-])?(?:otp|pin)(?=["']?\s*[=:]))([A-Za-z0-9_-]+)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|<[^>\n]*>|\S+)/gi,
+    replace: (match, name, separator, value) =>
+      isReference(value) ? match : `${name}${separator}${REDACTED}`,
+  },
+  {
     hint: /akia|asia/i,
     pattern: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
     replace: () => REDACTED,
