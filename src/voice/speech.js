@@ -12,15 +12,51 @@ const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー]/gu;
 const LETTER = /\p{L}/gu;
 /** Inline code kept as a word: one short token with no path in it (`"jev"`, `Q4_K`). */
 const SHORT_CODE = /^[\w.-]{1,24}$/;
-/** Simple boolean/numeric setting pair (`jev: true`, `scale: 3.9`); no dots and space after `:` so `file.ext:line` never matches. */
-const KEY_VALUE_CODE = /^([A-Za-z_][\w-]{0,16}):\s+(true|false|null|on|off|\d+(?:\.\d+)?)$/;
+/** Simple boolean setting pair (`jev: true`, `avatar: false`); no dots and space after `:`. */
+const BOOL_KV = /^([A-Za-z_][\w-]{0,16}):\s+(true|false|null|on|off)$/;
+/** Numeric setting pair (`scale: 3.9`, `port: 8199`): key must be in SAFE_NUM_KEYS so codes/OTPs are never spoken. */
+const NUM_KV = /^([A-Za-z_][\w-]{0,16}):\s+(\d+(?:\.\d+)?)$/;
+const SAFE_NUM_KEYS = new Set([
+  'scale',
+  'steps',
+  'port',
+  'width',
+  'height',
+  'x',
+  'y',
+  'fps',
+  'rate',
+  'size',
+  'count',
+  'limit',
+  'max',
+  'min',
+  'timeout',
+  'delay',
+  'duration',
+  'volume',
+  'opacity',
+  'speed',
+  'weight',
+  'level',
+  'round',
+  'version',
+  'status',
+]);
+const SECRET_KEY_RE = /(?:secret|token|key|pass|auth|otp|pin|cred)/i;
 /** A `file.ext:line` or `file.ext:line:col` reference (`speech.test.js:42`, `DESIGN.md:12`). */
 const FILE_LINE = /^[\w.-]+\.[a-z]{1,5}:\d+(?::\d+)?$/i;
 /** A backticked http(s) URL (`https://example.com/a`). */
 const URL_CODE = /^https?:\/\/\S+$/i;
+/** Backticked Windows drive path (may contain spaces, e.g. `C:\Program Files\app.exe`). */
+const WIN_PATH = /^[A-Za-z]:\\[^\n<>|?*"]+$/;
+/** Backticked slash path (may contain non-ASCII filenames, e.g. `src/日本語.js`). */
+const SLASH_PATH = /^(?:\.{0,2}\/|~\/|[\w.-]+\/)[^\s|&;<>()"'`]+$/;
 const COMMIT_NOUN = /(?:コミット|ハッシュ|差分|リビジョン|PR)\s*$/;
 const FILE_NOUN = /(?:ファイル|パス)\s*$/;
 const URL_NOUN = /(?:リンク|URL)\s*$/i;
+const COMMAND_NOUN = /コマンド\s*$/;
+const PROCESS_NOUN = /(?:処理|条件|式|コード)\s*$/;
 /** Shell/CLI command prefix for particle-followed dropped inline code. */
 const CLI_COMMAND =
   /^(?:pnpm|npm|npx|yarn|node|git|gh|uv|python3?|pwsh|powershell|bash|sh|curl|ffmpeg|speech|echan|claude|codex|agy|dsh|vitest|playwright|eslint|prettier|tsc)\s+\S/;
@@ -30,30 +66,53 @@ const SPOKEN_CHECKS = new Map([
 ]);
 
 /** @param {string} s */
-const isHexSha = (s) => /^[0-9a-f]{7,40}$/.test(s) && /[0-9]/.test(s) && /[a-f]/.test(s);
+const isHexOnly = (s) => /^[0-9a-f]{7,40}$/.test(s);
+/** @param {string} s */
+const isMixedHexSha = (s) => isHexOnly(s) && /[0-9]/.test(s) && /[a-f]/.test(s);
 
-/** True for a git commit SHA (`a98a01a`) or range (`9f8ad5d..c934499`). @param {string} s */
-const isCommitHash = (s) => {
+/** True for a git commit SHA (`a98a01a`, or numeric `7038225` in commit context) or range (`9171193..7038225`). @param {string} s @param {boolean} inContext */
+const isCommitHash = (s, inContext) => {
   const parts = s.split(/\.{2,3}/);
-  return (parts.length === 1 || parts.length === 2) && parts.every(isHexSha);
+  if (parts.length === 2) return parts.every(isHexOnly);
+  return parts.length === 1 && (inContext ? isHexOnly(parts[0]) : isMixedHexSha(parts[0]));
 };
+
+/** @param {string} word */
+const isFilePath = (word) =>
+  WIN_PATH.test(word) ||
+  (!/\s/.test(word) &&
+    (FILE_LINE.test(word) ||
+      (SLASH_PATH.test(word) && /\p{L}/u.test(word)) ||
+      stripPaths(word).trim() === ''));
 
 /**
  * Function or method name of a single inline call (`toSpeech(text, UNCAPPED)` -> `toSpeech`,
- * `.filter(hasJapanese)` -> `filter`, `win.setAlwaysOnTop(...)` -> `setAlwaysOnTop`); null for
- * compound expressions like `foo() + bar()`.
+ * `.filter(hasJapanese)` -> `filter`, `win.setAlwaysOnTop(...)` -> `setAlwaysOnTop`); ignores
+ * parentheses inside quoted string literals and returns null for compound expressions like
+ * `foo() + bar()`.
  * @param {string} word
  */
 function callName(word) {
   const open = word.indexOf('(');
   if (open < 1 || !word.endsWith(')')) return null;
   let depth = 0;
+  let quote = '';
   for (let i = open; i < word.length; i += 1) {
-    if (word[i] === '(') depth += 1;
-    else if (word[i] === ')') depth -= 1;
+    const ch = word[i];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = '';
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') depth -= 1;
     if (depth === 0 && i < word.length - 1) return null;
   }
-  if (depth !== 0) return null;
+  if (depth !== 0 || quote) return null;
   const m = /^(?:[A-Za-z_][\w$-]{0,23}\.){0,3}\.?([A-Za-z_][\w-]{0,23})$/.exec(word.slice(0, open));
   return m ? m[1] : null;
 }
@@ -70,27 +129,35 @@ function formatInlineCode(code, particle, before) {
   if (redactSecrets(word) !== word) return ` ${particle}`;
   const spoken = particle ? SPOKEN_CHECKS.get(word.replace(/[ \t]+/g, ' ')) : undefined;
   if (spoken) return `${spoken}${particle}`;
-  if (isCommitHash(word)) {
-    return particle && !COMMIT_NOUN.test(before)
-      ? `コミット${particle.trimStart()}`
-      : ` ${particle}`;
+  const hasCommitNoun = COMMIT_NOUN.test(before);
+  if (isCommitHash(word, hasCommitNoun)) {
+    return particle && !hasCommitNoun ? `コミット${particle.trimStart()}` : ` ${particle}`;
   }
   const fn = callName(word);
   if (fn) return `${fn}${particle}`;
   if (URL_CODE.test(word)) {
     return particle && !URL_NOUN.test(before) ? `リンク${particle.trimStart()}` : ` ${particle}`;
   }
-  if (!/\s/.test(word) && (FILE_LINE.test(word) || stripPaths(word).trim() === '')) {
+  if (isFilePath(word)) {
     return particle && !FILE_NOUN.test(before)
       ? `そのファイル${particle.trimStart()}`
       : ` ${particle}`;
   }
   if (SHORT_CODE.test(word)) return `${word}${particle}`;
-  const kv = KEY_VALUE_CODE.exec(word);
-  if (kv) return `${kv[1]} ${kv[2]}${particle}`;
+  const boolKv = BOOL_KV.exec(word);
+  if (boolKv) {
+    return SECRET_KEY_RE.test(boolKv[1]) ? ` ${particle}` : `${boolKv[1]} ${boolKv[2]}${particle}`;
+  }
+  const numKv = NUM_KV.exec(word);
+  if (numKv) {
+    if (SAFE_NUM_KEYS.has(numKv[1].toLowerCase())) return `${numKv[1]} ${numKv[2]}${particle}`;
+    return ` ${particle}`;
+  }
   if (particle) {
-    const noun = CLI_COMMAND.test(word) ? 'コマンド' : 'その処理';
-    return `${noun}${particle.trimStart()}`;
+    if (CLI_COMMAND.test(word)) {
+      return COMMAND_NOUN.test(before) ? ` ${particle}` : `コマンド${particle.trimStart()}`;
+    }
+    return PROCESS_NOUN.test(before) ? ` ${particle}` : `その処理${particle.trimStart()}`;
   }
   return ' ';
 }
@@ -311,10 +378,13 @@ export function stripPaths(text) {
  * markdown symbols, pictographs, and secrets.
  *
  * @param {string} text
- * @param {{ clean?: boolean, keepNumbers?: boolean, keepScopes?: boolean, isTag?: (tag: string) => boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`; `keepScopes`: keep v5 scoped tags (`<soft>…</soft>`)
+ * @param {{ clean?: boolean, keepNumbers?: boolean, keepScopes?: boolean, dropInlineCode?: boolean, isTag?: (tag: string) => boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`; `keepScopes`: keep v5 scoped tags (`<soft>…</soft>`); `dropInlineCode`: drop backticked code spans for language detection
  * @returns {string}
  */
-function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = false, isTag } = {}) {
+function stripMarkup(
+  text,
+  { clean = false, keepNumbers = false, keepScopes = false, dropInlineCode = false, isTag } = {}
+) {
   const kept = [];
   let fence = null;
   let table = false;
@@ -355,6 +425,10 @@ function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = fa
   const prose = joined.replace(
     /`+([^`\n]*)`+([ \t]*(?:から|まで|より|[はがをでにともへの]))?/g,
     (match, code, particle = '', offset = 0) => {
+      if (dropInlineCode) {
+        codeChanged = true;
+        return ` ${particle}`;
+      }
       const before = joined.slice(Math.max(0, offset - 16), offset);
       const keptText = formatInlineCode(code, particle, before);
       if (keptText !== match) codeChanged = true;
@@ -674,7 +748,10 @@ export function scriptRequests(text, chunkChars, scoped, v5 = false, isTag) {
 export function toSpeech(text, config, options = {}) {
   if (typeof text !== 'string' || text.trim() === '') return [];
   const prose = stripMarkup(text, options);
-  if (japaneseShare(prose) < MIN_JAPANESE_SHARE) return [];
+  const shareText = text.includes('`')
+    ? stripMarkup(text, { ...options, dropInlineCode: true })
+    : prose;
+  if (japaneseShare(shareText) < MIN_JAPANESE_SHARE) return [];
   const out = [];
   let total = 0;
   for (const request of splitRequests(prose, config.chunkChars, false)) {

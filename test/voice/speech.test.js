@@ -155,7 +155,21 @@ describe('toSpeech', () => {
       'readFile だよ。',
     ]);
     expect(toSpeech('`re.test(/a/g)` を呼ぶよ。', config)).toEqual(['test を呼ぶよ。']);
+    expect(toSpeech('`text.includes("(")` で判定するよ。', config)).toEqual([
+      'includes で判定するよ。',
+    ]);
     expect(toSpeech('`foo() + bar()` の結果だよ。', config)).toEqual(['その処理の結果だよ。']);
+    expect(toSpeech('この条件 `area.width > 0 && area.height > 0` で判定するよ。', config)).toEqual(
+      ['この条件 で判定するよ。']
+    );
+    expect(toSpeech('このコマンド `git status` で確認するよ。', config)).toEqual([
+      'このコマンド で確認するよ。',
+    ]);
+  });
+
+  test('does not silence a short Japanese reply because of kept inline-code identifiers', () => {
+    const reply = ['修正済み。', '- `setAlwaysOnTop()`', '- `setWindowPos()`'].join('\n');
+    expect(toSpeech(reply, config)).toEqual(['修正済み。']);
   });
 
   test('keeps simple boolean or numeric key-value inline code and falls back for complex expressions', () => {
@@ -168,13 +182,18 @@ describe('toSpeech', () => {
     const out = toSpeech('`token: sk-abcdefghijklmnopqrstuvwxyz123456` の時だよ。', config);
     expect(out.join('')).not.toMatch(/sk-/);
     expect(out).toEqual(['の時だよ。']);
-    // Numeric secret key-value pairs must be redacted without eating following copulas or particles.
+    // Numeric secret key-value pairs (including keys unknown to redactSecrets) must never be spoken.
     const numSecret = toSpeech(
       '原因は `token: 482910` でした。設定は `password: 123456` です。`password: 123456` では動かないよ。',
       config
     );
     expect(numSecret.join('')).not.toMatch(/123456|482910|password|token/);
     expect(numSecret).toEqual(['原因は でした。', '設定は です。', 'では動かないよ。']);
+    const otpSecret = toSpeech(
+      '`otp: 123456` でログインしたよ。`x-api-key: 123456` を設定したよ。',
+      config
+    );
+    expect(otpSecret.join('')).not.toMatch(/123456|otp|x-api-key/);
   });
 
   test('drops backticked file:line references and labels backticked file paths and URLs before particles', () => {
@@ -188,6 +207,10 @@ describe('toSpeech', () => {
     ]);
     expect(toSpeech('`src/voice/speech.js` を直したよ。', config)).toEqual([
       'そのファイルを直したよ。',
+    ]);
+    expect(toSpeech('`src/日本語.js` を直したよ。', config)).toEqual(['そのファイルを直したよ。']);
+    expect(toSpeech('`C:\\Program Files\\app.exe` を起動したよ。', config)).toEqual([
+      'そのファイルを起動したよ。',
     ]);
     expect(toSpeech('ファイル `src/voice/speech.js` を直したよ。', config)).toEqual([
       'ファイル を直したよ。',
@@ -219,6 +242,10 @@ describe('toSpeech', () => {
     expect(toSpeech('コミット `a98a01a` を確認したよ。', config)).toEqual([
       'コミット を確認したよ。',
     ]);
+    expect(toSpeech('コミット `7038225` を確認したよ。', config)).toEqual([
+      'コミット を確認したよ。',
+    ]);
+    expect(toSpeech('`9171193..7038225` で直したよ。', config)).toEqual(['コミットで直したよ。']);
     expect(toSpeech('`a98a01a` を確認したよ。`9f8ad5d..c934499` で直したよ。', config)).toEqual([
       'コミットを確認したよ。',
       'コミットで直したよ。',
