@@ -12,10 +12,88 @@ const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー]/gu;
 const LETTER = /\p{L}/gu;
 /** Inline code kept as a word: one short token with no path in it (`"jev"`, `Q4_K`). */
 const SHORT_CODE = /^[\w.-]{1,24}$/;
+/** Simple boolean/numeric setting pair (`jev: true`, `scale: 3.9`); no dots and space after `:` so `file.ext:line` never matches. */
+const KEY_VALUE_CODE = /^([A-Za-z_][\w-]{0,16}):\s+(true|false|null|on|off|\d+(?:\.\d+)?)$/;
+/** A `file.ext:line` or `file.ext:line:col` reference (`speech.test.js:42`, `DESIGN.md:12`). */
+const FILE_LINE = /^[\w.-]+\.[a-z]{1,5}:\d+(?::\d+)?$/i;
+/** A backticked http(s) URL (`https://example.com/a`). */
+const URL_CODE = /^https?:\/\/\S+$/i;
+const COMMIT_NOUN = /(?:コミット|ハッシュ|差分|リビジョン|PR)\s*$/;
+const FILE_NOUN = /(?:ファイル|パス)\s*$/;
+const URL_NOUN = /(?:リンク|URL)\s*$/i;
+/** Shell/CLI command prefix for particle-followed dropped inline code. */
+const CLI_COMMAND =
+  /^(?:pnpm|npm|npx|yarn|node|git|gh|uv|python3?|pwsh|powershell|bash|sh|curl|ffmpeg|speech|echan|claude|codex|agy|dsh|vitest|playwright|eslint|prettier|tsc)\s+\S/;
 const SPOKEN_CHECKS = new Map([
   ['pnpm check', 'チェック'],
   ['pnpm task verify', 'タスクの検証'],
 ]);
+
+/** @param {string} s */
+const isHexSha = (s) => /^[0-9a-f]{7,40}$/.test(s) && /[0-9]/.test(s) && /[a-f]/.test(s);
+
+/** True for a git commit SHA (`a98a01a`) or range (`9f8ad5d..c934499`). @param {string} s */
+const isCommitHash = (s) => {
+  const parts = s.split(/\.{2,3}/);
+  return (parts.length === 1 || parts.length === 2) && parts.every(isHexSha);
+};
+
+/**
+ * Function or method name of a single inline call (`toSpeech(text, UNCAPPED)` -> `toSpeech`,
+ * `.filter(hasJapanese)` -> `filter`, `win.setAlwaysOnTop(...)` -> `setAlwaysOnTop`); null for
+ * compound expressions like `foo() + bar()`.
+ * @param {string} word
+ */
+function callName(word) {
+  const open = word.indexOf('(');
+  if (open < 1 || !word.endsWith(')')) return null;
+  let depth = 0;
+  for (let i = open; i < word.length; i += 1) {
+    if (word[i] === '(') depth += 1;
+    else if (word[i] === ')') depth -= 1;
+    if (depth === 0 && i < word.length - 1) return null;
+  }
+  if (depth !== 0) return null;
+  const m = /^(?:[A-Za-z_][\w$-]{0,23}\.){0,3}\.?([A-Za-z_][\w-]{0,23})$/.exec(word.slice(0, open));
+  return m ? m[1] : null;
+}
+
+/**
+ * Shapes one backticked inline-code span and its optional trailing Japanese particle for TTS.
+ * @param {string} code
+ * @param {string} particle
+ * @param {string} before
+ */
+function formatInlineCode(code, particle, before) {
+  const word = code.trim().replace(/^["']|["']$/g, '');
+  if (!word) return ` ${particle}`;
+  if (redactSecrets(word) !== word) return ` ${particle}`;
+  const spoken = particle ? SPOKEN_CHECKS.get(word.replace(/[ \t]+/g, ' ')) : undefined;
+  if (spoken) return `${spoken}${particle}`;
+  if (isCommitHash(word)) {
+    return particle && !COMMIT_NOUN.test(before)
+      ? `コミット${particle.trimStart()}`
+      : ` ${particle}`;
+  }
+  const fn = callName(word);
+  if (fn) return `${fn}${particle}`;
+  if (URL_CODE.test(word)) {
+    return particle && !URL_NOUN.test(before) ? `リンク${particle.trimStart()}` : ` ${particle}`;
+  }
+  if (!/\s/.test(word) && (FILE_LINE.test(word) || stripPaths(word).trim() === '')) {
+    return particle && !FILE_NOUN.test(before)
+      ? `そのファイル${particle.trimStart()}`
+      : ` ${particle}`;
+  }
+  if (SHORT_CODE.test(word)) return `${word}${particle}`;
+  const kv = KEY_VALUE_CODE.exec(word);
+  if (kv) return `${kv[1]} ${kv[2]}${particle}`;
+  if (particle) {
+    const noun = CLI_COMMAND.test(word) ? 'コマンド' : 'その処理';
+    return `${noun}${particle.trimStart()}`;
+  }
+  return ' ';
+}
 const OPEN = '「『（(【［[';
 const CLOSE = '」』）)】］]';
 const END = '。！？';
@@ -275,12 +353,10 @@ function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = fa
   const joined = kept.join('\n');
   let codeChanged = false;
   const prose = joined.replace(
-    /`+([^`\n]*)`+([ \t]*[はがをでにともへ])?/g,
-    (match, code, particle = '') => {
-      const word = code.trim().replace(/^["']|["']$/g, '');
-      // A Japanese particle makes the command part of the sentence.
-      const spoken = particle ? SPOKEN_CHECKS.get(word.replace(/[ \t]+/g, ' ')) : undefined;
-      const keptText = `${spoken ?? (SHORT_CODE.test(word) ? word : ' ')}${particle}`;
+    /`+([^`\n]*)`+([ \t]*(?:から|まで|より|[はがをでにともへの]))?/g,
+    (match, code, particle = '', offset = 0) => {
+      const before = joined.slice(Math.max(0, offset - 16), offset);
+      const keptText = formatInlineCode(code, particle, before);
       if (keptText !== match) codeChanged = true;
       return keptText;
     }
@@ -328,7 +404,7 @@ function stripMarkup(text, { clean = false, keepNumbers = false, keepScopes = fa
           : /\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g,
         (match) => (match.startsWith('[') ? match : match.toUpperCase())
       )
-      .replace(/[（(「『[]\s*[）)」』\]]/g, '')
+      .replace(/[（(「『[]\s*(?:(?:→|->|=>|[-–—・:,、])\s*)*[）)」』\]]/g, '')
   );
 }
 
