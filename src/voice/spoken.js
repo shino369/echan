@@ -9,7 +9,7 @@
 import { SUMMARY_MODELS, validSummaryModel } from '../shared/summary.js';
 import os from 'node:os';
 import { redactSecrets } from '../agents/redact.js';
-import { toSpeech } from './speech.js';
+import { hasJapanese, splitRequests, toSpeech } from './speech.js';
 import { runWriter } from './writer.js';
 import { runDsh } from './dsh.js';
 import {
@@ -186,8 +186,9 @@ export function parseSpoken(answer, style, limits) {
 }
 
 /**
- * The plain requests of a text up to `max` characters; the first one even when
- * longer, as long as it fits in `hard`.
+ * Complete sentences of a text up to `max` characters (keeping the first sentence up to `hard`),
+ * then split at `chunkChars` for TTS so fallback never ends mid-sentence on a comma chunk. Only
+ * falls back to clause chunks up to `hard` when even the first sentence alone exceeds `hard`.
  *
  * @param {string} text
  * @param {number} max
@@ -195,12 +196,25 @@ export function parseSpoken(answer, style, limits) {
  * @param {number} chunkChars
  */
 function firstSentences(text, max, hard, chunkChars) {
-  const all = toSpeech(text, { maxChars: UNCAPPED.maxChars, chunkChars });
+  const sentences = toSpeech(text, UNCAPPED);
+  /** @type {string[]} */
+  const chosen = [];
+  let total = 0;
+  for (const sentence of sentences) {
+    if (total + sentence.length > (chosen.length ? max : hard)) break;
+    chosen.push(sentence);
+    total += sentence.length;
+  }
+  if (chosen.length > 0) {
+    return chosen.flatMap((sentence) =>
+      splitRequests(sentence, chunkChars, false).filter(hasJapanese)
+    );
+  }
+  if (sentences.length === 0) return [];
   /** @type {string[]} */
   const out = [];
-  let total = 0;
-  for (const request of all) {
-    if (total + request.length > (out.length ? max : hard)) break;
+  for (const request of splitRequests(sentences[0], chunkChars, false).filter(hasJapanese)) {
+    if (total + request.length > hard) break;
     out.push(request);
     total += request.length;
   }

@@ -287,6 +287,67 @@ describe('spokenParts', () => {
     expect(log).toHaveBeenCalledWith(expect.stringContaining('claude exit 1'));
   });
 
+  test('should not stop fallback mid-sentence at a comma chunk', async () => {
+    const run = vi.fn(async () => ({ code: 1, stdout: '' }));
+    const text =
+      'ちゃんと説明するね！それでも後ろに潜る原因は、タスクバー操作やフルスクリーンなどで起きることがあるの。';
+    const parts = spokenParts(
+      text,
+      {
+        ...config,
+        chunkChars: 20,
+        spoken: { ...spoken, minChars: 35, maxChars: 120 },
+      },
+      { harness: 'claude', run, env: {} }
+    );
+    expect((await parts[0]).requests).toEqual(['ちゃんと説明するね！']);
+  });
+
+  test('should keep the whole first sentence in fallback when it fits hard limit, else fall back to chunks', async () => {
+    const run = vi.fn(async () => ({ code: 1, stdout: '' }));
+    const longFirst = 'それでも後ろに潜る原因は、タスクバー操作などで起きるの。次の文だよ。';
+    const wholeFirst = spokenParts(
+      longFirst,
+      {
+        ...config,
+        chunkChars: 18,
+        spoken: { ...spoken, minChars: 20, maxChars: 60 },
+      },
+      { harness: 'claude', run, env: {} }
+    );
+    expect((await wholeFirst[0]).requests).toEqual([
+      'それでも後ろに潜る原因は、',
+      'タスクバー操作などで起きるの。',
+    ]);
+
+    const hugeFirst = 'あ'.repeat(15) + '、' + 'い'.repeat(15) + '、' + 'う'.repeat(15) + '。';
+    const chunkedFirst = spokenParts(
+      hugeFirst,
+      {
+        ...config,
+        chunkChars: 20,
+        spoken: { ...spoken, minChars: 20, maxChars: 35 },
+      },
+      { harness: 'claude', run, env: {} }
+    );
+    expect((await chunkedFirst[0]).requests).toEqual([
+      `${'あ'.repeat(15)}、`,
+      `${'い'.repeat(15)}、`,
+    ]);
+
+    const mixedFirst = `${'あ'.repeat(10)}、${'A'.repeat(19)}、${'い'.repeat(5)}。それでも後ろに潜る原因は、タスクバー操作などで起きるの。`;
+    const noBleed = spokenParts(
+      mixedFirst,
+      {
+        ...config,
+        chunkChars: 20,
+        spoken: { ...spoken, minChars: 20, maxChars: 35 },
+      },
+      { harness: 'claude', run, env: {} }
+    );
+    expect((await noBleed[0]).requests).toEqual([`${'あ'.repeat(10)}、`, `${'い'.repeat(5)}。`]);
+  });
+
   test('should fall back when the writer answers no usable line', async () => {
     const parts = spokenParts(reply, config, {
       harness: 'claude',

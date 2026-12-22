@@ -68,7 +68,7 @@ export function japaneseShare(text) {
 }
 
 /** @param {string} text */
-const hasJapanese = (text) => new RegExp(JAPANESE.source, 'u').test(text);
+export const hasJapanese = (text) => new RegExp(JAPANESE.source, 'u').test(text);
 
 /** `[\w.-]`: characters a path segment can hold. @param {number} code */
 const isPathChar = (code) =>

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
+import { redactSecrets } from '../agents/redact.js';
 import { request } from '../shared/client.js';
 import { listenPrivate } from '../shared/listen.js';
 import { daemonSocketPath, dataDir, readAuthToken, validAuthToken } from '../shared/paths.js';
@@ -38,6 +39,7 @@ export async function startWriter(token, write, timeoutMs) {
     }
     clearTimeout(idle);
     idle = setTimeout(expire, idleMs).unref();
+    let parsed;
     try {
       let data = '';
       req.setEncoding('utf8');
@@ -45,13 +47,26 @@ export async function startWriter(token, write, timeoutMs) {
         data += part;
         if (data.length > 2 * 1024 * 1024) throw new Error('Prompt too large');
       }
-      const { prompt, kind } = JSON.parse(data);
-      if (typeof prompt !== 'string' || (kind !== 'summary' && kind !== 'tags'))
+      parsed = JSON.parse(data);
+      if (
+        !parsed ||
+        typeof parsed.prompt !== 'string' ||
+        (parsed.kind !== 'summary' && parsed.kind !== 'tags')
+      )
         throw new Error('Invalid writer request');
-      const result = await write(kind, prompt);
-      res.writeHead(200).end(result);
     } catch {
       res.writeHead(400).end();
+      return;
+    }
+    try {
+      const result = await write(parsed.kind, parsed.prompt);
+      res.writeHead(200).end(result);
+    } catch (error) {
+      const detail = redactSecrets(error instanceof Error ? error.message : String(error))
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 200);
+      res.writeHead(500).end(detail);
     }
   });
   server.on('close', () => clearTimeout(idle));
@@ -72,7 +87,10 @@ export async function runWriter(id, kind, prompt, timeoutMs) {
     json: { prompt, kind },
     timeoutMs,
   });
-  if (response.status !== 200) throw new Error('Event writer failed');
+  if (response.status !== 200) {
+    const detail = response.body?.toString('utf8').trim();
+    throw new Error(detail ? `Event writer failed: ${detail}` : 'Event writer failed');
+  }
   return response.body?.toString('utf8') ?? '';
 }
 

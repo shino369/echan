@@ -111,7 +111,45 @@ describe('DSCC', () => {
       await expect(runWriter('../bad', 'summary', 'text', 1000)).rejects.toThrow(
         'Invalid event writer'
       );
-      await expect(runWriter(id, 'summary', 'text', 1000)).rejects.toThrow('Event writer failed');
+      await expect(runWriter(id, 'summary', 'text', 1000)).rejects.toThrow(
+        'Event writer failed: unavailable'
+      );
+    } finally {
+      server.closeAllConnections();
+      server.close();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test('redacts secrets, collapses newlines, truncates, and handles empty writer failure details', async () => {
+    const home = fresh('ec-');
+    vi.stubEnv('ECHAN_HOME', home);
+    const token = ensureAuthToken(home);
+    let mode = 'secret';
+    const { id, server } = await startWriter(
+      token,
+      async () => {
+        if (mode === 'secret') {
+          throw new Error(`line1\nwith sk-abcdefghijklmnopqrstuvwxyz123456\n${'x'.repeat(250)}`);
+        }
+        throw new Error('');
+      },
+      1000
+    );
+    try {
+      let message = '';
+      try {
+        await runWriter(id, 'summary', 'text', 1000);
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      expect(message).toMatch(/^Event writer failed: line1 with /);
+      expect(message).not.toContain('\n');
+      expect(message).not.toContain('sk-abcdefghijklmnopqrstuvwxyz123456');
+      expect(message.length).toBeLessThanOrEqual('Event writer failed: '.length + 200);
+
+      mode = 'empty';
+      await expect(runWriter(id, 'summary', 'text', 1000)).rejects.toThrow(/^Event writer failed$/);
     } finally {
       server.closeAllConnections();
       server.close();
