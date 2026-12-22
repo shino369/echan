@@ -93,5 +93,5 @@ Exit codes: 0 done, 1 refused or failed (with a Fix line), 2 usage error, 3 app 
 `echan voice <command…>` runs an engine command. `echan voice help` prints:
 
 ```text
-usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]
+usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [haas|qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]
 ```

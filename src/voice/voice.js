@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * voice.js on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]
+ * voice.js on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [haas|qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options]
  *
  * The engine (speech serve) runs only when the user turns it on;
  * the Stop hook never starts it. With style.tagger "local", `on` also starts
@@ -360,7 +360,7 @@ export const CANDIDATES = 6;
 
 /** `echan voice help`; docs/cli.md is generated from it (pnpm docs:cli). */
 export const VOICE_USAGE =
-  'usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]';
+  'usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [haas|qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]';
 
 /**
  * 16-bit mono PCM as a WAVE file.
@@ -908,9 +908,13 @@ export function applyVoicePreset(dir, name, deps = {}) {
 
 /** `voice.js asr` choices: the take checker's ASR model, or false (off). */
 const ASR_CHOICES = Object.freeze({
+  haas: {
+    asr: 'haas-ja-v1.5',
+    summary: 'Haas-ja-v1.5 (default, ~0.7 GiB, fast Japanese checker; speech.cpp 0.20.0+)',
+  },
   qwen: {
     asr: 'qwen3-asr-0.6b',
-    summary: 'Qwen3-ASR 0.6B (default, ~1.1 GiB, flags more cut endings)',
+    summary: 'Qwen3-ASR 0.6B (~1.1 GiB, multilingual, flags cut endings)',
   },
   cohere: {
     asr: 'cohere-transcribe-2.0',
@@ -921,6 +925,62 @@ const ASR_CHOICES = Object.freeze({
     summary: 'no ASR check: takes play as soon as they are made',
   },
 });
+
+const HAAS_V15_FIX = 'run speech update (or switch with echan voice asr qwen)';
+
+/**
+ * Whether an ASR model name targets Haas-ja-v1.5 (which needs speech.cpp 0.20.0+).
+ *
+ * @param {string | null | undefined} asr
+ */
+export function isHaasV15Model(asr) {
+  return typeof asr === 'string' && /^haas-ja-v1\.5(?::|$)/i.test(asr.trim());
+}
+
+/**
+ * Fail fast with an actionable Fix line when an installed speech.cpp binary is known to be older
+ * than 0.<minMinor>.0. Unreadable output is left alone so the subsequent start path reports it.
+ *
+ * @param {string} speechBin
+ * @param {number} minMinor
+ * @param {string} feature
+ * @param {string} fix
+ * @param {{ run?: (cmd: string, args: string[], opts: object) => { stdout?: string, stderr?: string } }} [deps]
+ */
+export function checkSpeechVersion(speechBin, minMinor, feature, fix, deps = {}) {
+  const run = deps.run ?? spawnSync;
+  const version = run(speechBin, ['--version'], {
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true,
+  });
+  const match = /\bspeech\.cpp\s+(\d+)\.(\d+)/i.exec(
+    `${version.stdout ?? ''}\n${version.stderr ?? ''}`
+  );
+  if (match && Number(match[1]) === 0 && Number(match[2]) < minMinor) {
+    throw new Error(`${feature} requires speech.cpp 0.${minMinor}.0 or later\nFix: ${fix}`);
+  }
+}
+
+/**
+ * Resolve a `voice.js asr <choice>` argument to its model name or `false`.
+ *
+ * @param {string} choice
+ * @returns {string | false}
+ */
+export function resolveAsrChoice(choice) {
+  const key = choice.trim().toLowerCase();
+  const found = Object.values(ASR_CHOICES).find((c) => c.asr === key);
+  const asr = Object.hasOwn(ASR_CHOICES, key)
+    ? ASR_CHOICES[/** @type {keyof typeof ASR_CHOICES} */ (key)].asr
+    : found?.asr;
+  if (asr === undefined) {
+    throw new Error(
+      `unknown checker "${choice}" (choices: ${Object.keys(ASR_CHOICES).join(', ')}); set another ASR model as "tts.asr" in config.json`
+    );
+  }
+  return asr;
+}
 
 /**
  * Write the take checker to `tts` in `<dataDir>/config.json` (`voice.js asr <choice>`).
@@ -934,16 +994,7 @@ const ASR_CHOICES = Object.freeze({
  * @returns {{ asr: string | false }}
  */
 export function applyAsrConfig(_dir, choice, deps = {}) {
-  const key = choice.trim().toLowerCase();
-  const found = Object.values(ASR_CHOICES).find((c) => c.asr === key);
-  const asr = Object.hasOwn(ASR_CHOICES, key)
-    ? ASR_CHOICES[/** @type {keyof typeof ASR_CHOICES} */ (key)].asr
-    : found?.asr;
-  if (asr === undefined) {
-    throw new Error(
-      `unknown checker "${choice}" (choices: ${Object.keys(ASR_CHOICES).join(', ')}); set another ASR model as "tts.asr" in config.json`
-    );
-  }
+  const asr = resolveAsrChoice(choice);
   const configPath = deps.configFile ?? settingsPath();
   updateVoiceTts(configPath, (cur) => ({ ...cur, asr }), deps.fs);
   return { asr };
@@ -1283,6 +1334,9 @@ const ENGINE_DOWN = 'engine is down: run voice.js on to start it';
 
 /** Reloads a running engine and reports the result. @param {VoiceConfig} config */
 async function reloadRunningEngine(config) {
+  if (isHaasV15Model(config.asr)) {
+    checkSpeechVersion(config.speech, 20, 'haas-ja-v1.5', HAAS_V15_FIX);
+  }
   const result = await reloadEngine(config, STATE_DIR, engineDeps(config));
   if (!result.ok) throw new Error(result.message);
   console.log(result.message);
@@ -1362,15 +1416,7 @@ function restoreTts(file, previous, saved) {
 async function changeModel(prev, opts, configFile, command) {
   const model = opts.model === undefined ? prev.model : resolveModelPreset(opts.model).model;
   if (isPddModel(model)) {
-    const version = spawnSync(prev.speech, ['--version'], {
-      encoding: 'utf8',
-      timeout: 5000,
-      windowsHide: true,
-    });
-    const match = /\bspeech\.cpp\s+(\d+)\.(\d+)/i.exec(`${version.stdout}\n${version.stderr}`);
-    if (match && Number(match[1]) === 0 && Number(match[2]) < 19) {
-      throw new Error('PDD models require speech.cpp 0.19.0 or later\nFix: run speech update');
-    }
+    checkSpeechVersion(prev.speech, 19, 'PDD models', 'run speech update');
   }
   const previous = loadRawConfig(configFile).tts ?? {};
   const applied = applyModelConfig(DIR, opts, { configFile });
@@ -1399,6 +1445,74 @@ async function changeModel(prev, opts, configFile, command) {
 }
 
 /**
+ * Change the configured speaking voice and reload a running engine, restoring previous settings
+ * if reloading fails (including a speech.cpp version check).
+ *
+ * @param {VoiceConfig} prev
+ * @param {string} voiceName
+ * @param {string} configFile
+ * @param {{ voiceDir?: string, reloadIfUp?: (config: VoiceConfig, changed: boolean) => Promise<void> }} [deps]
+ */
+export async function changeVoice(prev, voiceName, configFile, deps = {}) {
+  const voiceDir = deps.voiceDir ?? DIR;
+  const previous = loadRawConfig(configFile).tts ?? {};
+  const applied = applyVoicePreset(voiceDir, voiceName, { configFile });
+  const saved = loadRawConfig(configFile).tts ?? {};
+  const config = loadConfig(configFile, { voiceDir });
+  const reload = deps.reloadIfUp ?? reloadIfUp;
+  try {
+    await reload(config, prev.voice !== config.voice || prev.voiceFile !== config.voiceFile);
+  } catch (error) {
+    restoreTts(configFile, previous, saved);
+    throw error;
+  }
+  console.log(`config.json updated: voice="${applied.voice}" (${config.voiceFile})`);
+  if (applied.customVoiceFile) {
+    console.log(
+      `note: your voiceFile "${applied.customVoiceFile}" still wins: remove it from config.json to use the ${applied.voice} file`
+    );
+  }
+  return config;
+}
+
+/**
+ * Change the configured ASR checker and reload a running engine, restoring previous settings
+ * if reloading fails. Reloads even when `tts.asr` was previously implicit (unset) so an engine
+ * started under an older default reloads to the requested checker.
+ *
+ * @param {VoiceConfig} prev
+ * @param {string} choice
+ * @param {string} configFile
+ * @param {{
+ *   voiceDir?: string,
+ *   reloadIfUp?: (config: VoiceConfig, changed: boolean) => Promise<void>,
+ *   checkSpeechVersion?: typeof checkSpeechVersion,
+ * }} [deps]
+ */
+export async function changeAsr(prev, choice, configFile, deps = {}) {
+  const voiceDir = deps.voiceDir ?? DIR;
+  const resolved = resolveAsrChoice(choice);
+  const check = deps.checkSpeechVersion ?? checkSpeechVersion;
+  if (resolved !== false && isHaasV15Model(resolved)) {
+    check(prev.speech, 20, 'haas-ja-v1.5', HAAS_V15_FIX);
+  }
+  const previous = loadRawConfig(configFile).tts ?? {};
+  const wasImplicit = previous.asr === undefined;
+  const applied = applyAsrConfig(voiceDir, choice, { configFile });
+  const saved = loadRawConfig(configFile).tts ?? {};
+  const config = loadConfig(configFile, { voiceDir });
+  const reload = deps.reloadIfUp ?? reloadIfUp;
+  try {
+    await reload(config, wasImplicit || prev.asr !== config.asr);
+  } catch (error) {
+    restoreTts(configFile, previous, saved);
+    throw error;
+  }
+  console.log(`config.json updated: asr=${JSON.stringify(applied.asr)}`);
+  return config;
+}
+
+/**
  * Write a job file and run say.js in the foreground.
  *
  * @param {string[]} requests
@@ -1419,7 +1533,7 @@ function sayNow(requests, reply, harness = 'claude') {
 }
 
 /**
- * Transcribe a WAV file with the running engine's ASR model (`qwen3-asr-0.6b`).
+ * Transcribe a WAV file with the running engine's ASR model (default `haas-ja-v1.5`).
  *
  * @param {number} port
  * @param {string} wavPath
@@ -1520,16 +1634,7 @@ async function main() {
       );
       return 0;
     }
-    const prev = config;
-    const applied = applyVoicePreset(DIR, rest.join(' '), { configFile });
-    config = loadConfig(configFile, { voiceDir: DIR });
-    console.log(`config.json updated: voice="${applied.voice}" (${config.voiceFile})`);
-    if (applied.customVoiceFile) {
-      console.log(
-        `note: your voiceFile "${applied.customVoiceFile}" still wins: remove it from config.json to use the ${applied.voice} file`
-      );
-    }
-    await reloadIfUp(config, prev.voice !== config.voice || prev.voiceFile !== config.voiceFile);
+    await changeVoice(config, rest.join(' '), configFile);
     return 0;
   }
   if (command === 'asr') {
@@ -1537,15 +1642,14 @@ async function main() {
       console.log(asrLines(config).join('\n'));
       return 0;
     }
-    const prev = config;
-    const applied = applyAsrConfig(DIR, rest.join(' '), { configFile });
-    config = loadConfig(configFile, { voiceDir: DIR });
-    console.log(`config.json updated: asr=${JSON.stringify(applied.asr)}`);
-    await reloadIfUp(config, prev.asr !== config.asr);
+    await changeAsr(config, rest.join(' '), configFile);
     return 0;
   }
   if (command === 'on') {
     const opts = parseModelOptions(rest);
+    if (isHaasV15Model(config.asr)) {
+      checkSpeechVersion(config.speech, 20, 'haas-ja-v1.5', HAAS_V15_FIX);
+    }
     let reloaded = false;
     let failed = false;
     if (
@@ -1648,7 +1752,7 @@ async function main() {
         if (!transcript) {
           if (!(await engineUp(config.port))) {
             console.error(
-              'no --transcript given and engine is down.\nFix: pass --transcript "<exact Japanese words>" (or --transcript-file <file>), or run voice.js on to auto-transcribe with Qwen3-ASR'
+              'no --transcript given and engine is down.\nFix: pass --transcript "<exact Japanese words>" (or --transcript-file <file>), or run voice.js on to auto-transcribe with the ASR checker'
             );
             return 1;
           }

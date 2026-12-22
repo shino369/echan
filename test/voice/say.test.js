@@ -64,7 +64,7 @@ describe('loadConfig', () => {
     expect(config.jev).toBe(true);
     expect(config.packChars).toBe(45);
     expect(config.firstChunkChars).toBe(35);
-    expect(config.asr).toBe('qwen3-asr-0.6b');
+    expect(config.asr).toBe('haas-ja-v1.5');
     expect(config.asrTimeoutMs).toBe(3000);
     expect(config.asrMinCoverage).toBe(0.65);
     expect(config.tagger.agy.model).toBe('gemini-4-helium-low');
@@ -180,8 +180,9 @@ describe('loadConfig asr', () => {
       home: '/home/me',
     });
 
-  test('should default to Qwen3-ASR 0.6B and pass any model name through', () => {
-    expect(load({}).asr).toBe('qwen3-asr-0.6b');
+  test('should default to Haas-ja-v1.5 and pass any model name through', () => {
+    expect(load({}).asr).toBe('haas-ja-v1.5');
+    expect(load({ asr: 'qwen3-asr-0.6b' }).asr).toBe('qwen3-asr-0.6b');
     expect(load({ asr: 'cohere-transcribe-2.0' }).asr).toBe('cohere-transcribe-2.0');
   });
 

@@ -286,11 +286,12 @@ export const DEFAULTS = {
   verifyTakes: true,
   /**
    * ASR model the engine also loads to check each take for lost words (docs/voice.md §6.3):
-   * `qwen3-asr-0.6b` or `cohere-transcribe-2.0` (any `speech models` name passes
-   * through); null or false: off, so takes play without waiting for the check.
+   * `haas-ja-v1.5` (default, Japanese, speech.cpp 0.20.0+), `qwen3-asr-0.6b` (multilingual),
+   * or `cohere-transcribe-2.0` (any `speech models` name passes through); null or false: off,
+   * so takes play without waiting for the check.
    * A check that takes longer than asrTimeoutMs gives no answer, and the take plays.
    */
-  asr: /** @type {string | null} */ ('qwen3-asr-0.6b'),
+  asr: /** @type {string | null} */ ('haas-ja-v1.5'),
   asrTimeoutMs: 3000,
   /** Minimum normalized character length ratio (heard / expected) for takes >= 8 chars. */
   asrMinCoverage: 0.65,

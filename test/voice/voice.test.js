@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,10 +13,14 @@ import {
   applyVoicePreset,
   asrLines,
   candidateRequests,
+  changeAsr,
+  changeVoice,
+  checkSpeechVersion,
   engineArgs,
   engineErrorDetail,
   importArgs,
   importOutPath,
+  isHaasV15Model,
   localArgs,
   modelPresetLines,
   parseImportArgs,
@@ -61,7 +65,7 @@ describe('engineArgs', () => {
       [
         'serve',
         '/m/drama.gguf',
-        'qwen3-asr-0.6b',
+        'haas-ja-v1.5',
         '--host',
         '127.0.0.1',
         '--port',
@@ -95,7 +99,7 @@ describe('engineArgs', () => {
       [
         'serve',
         'irodori-tts-mf',
-        'qwen3-asr-0.6b',
+        'haas-ja-v1.5',
         '--host',
         '127.0.0.1',
         '--port',
@@ -1409,6 +1413,8 @@ describe('applyAsrConfig', () => {
   };
 
   test.each([
+    ['haas', 'haas-ja-v1.5'],
+    [' Haas-Ja-v1.5 ', 'haas-ja-v1.5'],
     ['qwen', 'qwen3-asr-0.6b'],
     ['cohere', 'cohere-transcribe-2.0'],
     [' Cohere-Transcribe-2.0 ', 'cohere-transcribe-2.0'],
@@ -1425,7 +1431,7 @@ describe('applyAsrConfig', () => {
   test('should refuse other names so a typo never stops the engine from loading', () => {
     const fake = files({});
     expect(() => applyAsrConfig('/plug', 'cohre', { fs: fake })).toThrow(
-      /unknown checker "cohre".*qwen, cohere, off.*config\.json/
+      /unknown checker "cohre".*haas, qwen, cohere, off.*config\.json/
     );
     expect(fake.writeFileSync).not.toHaveBeenCalled();
   });
@@ -1435,13 +1441,170 @@ describe('asrLines', () => {
   test('should show the active checker and the choices', () => {
     const lines = asrLines({ ...config, asr: 'cohere-transcribe-2.0' });
     expect(lines[0]).toBe('checker: cohere-transcribe-2.0');
-    expect(lines.slice(1).join('\n')).toMatch(/qwen.*\n.*cohere.*\n.*off/);
+    expect(lines.slice(1).join('\n')).toMatch(/haas.*\n.*qwen.*\n.*cohere.*\n.*off/);
   });
 
   test('should say when the checker is off', () => {
     expect(asrLines({ ...config, asr: null })[0]).toBe(
       'checker: off (takes play without the ASR check)'
     );
+  });
+});
+
+describe('isHaasV15Model and checkSpeechVersion', () => {
+  test('should detect haas-ja-v1.5 with or without quantization suffix', () => {
+    expect(isHaasV15Model('haas-ja-v1.5')).toBe(true);
+    expect(isHaasV15Model('Haas-Ja-v1.5:q6_k')).toBe(true);
+    expect(isHaasV15Model('haas-ja-v1.0')).toBe(false);
+    expect(isHaasV15Model('qwen3-asr-0.6b')).toBe(false);
+    expect(isHaasV15Model(null)).toBe(false);
+  });
+
+  test('should throw with Fix hint when speech.cpp is older than the required minor version', () => {
+    const run = vi.fn(() => ({ stdout: 'speech.cpp 0.19.0, C API 4.7\n', stderr: '' }));
+    expect(() =>
+      checkSpeechVersion(
+        '/bin/speech',
+        20,
+        'haas-ja-v1.5',
+        'run speech update (or switch with echan voice asr qwen)',
+        { run }
+      )
+    ).toThrow(
+      /haas-ja-v1\.5 requires speech\.cpp 0\.20\.0 or later\nFix: run speech update \(or switch with echan voice asr qwen\)/
+    );
+  });
+
+  test('should allow matching, newer major, or unreadable speech.cpp versions', () => {
+    const ok20 = vi.fn(() => ({ stdout: 'speech.cpp 0.20.0, C API 4.8\n', stderr: '' }));
+    const okMajor = vi.fn(() => ({ stdout: 'speech.cpp 1.0.0\n', stderr: '' }));
+    const unknown = vi.fn(() => ({ stdout: '', stderr: '' }));
+    expect(() =>
+      checkSpeechVersion('/bin/speech', 20, 'haas-ja-v1.5', 'update', { run: ok20 })
+    ).not.toThrow();
+    expect(() =>
+      checkSpeechVersion('/bin/speech', 20, 'haas-ja-v1.5', 'update', { run: okMajor })
+    ).not.toThrow();
+    expect(() =>
+      checkSpeechVersion('/bin/speech', 20, 'haas-ja-v1.5', 'update', { run: unknown })
+    ).not.toThrow();
+  });
+});
+
+describe('changeAsr and changeVoice', () => {
+  test('should still reload when tts.asr was implicit (unset) and explicitly set to haas', async () => {
+    const dir = fresh('change-asr-implicit-');
+    const configFile = path.join(dir, 'config.json');
+    writeFileSync(configFile, JSON.stringify({ voice: true, tts: { model: 'irodori-tts-v5' } }));
+    const prev = loadConfig(configFile, { voiceDir: dir });
+    expect(prev.asr).toBe('haas-ja-v1.5');
+
+    const reloadIfUp = vi.fn(async () => {});
+    const check = vi.fn();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await changeAsr(prev, 'haas', configFile, {
+        voiceDir: dir,
+        reloadIfUp,
+        checkSpeechVersion: check,
+      });
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(reloadIfUp).toHaveBeenCalledWith(
+        expect.objectContaining({ asr: 'haas-ja-v1.5' }),
+        true
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test('should skip reload when tts.asr was already explicitly set to the same checker', async () => {
+    const dir = fresh('change-asr-same-');
+    const configFile = path.join(dir, 'config.json');
+    writeFileSync(configFile, JSON.stringify({ voice: true, tts: { asr: 'haas-ja-v1.5' } }));
+    const prev = loadConfig(configFile, { voiceDir: dir });
+
+    const reloadIfUp = vi.fn(async () => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await changeAsr(prev, 'haas', configFile, {
+        voiceDir: dir,
+        reloadIfUp,
+        checkSpeechVersion: vi.fn(),
+      });
+      expect(reloadIfUp).toHaveBeenCalledWith(
+        expect.objectContaining({ asr: 'haas-ja-v1.5' }),
+        false
+      );
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test('should restore implicit tts.asr when reload fails in changeAsr', async () => {
+    const dir = fresh('change-asr-rollback-');
+    const configFile = path.join(dir, 'config.json');
+    writeFileSync(configFile, JSON.stringify({ voice: true, tts: { model: 'irodori-tts-v5' } }));
+    const prev = loadConfig(configFile, { voiceDir: dir });
+
+    const reloadIfUp = vi.fn(async () => {
+      throw new Error('reload failed');
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await expect(
+        changeAsr(prev, 'qwen', configFile, { voiceDir: dir, reloadIfUp })
+      ).rejects.toThrow(/reload failed/);
+      expect(JSON.parse(readFileSync(configFile, 'utf8'))).toEqual({
+        voice: true,
+        tts: { model: 'irodori-tts-v5' },
+      });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test('should restore previous voice config when reload fails (e.g. speech.cpp 0.19 version check)', async () => {
+    const dir = fresh('change-voice-rollback-');
+    const configFile = path.join(dir, 'config.json');
+    writeFileSync(configFile, JSON.stringify({ voice: true, tts: { voice: 'echan' } }));
+    const prev = loadConfig(configFile, { voiceDir: dir });
+
+    const reloadIfUp = vi.fn(async () => {
+      throw new Error('haas-ja-v1.5 requires speech.cpp 0.20.0 or later\nFix: run speech update');
+    });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await expect(
+        changeVoice(prev, 'echan-calm', configFile, { voiceDir: dir, reloadIfUp })
+      ).rejects.toThrow(/requires speech\.cpp 0\.20\.0/);
+      expect(JSON.parse(readFileSync(configFile, 'utf8'))).toEqual({
+        voice: true,
+        tts: { voice: 'echan' },
+      });
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  test('should keep updated voice config when reload succeeds', async () => {
+    const dir = fresh('change-voice-ok-');
+    const configFile = path.join(dir, 'config.json');
+    writeFileSync(configFile, JSON.stringify({ voice: true, tts: { voice: 'echan' } }));
+    const prev = loadConfig(configFile, { voiceDir: dir });
+
+    const reloadIfUp = vi.fn(async () => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await changeVoice(prev, 'echan-calm', configFile, { voiceDir: dir, reloadIfUp });
+      expect(reloadIfUp).toHaveBeenCalledWith(
+        expect.objectContaining({ voice: 'echan-calm' }),
+        true
+      );
+      expect(JSON.parse(readFileSync(configFile, 'utf8')).tts.voice).toBe('echan-calm');
+    } finally {
+      log.mockRestore();
+    }
   });
 });
 
