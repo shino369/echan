@@ -142,7 +142,7 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
 - Window: `transparent: true, frame: false, hasShadow: false, resizable: false, alwaysOnTop: true`
   at level `floating`, `skipTaskbar`, visible on all workspaces. A 360 × 640 avatar area at scale
   1 (the canvas aspect is 9 : 16) plus room for the dialogue box, bottom-right of the primary
-  display; scale 50–200 % in 10 % steps.
+  display; scale 50–400 % in 10 % steps.
 - Click-through: the window ignores the mouse (`setIgnoreMouseEvents(true, { forward: true })`);
   the renderer reads the canvas alpha under each forwarded move and asks main to take clicks
   while the cursor is over her. Clicks on empty pixels reach the windows below.

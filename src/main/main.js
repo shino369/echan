@@ -426,6 +426,18 @@ ipcMain.on('window:menu', (event) => {
   if (fromAvatar(event)) Menu.buildFromTemplate(menuTemplate()).popup();
 });
 
+/**
+ * Sets [bounds] on [target], toggling resizable on Windows so a non-resizable window accepts the
+ * new size cleanly.
+ * @param {BrowserWindow} target
+ * @param {import('../shared/geometry.js').Rect} bounds
+ */
+function applyBounds(target, bounds) {
+  if (process.platform === 'win32') target.setResizable(true);
+  target.setBounds(bounds);
+  if (process.platform === 'win32') target.setResizable(false);
+}
+
 /** @param {number} scale */
 function setScale(scale) {
   if (!win) return;
@@ -433,9 +445,7 @@ function setScale(scale) {
   const [x, y] = win.getPosition();
   const bounds = resizeAnchored({ x, y, ...windowSize(store.scale) }, next);
   store.scale = next;
-  if (process.platform === 'win32') win.setResizable(true);
-  win.setBounds(bounds);
-  if (process.platform === 'win32') win.setResizable(false);
+  applyBounds(win, bounds);
   const [ax, ay] = win.getPosition();
   store.window = { x: ax, y: ay };
   persist();
@@ -530,7 +540,7 @@ function menuTemplate() {
     },
     {
       label: 'Size',
-      submenu: [0.5, 0.75, 1, 1.25, 1.5, 2].map((s) => ({
+      submenu: [0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3, 3.5, 4].map((s) => ({
         label: `${Math.round(s * 100)}%`,
         type: 'radio',
         checked: Math.abs(store.scale - s) < 0.01,
@@ -1071,6 +1081,12 @@ async function start() {
       backgroundThrottling: false,
     },
   });
+  // Windows clamps initial BrowserWindow dimensions to the display workArea; re-apply the
+  // requested bounds before showing so large saved scales restore at full size.
+  const initial = win.getBounds();
+  if (initial.width !== bounds.width || initial.height !== bounds.height) {
+    applyBounds(win, bounds);
+  }
   win.setAlwaysOnTop(true, 'floating');
   // Without skipTransformProcessType, macOS turns the app back into a Dock app.
   win.setVisibleOnAllWorkspaces(true, { skipTransformProcessType: true });

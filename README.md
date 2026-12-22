@@ -170,7 +170,7 @@ shows only the spoken words. `echan control off` (or `echan off`) resumes automa
 
 ## Using her
 
-- Drag her to move; scroll the mouse wheel over her to resize (50–200 %); the window keeps its
+- Drag her to move; scroll the mouse wheel over her to resize (50–400 %); the window keeps its
   bottom-right corner.
 - Click her head to pat her, click elsewhere and she turns shy, double-click to surprise her.
 - Right-click her, or use the tray / menu bar icon, to open the [avatar menu](#avatar-menu) below.

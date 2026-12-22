@@ -13,7 +13,7 @@ const HEAD = { x: 0.625, y: 0.31 };
 /** @param {number} scale */
 export function clampScale(scale) {
   if (!Number.isFinite(scale)) return 1;
-  return Math.round(Math.min(2, Math.max(0.5, scale)) * 10) / 10;
+  return Math.round(Math.min(4, Math.max(0.5, scale)) * 10) / 10;
 }
 
 /** @param {number} scale */
@@ -21,12 +21,27 @@ export function windowSize(scale) {
   return { width: Math.round(BASE.width * scale), height: Math.round(BASE.height * scale) };
 }
 
-/** @param {Rect} r @param {Point} p */
-const contains = (r, p) => p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.y < r.y + r.height;
+/**
+ * True when enough of [bounds] overlaps [workArea] to keep a saved position on that display
+ * (at least half of the smaller of the window and display along each axis, matching a midpoint
+ * check when the window fits inside the display while still keeping 3x–4x windows on shorter or
+ * narrower monitors).
+ * @param {Rect} bounds
+ * @param {Rect} workArea
+ */
+function isVisibleOn(bounds, workArea) {
+  const area = visibleArea(bounds, workArea);
+  return (
+    area.width > 0 &&
+    area.height > 0 &&
+    area.width >= Math.min(bounds.width, workArea.width) / 2 &&
+    area.height >= Math.min(bounds.height, workArea.height) / 2
+  );
+}
 
 /**
- * The window bounds: the saved position when its middle is still on a display, else the bottom
- * right of the primary work area.
+ * The window bounds: the saved position when it still covers a display, else the bottom right of
+ * the primary work area.
  * @param {Point | undefined} saved
  * @param {Rect[]} workAreas
  * @param {Rect} primary
@@ -36,8 +51,8 @@ const contains = (r, p) => p.x >= r.x && p.y >= r.y && p.x < r.x + r.width && p.
 export function placeWindow(saved, workAreas, primary, scale) {
   const size = windowSize(scale);
   if (saved) {
-    const middle = { x: saved.x + size.width / 2, y: saved.y + size.height / 2 };
-    if (workAreas.some((r) => contains(r, middle))) return { x: saved.x, y: saved.y, ...size };
+    const candidate = { x: saved.x, y: saved.y, ...size };
+    if (workAreas.some((r) => isVisibleOn(candidate, r))) return candidate;
   }
   return {
     x: primary.x + primary.width - size.width - BASE.margin,

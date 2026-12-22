@@ -139,6 +139,73 @@ test('scaling keeps the bottom-right corner fixed at an odd window position', as
   }
 });
 
+test('scaling above 2x works via tray presets and the mouse wheel up to 4x', async () => {
+  const home = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-e2e-')));
+  writeFileSync(path.join(home, 'state.json'), JSON.stringify({ scale: 2.5 }));
+  const { app, page } = await launch({ ECHAN_HOME: home });
+  try {
+    // A saved >2x scale restores at full size even when taller than the display work area.
+    const initialBounds = await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0].getBounds()
+    );
+    expect(initialBounds).toMatchObject({ width: 1200, height: 1900 });
+
+    const labels = await app.evaluate(() => {
+      const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+      const size = items.find((item) => item.label === 'Size');
+      return /** @type {{ label: string, checked: boolean }[]} */ (
+        size?.submenu?.map((/** @type {any} */ item) => ({
+          label: item.label,
+          checked: item.checked,
+        })) ?? []
+      );
+    });
+    expect(labels.map((item) => item.label)).toContain('250%');
+    expect(labels.map((item) => item.label)).toContain('400%');
+    expect(labels.find((item) => item.label === '250%')?.checked).toBe(true);
+
+    // Wheel up from 2.5x moves to 2.6x (1248x1976) without snapping back to 2x or skipping steps.
+    await page.evaluate(() => /** @type {any} */ (window).echanHost.scale(1));
+    await expect
+      .poll(async () =>
+        app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds())
+      )
+      .toMatchObject({ width: 1248, height: 1976 });
+
+    // Selecting 400% from the tray sets the 4x window size and clamps further wheel-up.
+    await app.evaluate(() => {
+      const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+      const size = items.find((item) => item.label === 'Size');
+      size.submenu.find((/** @type {any} */ item) => item.label === '400%').click();
+    });
+    await expect
+      .poll(async () =>
+        app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds())
+      )
+      .toMatchObject({ width: 1920, height: 3040 });
+
+    const buildsBefore = await app.evaluate(() =>
+      /** @type {any} */ (globalThis).__echanTrayBuilds()
+    );
+    await page.evaluate(() => /** @type {any} */ (window).echanHost.scale(1));
+    await expect
+      .poll(() => app.evaluate(() => /** @type {any} */ (globalThis).__echanTrayBuilds()))
+      .toBeGreaterThan(buildsBefore);
+    const afterClamp = await app.evaluate(({ BrowserWindow }) => {
+      const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+      const size = items.find((item) => item.label === 'Size');
+      return {
+        bounds: BrowserWindow.getAllWindows()[0].getBounds(),
+        checked400: size.submenu.find((/** @type {any} */ item) => item.label === '400%')?.checked,
+      };
+    });
+    expect(afterClamp.checked400).toBe(true);
+    expect(afterClamp.bounds).toMatchObject({ width: 1920, height: 3040 });
+  } finally {
+    await app.close();
+  }
+});
+
 test('exits with an error when the control server cannot start', async () => {
   // Named pipes have no path length limit, so this way of failing exists only on Unix.
   test.skip(process.platform === 'win32', 'Unix socket path limit only');

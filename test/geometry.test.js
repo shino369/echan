@@ -13,11 +13,14 @@ import {
 const primary = { x: 0, y: 25, width: 1512, height: 957 };
 
 describe('windowSize and clampScale', () => {
-  it('scales the base window and keeps the scale in 0.5..2 steps of 0.1', () => {
+  it('scales the base window and keeps the scale in 0.5..4 steps of 0.1', () => {
     expect(windowSize(1)).toEqual({ width: BASE.width, height: BASE.height });
     expect(windowSize(0.5)).toEqual({ width: 240, height: 380 });
+    expect(windowSize(4)).toEqual({ width: 1920, height: 3040 });
     expect(clampScale(0.3)).toBe(0.5);
-    expect(clampScale(2.5)).toBe(2);
+    expect(clampScale(2.5)).toBe(2.5);
+    expect(clampScale(4)).toBe(4);
+    expect(clampScale(4.5)).toBe(4);
     expect(clampScale(1.04)).toBe(1);
     expect(clampScale(Number.NaN)).toBe(1);
   });
@@ -40,8 +43,30 @@ describe('placeWindow', () => {
     });
   });
 
+  it('restores a saved 4x position on a display shorter or narrower than the window', () => {
+    const hd = { x: -1920, y: 0, width: 1920, height: 1040 };
+    const vertical = { x: -1440, y: 118, width: 1440, height: 2512 };
+    // Bottom-anchored at 4x on 1080p: midpoint y = -480 is above workArea.y = 0, yet the window
+    // fills the display vertically.
+    expect(placeWindow({ x: -1920, y: -2000 }, [primary, hd], primary, 4)).toEqual({
+      x: -1920,
+      y: -2000,
+      width: 1920,
+      height: 3040,
+    });
+    // Full-screen on a 1440x2512 portrait display: window is wider and taller than workArea.
+    expect(placeWindow({ x: -1920, y: -410 }, [primary, vertical], primary, 4)).toEqual({
+      x: -1920,
+      y: -410,
+      width: 1920,
+      height: 3040,
+    });
+  });
+
   it('resets a position that left every display', () => {
     expect(placeWindow({ x: 5000, y: 100 }, [primary], primary, 1).x).toBe(1512 - BASE.width - 16);
+    // Barely grazing the right edge (< half the window visible) also resets.
+    expect(placeWindow({ x: 1480, y: 100 }, [primary], primary, 1).x).toBe(1512 - BASE.width - 16);
   });
 });
 
