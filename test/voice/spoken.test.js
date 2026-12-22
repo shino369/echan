@@ -335,6 +335,18 @@ describe('spokenParts', () => {
       `${'い'.repeat(15)}、`,
     ]);
 
+    const dated = '次の更新日は、2026-12-22。次の文だよ。';
+    const withDate = spokenParts(
+      dated,
+      {
+        ...config,
+        chunkChars: 12,
+        spoken: { ...spoken, minChars: 20, maxChars: 30 },
+      },
+      { harness: 'claude', run, env: {} }
+    );
+    expect((await withDate[0]).requests).toEqual(['次の更新日は、', '2026-12-22。']);
+
     const mixedFirst = `${'あ'.repeat(10)}、${'A'.repeat(19)}、${'い'.repeat(5)}。それでも後ろに潜る原因は、タスクバー操作などで起きるの。`;
     const noBleed = spokenParts(
       mixedFirst,
@@ -345,7 +357,7 @@ describe('spokenParts', () => {
       },
       { harness: 'claude', run, env: {} }
     );
-    expect((await noBleed[0]).requests).toEqual([`${'あ'.repeat(10)}、`, `${'い'.repeat(5)}。`]);
+    expect((await noBleed[0]).requests).toEqual([`${'あ'.repeat(10)}、`, `${'A'.repeat(19)}、`]);
   });
 
   test('should fall back when the writer answers no usable line', async () => {

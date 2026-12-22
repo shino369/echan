@@ -9,7 +9,7 @@
 import { SUMMARY_MODELS, validSummaryModel } from '../shared/summary.js';
 import os from 'node:os';
 import { redactSecrets } from '../agents/redact.js';
-import { hasJapanese, splitRequests, toSpeech } from './speech.js';
+import { splitRequests, toSpeech } from './speech.js';
 import { runWriter } from './writer.js';
 import { runDsh } from './dsh.js';
 import {
@@ -206,14 +206,12 @@ function firstSentences(text, max, hard, chunkChars) {
     total += sentence.length;
   }
   if (chosen.length > 0) {
-    return chosen.flatMap((sentence) =>
-      splitRequests(sentence, chunkChars, false).filter(hasJapanese)
-    );
+    return chosen.flatMap((sentence) => splitRequests(sentence, chunkChars, false));
   }
   if (sentences.length === 0) return [];
   /** @type {string[]} */
   const out = [];
-  for (const request of splitRequests(sentences[0], chunkChars, false).filter(hasJapanese)) {
+  for (const request of splitRequests(sentences[0], chunkChars, false)) {
     if (total + request.length > hard) break;
     out.push(request);
     total += request.length;
