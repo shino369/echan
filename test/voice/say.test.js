@@ -67,7 +67,7 @@ describe('loadConfig', () => {
     expect(config.asr).toBe('qwen3-asr-0.6b');
     expect(config.asrTimeoutMs).toBe(3000);
     expect(config.asrMinCoverage).toBe(0.65);
-    expect(config.tagger.agy.model).toBe('gemini-4-helium-low');
+    expect(config.tagger.agy.model).toBe('gemini-helium-low');
   });
 
   test('should merge spoken settings over their defaults', () => {

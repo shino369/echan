@@ -183,7 +183,7 @@ describe('spokenPrompt', () => {
     });
     expect((await agyPart).requests).toEqual(['プラグインのファイルを直すね。']);
     expect(/** @type {any} */ (runAgy).mock.calls[0][0]).toBe('agy');
-    expect(/** @type {any} */ (runAgy).mock.calls[0][1]).toContain('gemini-4-helium-low');
+    expect(/** @type {any} */ (runAgy).mock.calls[0][1]).toContain('gemini-helium-low');
   });
 });
 
