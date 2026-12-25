@@ -3,7 +3,7 @@
  *
  * Taggers, in the user's order of preference: "jev" (TypeSafe Jev, needs a key;
  * without one the agent is used), "agent" (the harness's own low-tier model,
- * headless), "agy" (Antigravity CLI stream-json, e.g. gemini-4-helium-low),
+ * headless), "agy" (Antigravity CLI stream-json, e.g. gemini-helium-low),
  * "local" (an OpenAI-compatible server such as llama-server), and "rules"
  * (keyword rules, also the fallback for every failure). A tagger only selects
  * from `style.tags`, so a reply cannot make it emit anything else.

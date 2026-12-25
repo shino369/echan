@@ -624,7 +624,7 @@ describe('statusLines', () => {
       key: null,
       voiceFile: true,
     }).join('\n');
-    expect(lines).toMatch(/tagger: agy \(gemini-4-helium-low\)/);
+    expect(lines).toMatch(/tagger: agy \(gemini-helium-low\)/);
   });
 
   test('should show the agent fallback without a key', () => {
