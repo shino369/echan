@@ -39,14 +39,17 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  * @typedef {{
  *   getPolicy: () => CompanionPolicy,
  *   isConnected?: () => boolean,
+ *   refreshPolicy?: () => Promise<boolean>,
  *   makeRemoteSink: (meta: {
  *     sessionId: string,
+ *     sessionKey?: string | null,
  *     routeGen: number,
  *     captions: boolean,
  *     onDrop: (reason: Error) => void,
  *   }) => import('./sinks.js').Sink,
  *   sendState?: (event: {
  *     sessionId: string,
+ *     sessionKey?: string | null,
  *     harness: string,
  *     label: string,
  *     routeGen: number,
@@ -55,6 +58,7 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  *   }) => void | Promise<void>,
  *   sendCaption?: (event: {
  *     sessionId: string,
+ *     sessionKey?: string | null,
  *     routeGen: number,
  *     lines: Array<{ text: string | null, tag: string | null }>,
  *     reason: 'voice-off' | 'engine-down' | 'tts-failed' | 'approval-fallback',
@@ -73,6 +77,7 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  *   app: Pick<ReturnType<typeof import('./app.js').appClient>, 'ensure' | 'send'>,
  *   bubble?: typeof bubbleLines,
  *   companion?: CompanionBridge,
+ *   companionPollMs?: number,
  *   log: (line: string) => void,
  *   onIdleExit: () => void,
  *   idleMs?: number,
@@ -206,6 +211,17 @@ export function createDaemon(deps) {
     lastRouteSig = routeSig;
   }
 
+  /** Refreshes policy from the companion bridge/store when supported, then syncs state. */
+  async function refreshCompanion() {
+    if (!deps.companion?.refreshPolicy) return;
+    try {
+      await deps.companion.refreshPolicy();
+    } catch {
+      // keep fail-closed policy state
+    }
+    syncCompanionPolicy();
+  }
+
   /** @param {DaemonEvent} input */
   function evaluate(input) {
     syncCompanionPolicy();
@@ -224,6 +240,7 @@ export function createDaemon(deps) {
     Promise.resolve(
       deps.companion.sendState({
         sessionId: entry.id,
+        sessionKey: entry.key,
         harness: entry.harness,
         label: entry.label,
         routeGen: decision.routeGen,
@@ -248,6 +265,7 @@ export function createDaemon(deps) {
     Promise.resolve(
       deps.companion.sendCaption({
         sessionId: entry.id,
+        sessionKey: entry.key,
         routeGen: decision.routeGen,
         lines: lines.map((l) => ({ text: captionsOn ? l.text : null, tag: l.tag })),
         reason,
@@ -281,6 +299,7 @@ export function createDaemon(deps) {
     try {
       remote = deps.companion.makeRemoteSink({
         sessionId: entry.id,
+        sessionKey: entry.key,
         routeGen: decision.routeGen,
         captions: getPolicy().captions,
         onDrop: (reason) => {
@@ -567,6 +586,7 @@ export function createDaemon(deps) {
   async function handle(input) {
     const switches = deps.loadSwitches();
     if (switches.control || (!switches.voice && !switches.avatar)) return;
+    await refreshCompanion();
     const { policy, entry, decision } = evaluate(input);
     const activeDecision = deps.companion ? decision : undefined;
     if (policy.enabled) {
@@ -750,6 +770,14 @@ export function createDaemon(deps) {
   }
 
   armIdle();
+  /** @type {ReturnType<typeof setInterval> | undefined} */
+  let companionPollTimer;
+  if (deps.companion?.refreshPolicy) {
+    companionPollTimer = setInterval(() => {
+      if (runner.busy || getPolicy().enabled) void refreshCompanion();
+    }, deps.companionPollMs ?? 1500);
+    companionPollTimer.unref?.();
+  }
   return {
     /**
      * Queues one hook event and answers at once; events are handled in arrival order.
@@ -763,7 +791,7 @@ export function createDaemon(deps) {
         void releaseWriter(input.writerId);
         return { ok: true };
       }
-      if (getPolicy().enabled) {
+      if (!deps.companion?.refreshPolicy && getPolicy().enabled) {
         const switches = deps.loadSwitches();
         const { decision, entry } = evaluate(input);
         if (decision.action === 'drop') {
@@ -918,6 +946,7 @@ export function createDaemon(deps) {
     close() {
       sayGeneration++;
       clearTimeout(idleTimer);
+      clearInterval(companionPollTimer);
       for (const cancel of waiting) cancel();
       runner.cancel();
     },

@@ -293,8 +293,90 @@ describe('companion bridge end-to-end (2c)', () => {
     expect(msgs.some((m) => m.type === 'speech.caption')).toBe(true);
     expect(msgs.some((m) => m.type === 'speech.cancel')).toBe(true);
 
-    // Narrowing sharedSessions purges removed session inbox items
-    bridge.updatePolicy({ sharedSessions: ['s1'] });
+    // Narrowing sharedSessions purges removed session inbox items (matching mapped opaque s1, s9),
+    // sendSnapshot never leaks raw host selectedSession key, and subscribe supports sessionId (s10).
+    bridge.updatePolicy({
+      sharedSessions: ['agy:secret-uuid-1'],
+      selectedSession: 'agy:secret-uuid-1',
+    });
+    await ipc.sendState?.({
+      sessionId: 's1',
+      sessionKey: 'agy:secret-uuid-1',
+      harness: 'agy',
+      label: 'kyoten · agy',
+      routeGen: bridge.getPolicy().routeGen,
+      kind: 'stop',
+      at: Date.now(),
+    });
+    await ipc.sendCaption?.({
+      sessionId: 's1',
+      sessionKey: 'agy:secret-uuid-1',
+      routeGen: bridge.getPolicy().routeGen,
+      lines: [{ text: '秘密字幕だよ', tag: '[優しく]' }],
+      reason: 'voice-off',
+      at: Date.now(),
+    });
+    const prevSnapCount = msgs.filter((m) => m.type === 'snapshot').length;
+    ws.send(JSON.stringify({ v: 1, type: 'hello', codecs: ['pcm_s16le'] }));
+    for (
+      let i = 0;
+      i < 40 && msgs.filter((m) => m.type === 'snapshot').length <= prevSnapCount;
+      i++
+    ) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const latestSnap = msgs.filter((m) => m.type === 'snapshot').at(-1);
+    expect(latestSnap.selectedSession).toBe('s1');
+    expect(JSON.stringify(latestSnap)).not.toContain('agy:secret-uuid-1');
+
+    // subscribe accepts valid opaque sessionId and rejects unknown/unshared ones (s10).
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        type: 'subscribe',
+        selectionMode: 'single',
+        sessionId: 's1',
+        captions: false,
+        requestId: 'sub-ok',
+      })
+    );
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        type: 'subscribe',
+        selectionMode: 'single',
+        sessionId: 's99',
+        requestId: 'sub-bad',
+      })
+    );
+    ws.send(
+      JSON.stringify({
+        v: 1,
+        type: 'subscribe',
+        sessionId: null,
+        requestId: 'sub-null',
+      })
+    );
+    for (let i = 0; i < 40 && !msgs.some((m) => m.error === 'unknown or unshared session'); i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(msgs.some((m) => m.error === 'unknown or unshared session')).toBe(true);
+    // When captions=false, snapshot and inbox.page strip caption text (s11).
+    const capOffSnap = msgs.filter((m) => m.type === 'snapshot' && m.captions === false).at(-1);
+    expect(
+      capOffSnap?.inbox?.every((/** @type {any} */ it) =>
+        it.lines.every((/** @type {any} */ l) => l.text === null)
+      )
+    ).toBe(true);
+
+    // Narrowing sharedSessions away from agy:secret-uuid-1 purges mapped s1 from inbox, clears selectedSession, & blocks replay (s9).
+    bridge.updatePolicy({
+      sharedSessions: ['agy:secret-uuid-1', 'agy:other'],
+      selectedSession: 'agy:secret-uuid-1',
+    });
+    bridge.updatePolicy({ sharedSessions: ['agy:other'] });
+    expect(bridge.getPolicy().selectedSession).toBeNull();
+    expect(bridge.listInbox()).toEqual([]);
     bridge.updatePolicy({ sharedSessions: [] });
     expect(bridge.listInbox()).toEqual([]);
 
@@ -438,6 +520,11 @@ describe('companion bridge end-to-end (2c)', () => {
       // @ts-ignore undici headers
       headers: { authorization: `Bearer ${devToken}`, origin: bridge.url },
     });
+    /** @type {any[]} */
+    const slowMsgs = [];
+    ws.onmessage = (e) => {
+      if (typeof e.data === 'string') slowMsgs.push(JSON.parse(e.data));
+    };
     await new Promise((r) => (ws.onopen = r));
     const moved = bridge.setRoute('phone');
     expect(moved.ok).toBe(true);
@@ -458,6 +545,13 @@ describe('companion bridge end-to-end (2c)', () => {
     sink.play(Buffer.alloc(24_000), 24000);
     // Daemon sink finishes cleanly without blocking despite slow peer backpressure.
     await expect(sink.finish()).resolves.toBeUndefined();
+    for (let i = 0; i < 40 && !slowMsgs.some((m) => m.type === 'speech.cancel'); i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    // Slow consumer MUST receive speech.cancel despite backpressure (s7).
+    expect(slowMsgs.some((m) => m.type === 'speech.cancel' && m.reason === 'slow-consumer')).toBe(
+      true
+    );
     expect(bridge.listInbox()[0]?.status).toBe('partial');
 
     // Revoking an active live WS peer sends `revoked`, closes with 4001, and transitions phone -> hold.
@@ -652,5 +746,81 @@ describe('companion bridge end-to-end (2c)', () => {
     ).toBe(400);
     await new Promise((r) => setTimeout(r, 40));
     ws3.close(1000);
+
+    // setPublicOrigin updates expectedOrigin dynamically (s8) and aborted POST mid-body never crashes bridge (s15).
+    b3.setPublicOrigin('https://shino.tail.ts.net:8444');
+    expect(b3.url).toBe('https://shino.tail.ts.net:8444');
+    const net = await import('node:net');
+    await new Promise((resolve) => {
+      const s = net.connect(b3.port, '127.0.0.1', () => {
+        s.write(
+          `POST /api/pair/claim HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://shino.tail.ts.net:8444\r\nContent-Length: 500\r\n\r\n{"partial":`
+        );
+        setTimeout(() => {
+          s.destroy();
+          resolve(undefined);
+        }, 15);
+      });
+    });
+    expect((await fetch(`http://127.0.0.1:${b3.port}/`)).status).toBe(200);
+
+    // Pacing test (s7): a 32 KiB (4-chunk) stream uses default auto-pacing (paceMs: null) and delivers speech.end after all binary chunks.
+    const dir4 = fresh('bridge-pace-');
+    const tok4 = 'f'.repeat(64);
+    const env4 = { ...process.env, ECHAN_HOME: dir4 };
+    const b4 = await startCompanionBridge({
+      policyFile: companionPath({ env: env4 }),
+      devicesFile: companionDevicesPath({ env: env4 }),
+      ipcSocketPath: companionSocketPath({ env: env4, token: tok4 }),
+      ipcToken: tok4,
+      secureCookie: false,
+      log: vi.fn(),
+    });
+    closers.push(b4.close);
+    const { token: dt4 } = await pairDevice(b4.url, 'PacedPhone', b4);
+    const ws4 = new WebSocket(b4.url.replace(/^http/, 'ws') + '/ws', {
+      // @ts-ignore undici headers
+      headers: { authorization: `Bearer ${dt4}`, origin: b4.url },
+    });
+    ws4.binaryType = 'arraybuffer';
+    /** @type {string[]} */
+    const order = [];
+    ws4.onmessage = (e) => {
+      if (typeof e.data === 'string') order.push(JSON.parse(e.data).type);
+      else order.push('bin');
+    };
+    await new Promise((r) => (ws4.onopen = r));
+    const moved4 = b4.setRoute('phone');
+    const ipc4 = createCompanionIpcClient({
+      socketPath: companionSocketPath({ env: env4, token: tok4 }),
+      token: tok4,
+      initialPolicy: moved4.policy,
+      log: vi.fn(),
+    });
+    const sink4 = ipc4.makeRemoteSink({
+      sessionId: 's1',
+      routeGen: moved4.policy.routeGen,
+      captions: true,
+      onDrop: vi.fn(),
+    });
+    sink4.play(Buffer.alloc(32_768, 0x22), 24000);
+    await sink4.finish();
+    for (let i = 0; i < 60 && !order.includes('speech.end'); i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(order.filter((t) => t === 'bin')).toHaveLength(4);
+    expect(order.lastIndexOf('bin')).toBeLessThan(order.indexOf('speech.end'));
+    // Also exercise cancelling a live stream while paced chunks remain queued.
+    const sink5 = ipc4.makeRemoteSink({
+      sessionId: 's1',
+      routeGen: moved4.policy.routeGen,
+      captions: true,
+      onDrop: vi.fn(),
+    });
+    sink5.play(Buffer.alloc(49_152, 0x33), 24000);
+    await new Promise((r) => setTimeout(r, 15));
+    sink5.stop();
+    await sink5.finish();
+    ws4.close(1000);
   });
 });

@@ -35,7 +35,8 @@ import { loadConfig } from '../voice/config.js';
 import { speakJob } from '../voice/say.js';
 import { engineUp } from '../voice/voice.js';
 import { createDaemon, MAX_EVENT_BYTES, startDaemonServer } from './daemon.js';
-import { createStartupCompanion, loadCompanionPolicy } from './companion-store.js';
+import { DEFAULT_COMPANION_POLICY } from './companion.js';
+import { loadCompanionPolicy } from './companion-store.js';
 import { createCompanionIpcClient } from '../../companion/bridge/ipc.js';
 import { appClient, startApp } from './app.js';
 import { startEngineCli } from './engine.js';
@@ -159,17 +160,28 @@ async function main() {
   }
   const compFile = path.join(dir, 'companion.json');
   const compLoaded = loadCompanionPolicy(compFile, { phoneConnected: false });
-  let companion = createStartupCompanion(compFile, { log });
-  if (compLoaded.present && compLoaded.ok) {
-    const ipcClient = createCompanionIpcClient({
-      socketPath: companionSocketPath({ env: { ...process.env, ECHAN_HOME: dir }, token }),
-      token,
-      initialPolicy: compLoaded.policy,
-      log,
-    });
-    if (await ipcClient.refreshPolicy()) {
-      companion = ipcClient;
-      log(`companion: connected to bridge IPC (route=${ipcClient.getPolicy().route})`);
+  const initialPolicy = !compLoaded.present
+    ? DEFAULT_COMPANION_POLICY
+    : compLoaded.ok
+      ? compLoaded.policy
+      : {
+          ...DEFAULT_COMPANION_POLICY,
+          enabled: true,
+          route: /** @type {const} */ ('hold'),
+          desiredRoute: /** @type {const} */ ('phone'),
+        };
+  const companion = createCompanionIpcClient({
+    socketPath: companionSocketPath({ env: { ...process.env, ECHAN_HOME: dir }, token }),
+    token,
+    initialPolicy,
+    policyFile: compFile,
+    log,
+  });
+  if (compLoaded.present) {
+    if (await companion.refreshPolicy()) {
+      log(`companion: connected to bridge IPC (route=${companion.getPolicy().route})`);
+    } else if (!compLoaded.ok) {
+      log(`companion: ${compLoaded.error}; staying on hold until explicitly switched`);
     }
   }
   const daemon = createDaemon({

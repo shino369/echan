@@ -69,8 +69,8 @@ export function createInbox(options = {}) {
     while (items.length > 0 && totalBytes > maxBytes) dropOldest();
   }
 
-  /** @param {InboxEntry} e @returns {PublicInboxItem} */
-  function toPublic(e) {
+  /** @param {InboxEntry} e @param {{ includeText?: boolean }} [opts] @returns {PublicInboxItem} */
+  function toPublic(e, { includeText = true } = {}) {
     return {
       id: e.id,
       sessionId: e.sessionId,
@@ -79,7 +79,7 @@ export function createInbox(options = {}) {
       rate: e.rate,
       totalSamples: e.totalSamples,
       playable: e.status === 'complete' && e.pcm !== null,
-      lines: e.lines,
+      lines: includeText ? e.lines : e.lines.map((l) => ({ ...l, text: null })),
       played: e.played,
     };
   }
@@ -90,6 +90,8 @@ export function createInbox(options = {}) {
     },
     /**
      * Adds one completed, partial, or caption-only entry; returns null when retention is disabled.
+     * Non-playable entries (such as `partial` or oversize entries) never retain PCM buffers or
+     * consume the byte budget.
      * @param {{
      *   sessionId: string,
      *   status: InboxStatus,
@@ -104,18 +106,22 @@ export function createInbox(options = {}) {
       if (!enabled) return null;
       prune();
       const rawBytes = input.pcm ? input.pcm.length : 0;
-      const oversize = rawBytes > maxBytes;
+      const keepPcm = input.status === 'complete' && input.pcm !== null && rawBytes <= maxBytes;
+      const status =
+        input.status === 'complete' && input.pcm !== null && rawBytes > maxBytes
+          ? 'partial'
+          : input.status;
       /** @type {InboxEntry} */
       const entry = {
         id: `item-${++seq}`,
         sessionId: input.sessionId,
         createdAt: now(),
-        status: oversize ? 'partial' : input.status,
+        status,
         rate: input.rate,
         lines: input.lines,
-        pcm: oversize ? null : input.pcm,
-        totalSamples: oversize ? 0 : input.totalSamples,
-        bytes: oversize ? 0 : rawBytes,
+        pcm: keepPcm ? input.pcm : null,
+        totalSamples: keepPcm ? input.totalSamples : 0,
+        bytes: keepPcm ? rawBytes : 0,
         played: false,
       };
       items.push(entry);
@@ -125,15 +131,21 @@ export function createInbox(options = {}) {
     },
     /**
      * Returns newest-first sanitized inbox items (no raw PCM buffers).
-     * @param {{ sessionId?: string | null }} [filter]
+     * @param {{ sessionId?: string | null, allowedSessions?: string[] | null, includeText?: boolean }} [filter]
      * @returns {PublicInboxItem[]}
      */
     list(filter = {}) {
       prune();
-      const filtered = filter.sessionId
-        ? items.filter((e) => e.sessionId === filter.sessionId)
-        : items;
-      return filtered.map(toPublic).reverse();
+      let filtered = items;
+      if (filter.allowedSessions) {
+        const allow = new Set(filter.allowedSessions);
+        filtered = filtered.filter((e) => allow.has(e.sessionId));
+      }
+      if (filter.sessionId) {
+        filtered = filtered.filter((e) => e.sessionId === filter.sessionId);
+      }
+      const includeText = filter.includeText !== false;
+      return filtered.map((e) => toPublic(e, { includeText })).reverse();
     },
     /**
      * Fetches one entry for manual replay, checking expiry, session scope, and completeness.

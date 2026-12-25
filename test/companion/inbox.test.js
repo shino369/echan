@@ -105,11 +105,37 @@ describe('companion in-memory inbox ring buffer (2c)', () => {
       sessionId: 's1',
       status: 'complete',
       rate: 24000,
-      lines: [],
+      lines: [{ offset: 0, text: '字幕テスト' }],
       pcm: Buffer.alloc(20),
       totalSamples: 10,
     });
     expect(big).toMatchObject({ status: 'partial', playable: false });
+    // Non-playable partial entries never retain PCM or evict complete entries (r1-13).
+    const cap = createInbox({ maxBytes: 50 });
+    const good = cap.add({
+      sessionId: 's1',
+      status: 'complete',
+      rate: 24000,
+      lines: [{ offset: 0, text: '秘密の字幕' }],
+      pcm: Buffer.alloc(40),
+      totalSamples: 20,
+    });
+    const part = cap.add({
+      sessionId: 's1',
+      status: 'partial',
+      rate: 24000,
+      lines: [],
+      pcm: Buffer.alloc(40),
+      totalSamples: 20,
+    });
+    expect(part).toMatchObject({ status: 'partial', playable: false, totalSamples: 0 });
+    expect(cap.getForReplay(/** @type {string} */ (good?.id)).ok).toBe(true);
+    // includeText: false strips caption text; allowedSessions filters list (s11/s9).
+    expect(
+      cap.list({ includeText: false }).find((i) => i.id === good?.id)?.lines[0]?.text
+    ).toBeNull();
+    expect(cap.list({ allowedSessions: ['s2'] })).toEqual([]);
+
     tiny.clear();
     expect(tiny.list()).toEqual([]);
   });

@@ -66,7 +66,18 @@ async function main() {
       process.exit(1);
     }
     mountedServe = true;
-    log(`companion serve mounted on :${httpsPort} -> 127.0.0.1:${bridge.port}`);
+    const derivedOrigin = values['public-origin'] ?? mounted.origin;
+    if (!derivedOrigin) {
+      log(
+        'companion serve mount succeeded, but public HTTPS origin could not be detected; pass --public-origin'
+      );
+      unmountServePort({ httpsPort });
+      mountedServe = false;
+      await bridge.close();
+      process.exit(1);
+    }
+    bridge.setPublicOrigin(derivedOrigin);
+    log(`companion serve mounted on :${httpsPort} -> 127.0.0.1:${bridge.port} (${derivedOrigin})`);
   }
 
   process.once('SIGTERM', () => void shutdown());

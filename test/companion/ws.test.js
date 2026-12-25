@@ -212,6 +212,20 @@ describe('zero-dep RFC 6455 WebSocket server (2a)', () => {
       headFrame
     );
     expect(peer).not.toBeNull();
+    /** @type {Array<{ data: string | Buffer, isBinary: boolean }>} */
+    const pipelined = [];
+    peer?.onMessage((data, isBinary) => pipelined.push({ data, isBinary }));
+    // Pipelined head frames drain in a microtask AFTER onMessage is attached (r1-11).
+    await new Promise((r) => queueMicrotask(() => r(undefined)));
+    expect(pipelined).toHaveLength(1);
+    expect(pipelined[0].isBinary).toBe(true);
+    expect(/** @type {Buffer} */ (pipelined[0].data).equals(Buffer.from([1, 2, 3, 4]))).toBe(true);
+
+    // Critical control messages with bypassBackpressure succeed even when socket buffer is full (s7).
+    fakeSock.writableLength = 1024 * 1024;
+    expect(peer?.sendJson({ type: 'normal' })).toBe(false);
+    expect(peer?.sendJson({ type: 'speech.cancel' }, { bypassBackpressure: true })).toBe(true);
+
     let seenErr = '';
     peer?.onError((e) => (seenErr = e.message));
     fakeSock.emit('error', new Error('ECONNRESET'));

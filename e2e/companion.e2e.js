@@ -46,14 +46,8 @@ test('Companion Web/PWA pairs, streams PCM with safe captions, rotates, replays 
     await page.locator('#pair-submit').click();
     await expect(page.locator('#confirm-code')).toHaveText(pairing.confirmCode);
 
-    // PC approves the pending claim -> browser exchanges one-time token for HttpOnly cookie and connects WSS.
-    const status = bridge.listDevices();
-    expect(status).toHaveLength(0);
-    // Find pending claim via admin approve through bridge API:
-    const pendingClaim = await page.evaluate(() => true);
-    expect(pendingClaim).toBe(true);
-
-    // Approve via IPC admin endpoint (matches real PC CLI flow).
+    // PC approves the pending claim via IPC admin endpoint (matches real PC CLI flow).
+    expect(bridge.listDevices()).toHaveLength(0);
     const { request } = await import('../src/shared/client.js');
     const approveRes = await request({
       socketPath: companionSocketPath({ env, token }),
@@ -68,7 +62,7 @@ test('Companion Web/PWA pairs, streams PCM with safe captions, rotates, replays 
     await expect(page.locator('#companion')).toBeVisible({ timeout: 5000 });
     await expect(page.locator('#host-status')).toHaveText('接続中', { timeout: 5000 });
 
-    // 2. Switch to Phone route and stream a live speech reply with an XSS-like string (T10 safe text only).
+    // 2. Switch to Phone route and stream a live speech reply with an XSS-like string and unknown cue (T10 / s12).
     const moved = bridge.setRoute('phone');
     expect(moved.ok).toBe(true);
     await expect(page.locator('#route-pill')).toHaveText('PHONE');
@@ -86,14 +80,41 @@ test('Companion Web/PWA pairs, streams PCM with safe captions, rotates, replays 
       onDrop: () => {},
     });
     const xssLine = '<img src=x onerror=alert(1)>テスト完了だよ';
-    sink.line?.(`[優しく]${xssLine}`);
-    sink.play(tonePcm(0.6), 24000);
+    sink.line?.(`[優しく]${xssLine}`, 'unknown_future_cue');
+    sink.play(tonePcm(1.2), 24000);
     await sink.finish();
 
-    // Unlock audio if suspended and check safe text rendering + rotation (T07).
+    // Unlock audio if suspended, verify clean tag-stripped caption, and test Pause -> Resume -> Stop (T07 / s12 / s14).
     if (await page.locator('#unlock-btn').isVisible()) {
       await page.locator('#unlock-btn').click();
     }
+    await expect(page.locator('#caption')).toContainText('テスト完了だよ', { timeout: 5000 });
+    await expect(page.locator('#caption')).not.toContainText('[優しく]');
+    expect(await page.locator('#caption img').count()).toBe(0);
+
+    await expect(page.locator('#pause-btn')).toBeEnabled();
+    await page.locator('#pause-btn').click();
+    await expect(page.locator('#pause-btn')).toHaveText('再開');
+    await page.locator('#stop-btn').click();
+    await expect(page.locator('#pause-btn')).toBeDisabled();
+    await expect(page.locator('#stage')).toHaveAttribute('data-open', '0.000');
+
+    // A subsequent live stream after Pause + Stop must NOT stall on suspended AudioContext (s14).
+    const sink2 = ipc.makeRemoteSink({
+      sessionId: 's1',
+      routeGen: moved.policy.routeGen,
+      captions: true,
+      onDrop: () => {},
+    });
+    sink2.line?.('[明るく]2本目もすぐ再生できるよ');
+    sink2.play(tonePcm(0.8), 24000);
+    await sink2.finish();
+    await expect(page.locator('#caption')).toContainText('2本目もすぐ再生できるよ', {
+      timeout: 5000,
+    });
+    await expect(page.locator('#unlock-btn')).toBeHidden();
+
+    // Rotation check (T07).
     await page.setViewportSize({ width: 844, height: 390 });
     await expect(page.locator('#inbox-btn')).toBeInViewport();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -106,10 +127,12 @@ test('Companion Web/PWA pairs, streams PCM with safe captions, rotates, replays 
     await page.locator('#inbox-list button').first().click();
     await expect(page.locator('#drawer')).toBeHidden();
 
-    // 4. Revoke device from PC -> browser immediately returns to pairing gate (T06).
+    // 4. Revoke device from PC -> browser immediately returns to pairing gate with form re-enabled for same-tab re-pair (T06 / s13).
     expect(bridge.revokeDevice(deviceId)).toBe(true);
     await expect(page.locator('#pairing')).toBeVisible({ timeout: 5000 });
     await expect(page.locator('#pair-msg')).toContainText('解除');
+    await expect(page.locator('#pair-submit')).toBeEnabled();
+    await expect(page.locator('#pair-confirm')).toBeHidden();
   } finally {
     await bridge.close();
   }

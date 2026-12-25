@@ -74,7 +74,15 @@ let speech = null;
 // Streaming Web Audio playback state
 let audioCtx = null;
 let gainNode = null;
+let audioUnlocked = false;
 let activeStream = null; // { streamId, generation, routeGen, rate, itemId, clock, schedule, lip, pcmParts, totalSamples, sources, paused, ended, lastTime, raf, window }
+
+function stripSpeechTags(raw) {
+  return String(raw ?? '')
+    .replace(/\[[^\]\n]*\]/g, '')
+    .replace(/<\/?[a-zA-Z0-9_-]+>/g, '')
+    .trim();
+}
 
 function nextReqId() {
   return `web-${++reqSeq}`;
@@ -108,7 +116,10 @@ function ensureAudioContext() {
     gainNode.gain.value = muted ? 0 : 1;
     gainNode.connect(audioCtx.destination);
   }
-  if (audioCtx.state === 'suspended') {
+  if (audioCtx.state === 'running') {
+    audioUnlocked = true;
+    unlockBtn.hidden = true;
+  } else if (!audioUnlocked) {
     unlockBtn.hidden = false;
   }
   return audioCtx;
@@ -136,13 +147,16 @@ function stopPlayback({ sendStop = false } = {}) {
   pauseBtn.textContent = '一時停止';
   stopBtn.disabled = true;
   cueEl.textContent = '待機中';
+  if (audioCtx && audioUnlocked && audioCtx.state === 'suspended') {
+    void audioCtx.resume().catch(() => {});
+  }
 }
 
 function startStream(meta) {
   stopPlayback();
   const ctx = ensureAudioContext();
   const rate = Number(meta.rate) || 24000;
-  activeStream = {
+  const st = {
     streamId: meta.streamId,
     generation: meta.generation,
     routeGen: meta.routeGen,
@@ -160,11 +174,27 @@ function startStream(meta) {
     raf: 0,
     window: new Float32Array(2048),
   };
-  activeStream.schedule.start(meta.generation);
+  activeStream = st;
+  st.schedule.start(meta.generation);
   pauseBtn.disabled = false;
-  pauseBtn.textContent = activeStream.paused ? '再開' : '一時停止';
+  pauseBtn.textContent = st.paused ? '再開' : '一時停止';
   stopBtn.disabled = false;
-  if (!activeStream.paused) tickPlayback(activeStream);
+  if (st.paused && audioUnlocked) {
+    void ctx
+      .resume()
+      .then(() => {
+        if (activeStream !== st || !st.paused) return;
+        st.paused = false;
+        unlockBtn.hidden = true;
+        pauseBtn.textContent = '一時停止';
+        tickPlayback(st);
+      })
+      .catch(() => {
+        unlockBtn.hidden = false;
+      });
+  } else if (!st.paused) {
+    tickPlayback(st);
+  }
 }
 
 function sampleSlice(st, endSample) {
@@ -362,6 +392,8 @@ function renderInbox(items) {
       btn.textContent = '▶ 再生';
       btn.onclick = () => {
         ensureAudioContext();
+        audioUnlocked = true;
+        unlockBtn.hidden = true;
         void audioCtx?.resume();
         drawer.hidden = true;
         sendControl({ type: 'replay', itemId: item.id, requestId: nextReqId() });
@@ -398,22 +430,33 @@ function handleServerMessage(msg) {
       break;
     case 'speech.line':
       if (activeStream && activeStream.streamId === msg.streamId) {
+        const set = avatar?.mixer?.set ?? { tags: {}, cues: {} };
+        const safeCue =
+          msg.cue === null || (typeof msg.cue === 'string' && Object.hasOwn(set.cues, msg.cue))
+            ? msg.cue
+            : undefined;
         try {
-          const set = avatar?.mixer?.set ?? { tags: {}, cues: {} };
           const chunk = parseChunk(
             {
               generation: msg.generation,
               offset: msg.offset,
               text: msg.text ?? '',
               ...(msg.tag ? { tag: msg.tag } : {}),
-              ...(msg.cue !== undefined ? { cue: msg.cue } : {}),
+              ...(safeCue !== undefined ? { cue: safeCue } : {}),
             },
             set
           );
           activeStream.schedule.add(chunk);
         } catch {
-          // Unknown cue or malformed line falls back to safe caption text only (T10).
-          if (typeof msg.text === 'string' && msg.text) captionEl.textContent = msg.text;
+          // Malformed markup falls back to tag-stripped caption scheduled at msg.offset (T10).
+          const cleanText = stripSpeechTags(msg.text);
+          if (cleanText) {
+            const fallback = parseChunk(
+              { generation: msg.generation, offset: Number(msg.offset) || 0, text: cleanText },
+              { tags: {}, cues: {} }
+            );
+            activeStream.schedule.add(fallback);
+          }
         }
       }
       break;
@@ -480,20 +523,31 @@ function connectWs() {
   };
 }
 
+let pollTimer = null;
+
 function showPairing(message) {
+  clearInterval(pollTimer);
+  pollTimer = null;
+  pairSubmit.disabled = false;
+  pairConfirm.hidden = true;
+  confirmCodeEl.textContent = '---';
+  pairCodeInput.value = '';
   companionScreen.hidden = true;
   pairingScreen.hidden = false;
   if (message) pairMsg.textContent = message;
 }
 
 function showCompanion() {
+  clearInterval(pollTimer);
+  pollTimer = null;
+  pairSubmit.disabled = false;
+  pairConfirm.hidden = true;
   pairingScreen.hidden = true;
   companionScreen.hidden = false;
   connectWs();
 }
 
 // Pairing flow
-let pollTimer = null;
 pairSubmit.onclick = async () => {
   const code = pairCodeInput.value.trim();
   const deviceName = deviceNameInput.value.trim() || 'Pixel 8a';
@@ -537,6 +591,7 @@ pairSubmit.onclick = async () => {
 unlockBtn.onclick = async () => {
   ensureAudioContext();
   await audioCtx.resume();
+  audioUnlocked = true;
   unlockBtn.hidden = true;
   if (activeStream && activeStream.paused) {
     activeStream.paused = false;
@@ -556,6 +611,8 @@ pauseBtn.onclick = async () => {
     pauseBtn.textContent = '再開';
   } else {
     await audioCtx.resume();
+    audioUnlocked = true;
+    unlockBtn.hidden = true;
     pauseBtn.textContent = '一時停止';
     tickPlayback(activeStream);
   }
@@ -566,6 +623,8 @@ stopBtn.onclick = () => stopPlayback({ sendStop: true });
 replayBtn.onclick = () => {
   if (!lastItemId) return;
   ensureAudioContext();
+  audioUnlocked = true;
+  unlockBtn.hidden = true;
   void audioCtx?.resume();
   sendControl({ type: 'replay', itemId: lastItemId, requestId: nextReqId() });
 };
@@ -628,6 +687,9 @@ document.addEventListener('visibilitychange', () => {
     player?.stop();
   } else {
     if (player && !player.animation) player.start();
+    if (!activeStream && audioUnlocked && audioCtx?.state === 'suspended') {
+      void audioCtx.resume().catch(() => {});
+    }
     if (!revoked && (!ws || ws.readyState > 1)) connectWs();
   }
 });

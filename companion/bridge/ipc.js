@@ -1,11 +1,13 @@
 // User-only local IPC between the echan daemon (producer) and the companion bridge (owner of
 // WSS connections and short-term inbox). Protected by the per-user auth token over a private
 // Unix socket / Windows named pipe.
+import fs from 'node:fs';
 import http from 'node:http';
 import { request as clientRequest } from '../../src/shared/client.js';
 import { listenPrivate } from '../../src/shared/listen.js';
 import { validAuthToken } from '../../src/shared/paths.js';
-import { normalizeCompanionPolicy } from '../../src/daemon/companion.js';
+import { DEFAULT_COMPANION_POLICY, normalizeCompanionPolicy } from '../../src/daemon/companion.js';
+import { loadCompanionPolicy } from '../../src/daemon/companion-store.js';
 import { remoteSink } from '../../src/daemon/sinks.js';
 
 const MAX_IPC_JSON_BYTES = 256 * 1024;
@@ -139,10 +141,13 @@ export async function startCompanionIpcServer({ socketPath, token, handlers }) {
 /**
  * Daemon-side adapter implementing P1's `CompanionBridge` over the user-only IPC socket.
  * Fails closed to `hold` if the bridge disappears while `route === 'phone'`.
+ * When `policyFile` is provided, also tracks offline CLI policy updates and newly created
+ * `companion.json` files without requiring a daemon restart.
  * @param {{
  *   socketPath: string,
  *   token: string,
  *   initialPolicy: import('../../src/daemon/companion.js').CompanionPolicy,
+ *   policyFile?: string,
  *   log: (line: string) => void,
  *   request?: typeof clientRequest,
  * }} opts
@@ -151,6 +156,7 @@ export function createCompanionIpcClient({
   socketPath,
   token,
   initialPolicy,
+  policyFile,
   log,
   request = clientRequest,
 }) {
@@ -169,6 +175,11 @@ export function createCompanionIpcClient({
     getPolicy: () => policy,
     isConnected: () => connected,
     async refreshPolicy() {
+      // Zero-overhead fast path when companion.json does not exist and companion is disabled.
+      if (policyFile && !policy.enabled && !fs.existsSync(policyFile)) {
+        connected = false;
+        return false;
+      }
       try {
         const res = await request({
           socketPath,
@@ -183,10 +194,24 @@ export function createCompanionIpcClient({
           return true;
         }
       } catch {
-        // Bridge unreachable: fail closed if off PC.
+        // Bridge unreachable: fall back to persisted policyFile (fail-closed if off PC or corrupt).
       }
       connected = false;
-      if (policy.enabled && policy.route === 'phone') {
+      if (policyFile) {
+        const loaded = loadCompanionPolicy(policyFile, { phoneConnected: false });
+        if (!loaded.present) {
+          policy = DEFAULT_COMPANION_POLICY;
+        } else if (!loaded.ok) {
+          policy = normalizeCompanionPolicy({
+            ...policy,
+            enabled: true,
+            route: 'hold',
+            desiredRoute: 'phone',
+          });
+        } else {
+          policy = loaded.policy;
+        }
+      } else if (policy.enabled && policy.route === 'phone') {
         policy = { ...policy, route: 'hold', desiredRoute: 'phone' };
       }
       return false;
@@ -201,8 +226,8 @@ export function createCompanionIpcClient({
       connected = false;
       void postJson('/v1/hold', { reason, routeGen }).catch(() => {});
     },
-    /** @param {{ sessionId: string, routeGen: number, captions: boolean, onDrop: (err: Error) => void }} meta */
-    makeRemoteSink: ({ sessionId, routeGen, captions, onDrop }) =>
+    /** @param {{ sessionId: string, sessionKey?: string | null, routeGen: number, captions: boolean, onDrop: (err: Error) => void }} meta */
+    makeRemoteSink: ({ sessionId, sessionKey, routeGen, captions, onDrop }) =>
       remoteSink({
         sessionId,
         routeGen,
@@ -210,7 +235,8 @@ export function createCompanionIpcClient({
         log,
         onDrop,
         transport: {
-          begin: (m) => postJson('/v1/speech/begin', m),
+          begin: (m) =>
+            postJson('/v1/speech/begin', { ...m, ...(sessionKey ? { sessionKey } : {}) }),
           line: (m) => postJson('/v1/speech/line', m),
           audio: async (m) => {
             const q = new URLSearchParams({

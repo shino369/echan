@@ -10,8 +10,8 @@ const KEY_RE = /^[A-Za-z0-9+/]{22}==$/;
  * @typedef {{
  *   readyState: number,
  *   bufferedAmount: number,
- *   sendText: (text: string) => boolean,
- *   sendJson: (obj: unknown) => boolean,
+ *   sendText: (text: string, opts?: { bypassBackpressure?: boolean }) => boolean,
+ *   sendJson: (obj: unknown, opts?: { bypassBackpressure?: boolean }) => boolean,
  *   sendBinary: (buf: Buffer) => boolean,
  *   ping: (payload?: Buffer) => boolean,
  *   close: (code?: number, reason?: string) => void,
@@ -131,10 +131,10 @@ export function acceptWebSocket(
     finishClose(code, reason);
   }
 
-  /** @param {number} opcode @param {Buffer} payload */
-  function sendRaw(opcode, payload) {
+  /** @param {number} opcode @param {Buffer} payload @param {{ bypassBackpressure?: boolean }} [opts] */
+  function sendRaw(opcode, payload, { bypassBackpressure = false } = {}) {
     if (closed || socket.destroyed || !socket.writable) return false;
-    if (socket.writableLength > maxBufferedBytes) return false;
+    if (!bypassBackpressure && socket.writableLength > maxBufferedBytes) return false;
     try {
       socket.write(encodeFrame(opcode, payload));
       return true;
@@ -235,7 +235,11 @@ export function acceptWebSocket(
     finishClose(1006, err.message);
   });
   socket.on('close', () => finishClose(closeCode, closeReason));
-  if (buf.length) drain();
+  if (buf.length) {
+    queueMicrotask(() => {
+      if (!closed && buf.length) drain();
+    });
+  }
 
   return {
     get readyState() {
@@ -244,8 +248,8 @@ export function acceptWebSocket(
     get bufferedAmount() {
       return socket.writableLength;
     },
-    sendText: (text) => sendRaw(0x1, Buffer.from(text, 'utf8')),
-    sendJson: (obj) => sendRaw(0x1, Buffer.from(JSON.stringify(obj), 'utf8')),
+    sendText: (text, opts) => sendRaw(0x1, Buffer.from(text, 'utf8'), opts),
+    sendJson: (obj, opts) => sendRaw(0x1, Buffer.from(JSON.stringify(obj), 'utf8'), opts),
     sendBinary: (payload) => sendRaw(0x2, payload),
     ping: (payload = Buffer.alloc(0)) => sendRaw(0x9, payload),
     close,
