@@ -34,6 +34,7 @@ import { loadConfig } from '../voice/config.js';
 import { speakJob } from '../voice/say.js';
 import { engineUp } from '../voice/voice.js';
 import { createDaemon, MAX_EVENT_BYTES, startDaemonServer } from './daemon.js';
+import { createStartupCompanion } from './companion-store.js';
 import { appClient, startApp } from './app.js';
 import { startEngineCli } from './engine.js';
 import { appSink, playerSink } from './sinks.js';
@@ -154,6 +155,7 @@ async function main() {
       if (sent !== 'down') return;
     }
   }
+  const companion = createStartupCompanion(path.join(dir, 'companion.json'), { log });
   const daemon = createDaemon({
     loadSwitches: () => loadFlags(configFile),
     loadVoiceConfig: () => loadConfig(configFile, { voiceDir: VOICE_DIR }),
@@ -165,6 +167,7 @@ async function main() {
       return toApp ? appSink({ socketPath: appSock, token, log, fallback: player }) : player();
     },
     app: appClient({ socketPath: appSock, token, startApp: () => startApp(), log }),
+    companion,
     log,
     onIdleExit: () => {
       log('idle, exiting');

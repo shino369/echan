@@ -170,6 +170,8 @@ export const statePath = (ctx) => path.join(dataDir(ctx), 'state.json');
 export const userMotionsPath = (ctx) => path.join(dataDir(ctx), 'motions.user.json');
 /** The single user config file (`avatar`, `voice`, `bubble`, `progress`, and `tts`). @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const settingsPath = (ctx) => path.join(dataDir(ctx), 'config.json');
+/** Companion routing policy file (absent until Companion is enabled). @param {Parameters<typeof dataDir>[0]} [ctx] */
+export const companionPath = (ctx) => path.join(dataDir(ctx), 'companion.json');
 /** Where the clone lives, for hooks copied out of it (kyoten plugin). @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const installPath = (ctx) => path.join(dataDir(ctx), 'install.json');
 /** @param {Parameters<typeof dataDir>[0]} [ctx] */

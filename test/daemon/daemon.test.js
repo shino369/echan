@@ -1460,4 +1460,59 @@ describe('startDaemonServer', () => {
     await daemon.settled();
     daemon.close();
   });
+
+  it('lets session B approval interrupt session A reply when companion is disabled', async () => {
+    /** @type {(up: boolean) => void} */
+    let releaseEngine = () => {};
+    const starting = new Promise((r) => (releaseEngine = r));
+    let engineCalls = 0;
+    const { daemon, spoken } = setup({
+      engineUp: async () => ++engineCalls > 1,
+      startEngine: () => starting,
+    });
+    try {
+      daemon.event(stop('セッションAの返事だよ。', 'session-a'));
+      await new Promise((r) => setTimeout(r, 0));
+      daemon.event(approval({ tool_name: 'Bash' }, 'session-b'));
+      releaseEngine(true);
+      await flush(daemon);
+      expect(spoken).toEqual(['おじさん、コマンドの許可待ちだよ']);
+    } finally {
+      daemon.close();
+    }
+  });
+
+  it('cancels session A mid-speech when session B sends an approval with companion disabled', async () => {
+    /** @type {() => void} */
+    let finishA = () => {};
+    const holdA = new Promise((r) => (finishA = () => r(undefined)));
+    let calls = 0;
+    const { daemon, spoken, sinks } = setup({
+      speak: vi.fn(async (job, _config, { play, isAlive }) => {
+        calls++;
+        spoken.push(job.requests.join(''));
+        if (calls === 1) {
+          play(Buffer.alloc(4), 8000);
+          await holdA;
+          return;
+        }
+        if (isAlive()) play(Buffer.alloc(4), 8000);
+      }),
+    });
+    try {
+      daemon.event(stop('セッションAの長い返事だよ。', 'session-a'));
+      await new Promise((r) => setTimeout(r, 0));
+      expect(sinks).toHaveLength(1);
+      daemon.event(approval({ tool_name: 'Edit' }, 'session-b'));
+      await flush(daemon);
+      expect(sinks[0].stop).toHaveBeenCalledOnce();
+      expect(spoken).toEqual([
+        'セッションAの長い返事だよ。',
+        'おじさん、ファイル編集の許可待ちだよ',
+      ]);
+      finishA();
+    } finally {
+      daemon.close();
+    }
+  });
 });
