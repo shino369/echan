@@ -1,0 +1,9 @@
+{
+  "name": "E-chan Companion",
+  "short_name": "E-chan",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#101120",
+  "theme_color": "#101120",
+  "description": "Private tailnet Live2D and voice companion for E-chan"
+}

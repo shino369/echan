@@ -13,6 +13,7 @@ export default defineConfig({
         'src/tools/**/*.js',
         'src/agents/**/*.js',
         'src/daemon/**/*.js',
+        'companion/bridge/**/*.js',
         'src/voice/hook.js',
         'src/voice/dsh*.js',
         'src/voice/writer.js',

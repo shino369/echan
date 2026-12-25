@@ -63,6 +63,12 @@ export const socketPath = (ctx = {}) => endpoint(ctx, 'control.sock', '');
  */
 export const daemonSocketPath = (ctx = {}) => endpoint(ctx, 'daemon.sock', '-d');
 
+/**
+ * The companion bridge's user-only IPC endpoint: `companion.sock`, or the pipe name plus `-c`.
+ * @param {Parameters<typeof socketPath>[0]} [ctx]
+ */
+export const companionSocketPath = (ctx = {}) => endpoint(ctx, 'companion.sock', '-c');
+
 /** @param {NonNullable<Parameters<typeof socketPath>[0]>} ctx @param {string} file @param {string} pipeSuffix */
 function endpoint(ctx, file, pipeSuffix) {
   const platform = ctx.platform ?? process.platform;
@@ -172,6 +178,8 @@ export const userMotionsPath = (ctx) => path.join(dataDir(ctx), 'motions.user.js
 export const settingsPath = (ctx) => path.join(dataDir(ctx), 'config.json');
 /** Companion routing policy file (absent until Companion is enabled). @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const companionPath = (ctx) => path.join(dataDir(ctx), 'companion.json');
+/** Companion paired devices registry (hashed tokens only, absent until paired). @param {Parameters<typeof dataDir>[0]} [ctx] */
+export const companionDevicesPath = (ctx) => path.join(dataDir(ctx), 'companion-devices.json');
 /** Where the clone lives, for hooks copied out of it (kyoten plugin). @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const installPath = (ctx) => path.join(dataDir(ctx), 'install.json');
 /** @param {Parameters<typeof dataDir>[0]} [ctx] */

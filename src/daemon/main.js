@@ -21,6 +21,7 @@ import { toHookInput } from './events.js';
 import { request } from '../shared/client.js';
 import { AlreadyRunningError } from '../shared/listen.js';
 import {
+  companionSocketPath,
   daemonLogPath,
   daemonSocketPath,
   dataDir,
@@ -34,7 +35,8 @@ import { loadConfig } from '../voice/config.js';
 import { speakJob } from '../voice/say.js';
 import { engineUp } from '../voice/voice.js';
 import { createDaemon, MAX_EVENT_BYTES, startDaemonServer } from './daemon.js';
-import { createStartupCompanion } from './companion-store.js';
+import { createStartupCompanion, loadCompanionPolicy } from './companion-store.js';
+import { createCompanionIpcClient } from '../../companion/bridge/ipc.js';
 import { appClient, startApp } from './app.js';
 import { startEngineCli } from './engine.js';
 import { appSink, playerSink } from './sinks.js';
@@ -155,7 +157,21 @@ async function main() {
       if (sent !== 'down') return;
     }
   }
-  const companion = createStartupCompanion(path.join(dir, 'companion.json'), { log });
+  const compFile = path.join(dir, 'companion.json');
+  const compLoaded = loadCompanionPolicy(compFile, { phoneConnected: false });
+  let companion = createStartupCompanion(compFile, { log });
+  if (compLoaded.present && compLoaded.ok) {
+    const ipcClient = createCompanionIpcClient({
+      socketPath: companionSocketPath({ env: { ...process.env, ECHAN_HOME: dir }, token }),
+      token,
+      initialPolicy: compLoaded.policy,
+      log,
+    });
+    if (await ipcClient.refreshPolicy()) {
+      companion = ipcClient;
+      log(`companion: connected to bridge IPC (route=${ipcClient.getPolicy().route})`);
+    }
+  }
   const daemon = createDaemon({
     loadSwitches: () => loadFlags(configFile),
     loadVoiceConfig: () => loadConfig(configFile, { voiceDir: VOICE_DIR }),

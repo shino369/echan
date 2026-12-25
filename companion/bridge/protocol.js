@@ -1,0 +1,222 @@
+// Single-WSS companion protocol contract (v1):
+// - Text frames carry JSON control messages (<= 16 KiB)
+// - Binary frames carry a 12-byte big-endian header (routeGen, streamId, seq) + PCM payload (<= 64 KiB)
+import { COMPANION_ROUTES, SELECTION_MODES } from '../../src/daemon/companion.js';
+
+export const PROTOCOL_VERSION = 1;
+export const MAX_CONTROL_BYTES = 16 * 1024;
+export const MAX_AUDIO_PAYLOAD_BYTES = 64 * 1024;
+export const AUDIO_HEADER_BYTES = 12;
+export const PCM_CHUNK_BYTES = 8192;
+
+const MAX_UINT32 = 0xffffffff;
+const SESSION_ID_RE = /^s[0-9]{1,8}$/;
+const ITEM_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const REQ_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+export const CLIENT_TYPES = new Set([
+  'hello',
+  'subscribe',
+  'route.request',
+  'played',
+  'replay',
+  'stop',
+  'inbox.list',
+]);
+
+/**
+ * @typedef {{ routeGen: number, streamId: number, seq: number, payload: Buffer }} AudioFrame
+ * @typedef {{ v: 1, type: 'hello', codecs: string[], modelId?: string | null }} HelloMsg
+ * @typedef {{ v: 1, type: 'subscribe', selectionMode?: 'single' | 'all-shared', sessionId?: string | null, captions?: boolean, requestId?: string }} SubscribeMsg
+ * @typedef {{ v: 1, type: 'route.request', route: 'pc' | 'phone' | 'both' | 'hold', requestId?: string }} RouteRequestMsg
+ * @typedef {{ v: 1, type: 'played', itemId: string, requestId?: string }} PlayedMsg
+ * @typedef {{ v: 1, type: 'replay', itemId: string, requestId?: string }} ReplayMsg
+ * @typedef {{ v: 1, type: 'stop', requestId?: string }} StopMsg
+ * @typedef {{ v: 1, type: 'inbox.list', sessionId?: string | null }} InboxListMsg
+ * @typedef {HelloMsg | SubscribeMsg | RouteRequestMsg | PlayedMsg | ReplayMsg | StopMsg | InboxListMsg} ClientMessage
+ */
+
+/** @param {number} n @param {string} name */
+function assertUint32(n, name) {
+  if (!Number.isInteger(n) || n < 0 || n > MAX_UINT32) {
+    throw new RangeError(`${name} must be a uint32`);
+  }
+}
+
+/**
+ * Encodes one binary audio frame: 12-byte big-endian header (`routeGen`, `streamId`, `seq`) + payload.
+ * @param {AudioFrame} frame
+ * @returns {Buffer}
+ */
+export function encodeAudioFrame({ routeGen, streamId, seq, payload }) {
+  assertUint32(routeGen, 'routeGen');
+  assertUint32(streamId, 'streamId');
+  assertUint32(seq, 'seq');
+  if (!Buffer.isBuffer(payload) || payload.length > MAX_AUDIO_PAYLOAD_BYTES) {
+    throw new RangeError(`audio payload exceeds ${MAX_AUDIO_PAYLOAD_BYTES} bytes`);
+  }
+  const out = Buffer.allocUnsafe(AUDIO_HEADER_BYTES + payload.length);
+  out.writeUInt32BE(routeGen, 0);
+  out.writeUInt32BE(streamId, 4);
+  out.writeUInt32BE(seq, 8);
+  payload.copy(out, AUDIO_HEADER_BYTES);
+  return out;
+}
+
+/**
+ * Decodes and validates a binary audio frame.
+ * @param {Buffer} buf
+ * @returns {{ ok: true, frame: AudioFrame } | { ok: false, error: string }}
+ */
+export function decodeAudioFrame(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < AUDIO_HEADER_BYTES) {
+    return { ok: false, error: 'binary audio frame too short' };
+  }
+  const payloadLen = buf.length - AUDIO_HEADER_BYTES;
+  if (payloadLen > MAX_AUDIO_PAYLOAD_BYTES) {
+    return { ok: false, error: 'binary audio payload exceeds maximum size' };
+  }
+  return {
+    ok: true,
+    frame: {
+      routeGen: buf.readUInt32BE(0),
+      streamId: buf.readUInt32BE(4),
+      seq: buf.readUInt32BE(8),
+      payload: buf.subarray(AUDIO_HEADER_BYTES),
+    },
+  };
+}
+
+/** @param {unknown} v @returns {v is Record<string, any>} */
+const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * Validates an untrusted client JSON control message.
+ * @param {string | Buffer} raw
+ * @returns {{ ok: true, message: ClientMessage } | { ok: false, error: string }}
+ */
+export function parseClientMessage(raw) {
+  const bytes = Buffer.isBuffer(raw) ? raw.length : Buffer.byteLength(raw, 'utf8');
+  if (bytes > MAX_CONTROL_BYTES) {
+    return { ok: false, error: `control message exceeds ${MAX_CONTROL_BYTES} bytes` };
+  }
+  /** @type {unknown} */
+  let data;
+  try {
+    data = JSON.parse(Buffer.isBuffer(raw) ? raw.toString('utf8') : raw);
+  } catch {
+    return { ok: false, error: 'invalid JSON control message' };
+  }
+  if (!isObject(data)) return { ok: false, error: 'control message must be a JSON object' };
+  if (data.v !== PROTOCOL_VERSION) {
+    return { ok: false, error: `unsupported protocol version ${String(data.v)}` };
+  }
+  if (typeof data.type !== 'string' || !CLIENT_TYPES.has(data.type)) {
+    return { ok: false, error: `unknown message type "${String(data.type)}"` };
+  }
+  if (data.requestId !== undefined) {
+    if (typeof data.requestId !== 'string' || !REQ_ID_RE.test(data.requestId)) {
+      return { ok: false, error: 'invalid requestId' };
+    }
+  }
+  const reqId = data.requestId !== undefined ? { requestId: data.requestId } : {};
+
+  switch (data.type) {
+    case 'hello': {
+      const codecs =
+        Array.isArray(data.codecs) &&
+        data.codecs.every((c) => typeof c === 'string' && c.length <= 32)
+          ? data.codecs
+          : ['pcm_s16le'];
+      const modelId =
+        typeof data.modelId === 'string' && data.modelId.length <= 64 ? data.modelId : undefined;
+      return {
+        ok: true,
+        message: { v: 1, type: 'hello', codecs, ...(modelId !== undefined && { modelId }) },
+      };
+    }
+    case 'subscribe': {
+      if (data.selectionMode !== undefined && !SELECTION_MODES.includes(data.selectionMode)) {
+        return { ok: false, error: 'invalid selectionMode' };
+      }
+      if (
+        data.sessionId !== undefined &&
+        data.sessionId !== null &&
+        (typeof data.sessionId !== 'string' || !SESSION_ID_RE.test(data.sessionId))
+      ) {
+        return { ok: false, error: 'invalid sessionId' };
+      }
+      if (data.captions !== undefined && typeof data.captions !== 'boolean') {
+        return { ok: false, error: 'captions must be boolean' };
+      }
+      return {
+        ok: true,
+        message: {
+          v: 1,
+          type: 'subscribe',
+          ...(data.selectionMode !== undefined && { selectionMode: data.selectionMode }),
+          ...(data.sessionId !== undefined && { sessionId: data.sessionId }),
+          ...(data.captions !== undefined && { captions: data.captions }),
+          ...reqId,
+        },
+      };
+    }
+    case 'route.request': {
+      if (
+        typeof data.route !== 'string' ||
+        !COMPANION_ROUTES.includes(/** @type {any} */ (data.route))
+      ) {
+        return { ok: false, error: 'invalid route' };
+      }
+      return {
+        ok: true,
+        message: { v: 1, type: 'route.request', route: /** @type {any} */ (data.route), ...reqId },
+      };
+    }
+    case 'played':
+    case 'replay': {
+      if (typeof data.itemId !== 'string' || !ITEM_ID_RE.test(data.itemId)) {
+        return { ok: false, error: 'invalid itemId' };
+      }
+      return { ok: true, message: { v: 1, type: data.type, itemId: data.itemId, ...reqId } };
+    }
+    case 'stop':
+      return { ok: true, message: { v: 1, type: 'stop', ...reqId } };
+    case 'inbox.list': {
+      if (
+        data.sessionId !== undefined &&
+        data.sessionId !== null &&
+        (typeof data.sessionId !== 'string' || !SESSION_ID_RE.test(data.sessionId))
+      ) {
+        return { ok: false, error: 'invalid sessionId' };
+      }
+      return {
+        ok: true,
+        message: {
+          v: 1,
+          type: 'inbox.list',
+          ...(data.sessionId !== undefined && { sessionId: data.sessionId }),
+        },
+      };
+    }
+    /* c8 ignore next 2 -- guarded by CLIENT_TYPES.has above */
+    default:
+      return { ok: false, error: 'unknown message type' };
+  }
+}
+
+/**
+ * Splits a mono s16le PCM buffer into even-byte-aligned chunks for paced delivery.
+ * @param {Buffer} pcm
+ * @param {number} [chunkBytes]
+ * @returns {Buffer[]}
+ */
+export function chunkPcm(pcm, chunkBytes = PCM_CHUNK_BYTES) {
+  const step = Math.max(2, Math.min(MAX_AUDIO_PAYLOAD_BYTES, chunkBytes & ~1));
+  /** @type {Buffer[]} */
+  const out = [];
+  for (let offset = 0; offset < pcm.length; offset += step) {
+    out.push(pcm.subarray(offset, Math.min(pcm.length, offset + step)));
+  }
+  return out;
+}

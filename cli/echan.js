@@ -50,6 +50,7 @@ import { installSpeech } from './speech.js';
 import { loadConfig } from '../src/voice/config.js';
 import { importViewer } from '../src/tools/import-viewer.js';
 import { importModel, locateModel3 } from '../src/tools/import-model.js';
+import { runCompanion } from './companion.js';
 
 export const USAGE = `Usage: echan <command> [options]
 
@@ -102,6 +103,7 @@ copied out of it, such as the kyoten plugin)
   avatar on|off                   Show E-chan on the desktop (starts the app), or quit her
   model [name]                    List installed models, or switch the avatar model (reloads the app)
   daemon status|stop              The background process that speaks: show it, or stop it
+  companion <subcommand…>         Manage the optional tailnet Web/PWA companion bridge (echan companion help)
   off                             Turn everything off: avatar, voice, control mode, engine, and daemon
 
 Setup
@@ -1111,6 +1113,7 @@ export async function main(argv, deps = { out: console.log, err: console.error }
     'pack-model': runPackModel,
     voice: runVoice,
     daemon: runDaemon,
+    companion: runCompanion,
     off: runOff,
     help: async (_args, d) => (d.out(USAGE), 0),
   };
