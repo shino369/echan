@@ -77,7 +77,8 @@ export function parseServeOrigin(rawJson, httpsPort) {
   if (data?.Web && typeof data.Web === 'object') {
     for (const hostPort of Object.keys(data.Web)) {
       if (hostPort.endsWith(suffix)) {
-        return `https://${hostPort}`;
+        const host = hostPort.slice(0, -suffix.length);
+        return httpsPort === 443 ? `https://${host}` : `https://${hostPort}`;
       }
     }
   }

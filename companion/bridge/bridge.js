@@ -160,8 +160,10 @@ export async function startCompanionBridge({
   const peers = new Set();
   /** @type {Map<string, { sessionId: string, harness: string, label: string, kind: string, at: number }>} */
   const sessionStates = new Map();
-  /** @type {Map<string, string>} host sessionKey -> opaque sessionId (s1, s2, ...) */
+  /** @type {Map<string, string>} host sessionKey -> current opaque sessionId (s1, s2, ...) */
   const keyToSessionId = new Map();
+  /** @type {Map<string, Set<string>>} host sessionKey -> all opaque sessionIds ever assigned */
+  const keyToAllSessionIds = new Map();
   /** @type {Map<string, string>} opaque sessionId -> host sessionKey */
   const sessionIdToKey = new Map();
   let streamSeq = 0;
@@ -197,7 +199,20 @@ export async function startCompanionBridge({
       !sessionKey
     )
       return;
+    const prevKey = sessionIdToKey.get(sessionId);
+    if (prevKey && prevKey !== sessionKey) {
+      if (keyToSessionId.get(prevKey) === sessionId) keyToSessionId.delete(prevKey);
+      keyToAllSessionIds.get(prevKey)?.delete(sessionId);
+      inbox.purgeSession(sessionId);
+      sessionStates.delete(sessionId);
+    }
     keyToSessionId.set(sessionKey, sessionId);
+    let all = keyToAllSessionIds.get(sessionKey);
+    if (!all) {
+      all = new Set();
+      keyToAllSessionIds.set(sessionKey, all);
+    }
+    all.add(sessionId);
     sessionIdToKey.set(sessionId, sessionKey);
   }
 
@@ -385,10 +400,12 @@ export async function startCompanionBridge({
       if (!nextShared.has(removed)) {
         inbox.purgeSession(removed);
         sessionStates.delete(removed);
-        const opaque = keyToSessionId.get(removed);
-        if (opaque) {
-          inbox.purgeSession(opaque);
-          sessionStates.delete(opaque);
+        const allIds = keyToAllSessionIds.get(removed);
+        if (allIds) {
+          for (const opaque of allIds) {
+            inbox.purgeSession(opaque);
+            sessionStates.delete(opaque);
+          }
         }
       }
     }
@@ -428,6 +445,8 @@ export async function startCompanionBridge({
    * @param {PeerConn} peer @param {import('./inbox.js').InboxEntry} entry
    */
   function streamReplayToPeer(peer, entry) {
+    stopPeerPacer(peer);
+    for (const gen of liveStreams.keys()) peer.slowDropped.add(gen);
     const streamId = ++streamSeq;
     const generation = `replay-${streamId}`;
     const routeGen = policy.routeGen;
@@ -606,7 +625,12 @@ export async function startCompanionBridge({
         return sendJson(res, 400, { ok: false, error: 'invalid claimId' });
       }
       const tok = auth.takeApprovedToken(body.claimId);
-      if (!tok) return sendJson(res, 202, { ok: false, pending: true });
+      if (!tok) {
+        if (auth.hasPendingClaim(body.claimId)) {
+          return sendJson(res, 202, { ok: false, pending: true });
+        }
+        return sendJson(res, 410, { ok: false, expired: true, error: 'pairing expired' });
+      }
       return sendJson(
         res,
         200,
@@ -796,7 +820,10 @@ export async function startCompanionBridge({
           totalSamples: 0,
           dropped: false,
         });
-        for (const peer of peers) peer.burstRemaining.set(streamId, 3);
+        for (const peer of peers) {
+          stopPeerPacer(peer);
+          peer.burstRemaining.set(streamId, 3);
+        }
         broadcastControl({
           type: 'speech.begin',
           streamId,

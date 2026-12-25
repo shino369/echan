@@ -183,6 +183,17 @@ export function createAuthStore(file, { now = Date.now } = {}) {
     },
 
     /**
+     * Returns true while `claimId` still matches an active, unexpired pairing awaiting PC approval.
+     * @param {string} claimId
+     */
+    hasPendingClaim(claimId) {
+      if (!pairing || pairing.consumed || !pairing.claim || now() >= pairing.expiresAt) {
+        return false;
+      }
+      return typeof claimId === 'string' && safeEqual(claimId, pairing.claim.claimId);
+    },
+
+    /**
      * One-time retrieval of the approved token by the claiming browser so it can receive its
      * HttpOnly session cookie. Burns the token from memory immediately on read.
      * @param {string} claimId

@@ -448,14 +448,21 @@ function handleServerMessage(msg) {
           );
           activeStream.schedule.add(chunk);
         } catch {
-          // Malformed markup falls back to tag-stripped caption scheduled at msg.offset (T10).
+          // Malformed markup/offset falls back to tag-stripped caption scheduled safely (T10).
           const cleanText = stripSpeechTags(msg.text);
           if (cleanText) {
-            const fallback = parseChunk(
-              { generation: msg.generation, offset: Number(msg.offset) || 0, text: cleanText },
-              { tags: {}, cues: {} }
-            );
-            activeStream.schedule.add(fallback);
+            const rawOffset = Number(msg.offset);
+            const safeOffset =
+              Number.isFinite(rawOffset) && rawOffset > 0 ? Math.trunc(rawOffset) : 0;
+            try {
+              const fallback = parseChunk(
+                { generation: activeStream.generation, offset: safeOffset, text: cleanText },
+                { tags: {}, cues: {} }
+              );
+              activeStream.schedule.add(fallback);
+            } catch {
+              captionEl.textContent = cleanText;
+            }
           }
         }
       }
@@ -569,16 +576,26 @@ pairSubmit.onclick = async () => {
     confirmCodeEl.textContent = data.confirmCode;
     const claimId = data.claimId;
     clearInterval(pollTimer);
+    const pollStartedAt = Date.now();
     pollTimer = setInterval(async () => {
-      const ex = await fetch('/api/pair/exchange', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ claimId }),
-      });
-      if (ex.status === 200) {
-        clearInterval(pollTimer);
-        revoked = false;
-        showCompanion();
+      if (Date.now() - pollStartedAt > 95_000) {
+        showPairing('ペアリングが期限切れになったよ。PC で新しいコードを発行してね。');
+        return;
+      }
+      try {
+        const ex = await fetch('/api/pair/exchange', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ claimId }),
+        });
+        if (ex.status === 200) {
+          revoked = false;
+          showCompanion();
+        } else if (ex.status !== 202) {
+          showPairing('ペアリングが期限切れまたはやり直しになったよ。もう一度コードを入力してね。');
+        }
+      } catch {
+        // transient network error; retry until timeout
       }
     }, 800);
   } catch {

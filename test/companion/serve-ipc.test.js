@@ -63,6 +63,10 @@ describe('Tailscale Serve dedicated-port coexistence (2b)', () => {
     expect(
       parseServeOrigin(JSON.stringify({ Web: { 'pc.tail.ts.net:9999': {} } }), 8444)
     ).toBeNull();
+    // Port 443 omits :443 from Web key origin so it matches browser Origin header (s16).
+    expect(parseServeOrigin(JSON.stringify({ Web: { 'pc.tail.ts.net:443': {} } }), 443)).toBe(
+      'https://pc.tail.ts.net'
+    );
     // Port 443 omits :443 suffix and origin errors degrade to origin: null.
     const errAfterExec = vi.fn((_bin, args) => {
       if (args[0] === 'serve' && args[1] === 'status') {

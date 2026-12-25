@@ -207,6 +207,24 @@ describe('companion bridge end-to-end (2c)', () => {
           body: JSON.stringify({ claimId: 'missing' }),
         })
       ).status
+    ).toBe(410);
+    // An active unapproved claim still returns 202 pending until approved or superseded (r2-4).
+    const pendPair = bridge.startPairing({ hostLabel: 'pc' });
+    const pendClaim = await (
+      await fetch(`${bridge.url}/api/pair/claim`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', origin: bridge.url },
+        body: JSON.stringify({ code: pendPair.code, deviceName: 'PendingPhone' }),
+      })
+    ).json();
+    expect(
+      (
+        await fetch(`${bridge.url}/api/pair/exchange`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', origin: bridge.url },
+          body: JSON.stringify({ claimId: pendClaim.claimId }),
+        })
+      ).status
     ).toBe(202);
 
     const { token: devToken, deviceId } = await pairDevice(bridge.url, 'Pixel 8a', bridge);
@@ -810,15 +828,27 @@ describe('companion bridge end-to-end (2c)', () => {
     }
     expect(order.filter((t) => t === 'bin')).toHaveLength(4);
     expect(order.lastIndexOf('bin')).toBeLessThan(order.indexOf('speech.end'));
-    // Also exercise cancelling a live stream while paced chunks remain queued.
+    // Also exercise cancelling a live stream while paced chunks remain queued, and superseding
+    // a slow paced stream immediately with a new live stream (s17) + daemon restart sessionId reuse (r2-3).
     const sink5 = ipc4.makeRemoteSink({
       sessionId: 's1',
+      sessionKey: 'claude:a',
       routeGen: moved4.policy.routeGen,
       captions: true,
       onDrop: vi.fn(),
     });
     sink5.play(Buffer.alloc(49_152, 0x33), 24000);
     await new Promise((r) => setTimeout(r, 15));
+    // Starting sink6 immediately cancels sink5's remaining queued frames instead of appending behind them.
+    const sink6 = ipc4.makeRemoteSink({
+      sessionId: 's1',
+      sessionKey: 'codex:b',
+      routeGen: moved4.policy.routeGen,
+      captions: true,
+      onDrop: vi.fn(),
+    });
+    sink6.play(Buffer.alloc(8192, 0x44), 24000);
+    await sink6.finish();
     sink5.stop();
     await sink5.finish();
     ws4.close(1000);
