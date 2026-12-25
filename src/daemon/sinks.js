@@ -249,7 +249,8 @@ const LEADING_TAG = /^\[[^\]\n]*\]/;
 export function remoteSink({ transport, sessionId, routeGen, captions = true, log, onDrop }) {
   /** @type {string | null} */
   let generation = null;
-  let begun = false;
+  /** @type {string | null} */
+  let activeGen = null;
   let rate = 0;
   let samples = 0;
   let seq = 0;
@@ -267,6 +268,7 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
   /** @param {unknown} error */
   function fail(error) {
     dead = true;
+    activeGen = null;
     failure = error instanceof Error ? error : new Error(String(error));
     log(`remote audio: ${failure.message}`);
     onDrop?.(failure);
@@ -288,12 +290,11 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
   function open(r) {
     const nextGen = `remote-${process.pid}-${++remoteStreams}`;
     generation = nextGen;
-    begun = false;
     rate = r;
     samples = 0;
     seq = 0;
     enqueue(() => {
-      begun = true;
+      activeGen = nextGen;
       return transport.begin({ generation: nextGen, routeGen, sessionId, rate: r });
     });
   }
@@ -308,9 +309,15 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
       if (generation && rate && r !== rate) {
         const prevGen = generation;
         const prevSamples = samples;
-        enqueue(() =>
-          transport.end({ generation: prevGen, routeGen, sessionId, totalSamples: prevSamples })
-        );
+        enqueue(() => {
+          if (activeGen === prevGen) activeGen = null;
+          return transport.end({
+            generation: prevGen,
+            routeGen,
+            sessionId,
+            totalSamples: prevSamples,
+          });
+        });
         open(r);
       } else if (!generation) {
         open(r);
@@ -346,7 +353,10 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
       if (generation && !dead) {
         const gen = generation;
         const totalSamples = samples;
-        enqueue(() => transport.end({ generation: gen, routeGen, sessionId, totalSamples }));
+        enqueue(() => {
+          if (activeGen === gen) activeGen = null;
+          return transport.end({ generation: gen, routeGen, sessionId, totalSamples });
+        });
       }
       await chain;
       if (!stopped && failure) throw failure;
@@ -354,8 +364,9 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
     stop: () => {
       if (stopped) return;
       stopped = true;
-      if (generation && begun && !dead) {
-        const gen = generation;
+      if (activeGen && !dead) {
+        const gen = activeGen;
+        activeGen = null;
         Promise.resolve()
           .then(() => transport.cancel({ generation: gen, routeGen, sessionId }))
           .catch(() => {});

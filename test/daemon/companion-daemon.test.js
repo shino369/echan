@@ -638,4 +638,112 @@ describe('companion daemon routing (1d)', () => {
     await flush(daemon);
     expect(states).toEqual([]);
   });
+
+  test('r2-1: enabling Companion from disabled cancels active PC playback and blocks in-flight PC handle()', async () => {
+    /** @type {(v: boolean) => void} */
+    let releaseEngine = () => {};
+    const waitEngine = new Promise((r) => (releaseEngine = r));
+    const pending = setupCompanion(
+      { enabled: false, route: 'pc', desiredRoute: 'pc', routeGen: 0 },
+      { engineUp: async () => waitEngine, startEngine: async () => true }
+    );
+    open.push(pending.daemon);
+    pending.daemon.event(stopEvent('無効中に待機だよ。', 'a', 'agy'));
+    await new Promise((r) => setTimeout(r, 10));
+    pending.setPolicy({ enabled: true, route: 'hold', desiredRoute: 'hold', routeGen: 1 });
+    releaseEngine(true);
+    await flush(pending.daemon);
+    expect(pending.makeSink).not.toHaveBeenCalled();
+
+    /** @type {() => void} */
+    let releaseSpeak = () => {};
+    const holdSpeak = new Promise((r) => (releaseSpeak = () => r(undefined)));
+    const active = setupCompanion(
+      { enabled: false, route: 'pc', desiredRoute: 'pc', routeGen: 0 },
+      {
+        speak: vi.fn(async (_job, _cfg, { play }) => {
+          play(Buffer.alloc(16), 24000);
+          await holdSpeak;
+          return true;
+        }),
+      }
+    );
+    open.push(active.daemon);
+    active.daemon.event(stopEvent('無効中にPC再生中だよ。', 'a', 'agy'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(active.localSinks).toHaveLength(1);
+    active.setPolicy({ enabled: true, route: 'phone', desiredRoute: 'phone', routeGen: 1 });
+    expect(active.localSinks[0].stop).toHaveBeenCalledOnce();
+    releaseSpeak();
+    await flush(active.daemon);
+  });
+
+  test('r2-2: calls sink.stop() when policy becomes stale mid-speak without runner.cancel()', async () => {
+    let policy = normalizeCompanionPolicy({
+      enabled: true,
+      route: 'pc',
+      desiredRoute: 'pc',
+      routeGen: 1,
+      sharedSessions: ['agy:a'],
+      selectedSession: 'agy:a',
+    });
+    const { daemon, localSinks } = setupCompanion(
+      {},
+      {
+        companion: {
+          getPolicy: () => policy,
+          isConnected: () => true,
+          makeRemoteSink: vi.fn(),
+        },
+        speak: vi.fn(async (_job, _cfg, { play, isAlive }) => {
+          play(Buffer.alloc(16), 24000);
+          // Mutate policy directly without calling syncCompanionPolicy(), then exit speak.
+          policy = normalizeCompanionPolicy({ ...policy, route: 'hold', routeGen: 2 });
+          expect(isAlive()).toBe(false);
+          return false;
+        }),
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('シンク停止確認だよ。', 'a', 'agy'));
+    await flush(daemon);
+    expect(localSinks).toHaveLength(1);
+    expect(localSinks[0].stop).toHaveBeenCalledOnce();
+    expect(localSinks[0].finish).not.toHaveBeenCalled();
+  });
+
+  test('r2-4 and r2-5: honors live captions=false mid-flight and skips approval-fallback after remote sink drop', async () => {
+    /** @type {(v: boolean) => void} */
+    let releaseEngine = () => {};
+    const waitEngine = new Promise((r) => (releaseEngine = r));
+    const capCase = setupCompanion(
+      { route: 'phone', captions: true },
+      { engineUp: async () => waitEngine }
+    );
+    open.push(capCase.daemon);
+    capCase.daemon.event(stopEvent('途中で字幕オフだよ。', 'a', 'agy'));
+    await new Promise((r) => setTimeout(r, 10));
+    capCase.setPolicy({ captions: false });
+    releaseEngine(false);
+    await flush(capCase.daemon);
+    expect(capCase.captions).toHaveLength(1);
+    expect(capCase.captions[0].lines).toEqual([{ text: null, tag: '[優しく]' }]);
+
+    // Approval remote sink failure without onHold must not emit approval-fallback on dropped link.
+    const dropCase = setupCompanion(
+      { route: 'phone', sharedSessions: ['codex:b'], selectedSession: 'codex:b' },
+      {
+        companion: {
+          onHold: undefined,
+          makeRemoteSink: vi.fn(() => {
+            throw new Error('bridge closed');
+          }),
+        },
+      }
+    );
+    open.push(dropCase.daemon);
+    dropCase.daemon.event(approvalEvent('b', 'codex', 'Bash'));
+    await flush(dropCase.daemon);
+    expect(dropCase.captions).toEqual([]);
+  });
 });

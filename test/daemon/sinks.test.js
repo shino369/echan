@@ -509,6 +509,29 @@ describe('remoteSink', () => {
     await sUnbegun.finish();
     expect(unbegunCalls).toEqual([]);
 
+    // r2-3: stop() during a pending rate-change rollover cancels the already-begun stream (gen1).
+    /** @type {() => void} */
+    let releaseAudio = () => {};
+    const holdAudio = new Promise((r) => (releaseAudio = () => r(undefined)));
+    const { transport: rollover, calls: rolloverCalls } = fakeRemote({
+      audio: vi.fn(async (m) => {
+        rolloverCalls.push(['audio', m]);
+        await holdAudio;
+      }),
+    });
+    const sRoll = remoteSink({ transport: rollover, sessionId: 's1', routeGen: 8, log: vi.fn() });
+    sRoll.play(pcm(50, 8000), 8000);
+    await new Promise((r) => setTimeout(r, 0));
+    const gen1 = rolloverCalls[0][1].generation;
+    // Queue a rate-change rollover while gen1's audio is still in flight, then stop().
+    sRoll.play(pcm(50, 16000), 16000);
+    sRoll.stop();
+    releaseAudio();
+    await sRoll.finish();
+    expect(rolloverCalls.filter(([op]) => op === 'cancel').map(([, m]) => m.generation)).toEqual([
+      gen1,
+    ]);
+
     const { transport: strErr } = fakeRemote({
       begin: vi.fn(async () => {
         throw 'raw string failure';

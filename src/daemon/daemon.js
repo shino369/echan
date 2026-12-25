@@ -171,9 +171,11 @@ export function createDaemon(deps) {
   function stillCurrent(decision) {
     if (!decision) return true;
     const p = getPolicy();
-    if (!p.enabled || p.routeGen !== decision.routeGen) return false;
-    if (decision.action === 'local') return p.route === 'pc';
-    if (p.route === 'hold') return false;
+    if (decision.action === 'local') {
+      if (!p.enabled) return true;
+      return p.route === 'pc' && p.routeGen === decision.routeGen;
+    }
+    if (!p.enabled || p.routeGen !== decision.routeGen || p.route === 'hold') return false;
     if (decision.playRemote && !decision.playLocal && p.route !== 'phone') return false;
     if (decision.playLocal && decision.playRemote && p.route !== 'both') return false;
     return (
@@ -242,11 +244,12 @@ export function createDaemon(deps) {
   function emitRemoteCaptions(lines, reason, decision, entry) {
     if (!deps.companion?.sendCaption || !decision || !entry) return;
     if (!decision.playRemote && !decision.showRemoteAvatar) return;
+    const captionsOn = getPolicy().captions;
     Promise.resolve(
       deps.companion.sendCaption({
         sessionId: entry.id,
         routeGen: decision.routeGen,
-        lines: lines.map((l) => ({ text: decision.captions ? l.text : null, tag: l.tag })),
+        lines: lines.map((l) => ({ text: captionsOn ? l.text : null, tag: l.tag })),
         reason,
         at: now(),
       })
@@ -279,7 +282,7 @@ export function createDaemon(deps) {
       remote = deps.companion.makeRemoteSink({
         sessionId: entry.id,
         routeGen: decision.routeGen,
-        captions: decision.captions,
+        captions: getPolicy().captions,
         onDrop: (reason) => {
           onRemoteDrop?.();
           if (holdOnDrop) deps.companion?.onHold?.(reason.message, decision.routeGen);
@@ -363,7 +366,10 @@ export function createDaemon(deps) {
         : () => ctx.isAlive() && automatic() && stillCurrent(decision),
       log,
     });
-    if (!ctx.isAlive() || !stillCurrent(decision)) return false;
+    if (!ctx.isAlive() || !stillCurrent(decision)) {
+      sink.stop();
+      return false;
+    }
     try {
       await sink.finish();
     } catch (error) {
@@ -396,13 +402,18 @@ export function createDaemon(deps) {
     const localBubble = toApp && switches.bubble !== false;
     const remoteWant = Boolean(decision && (decision.playRemote || decision.showRemoteAvatar));
     const remoteBubble = remoteWant && switches.bubble !== false;
+    let remoteDropped = false;
     if (switches.voice && deps.loadSwitches().voice) {
       const config = { ...deps.loadVoiceConfig(), style: null };
       if (await upOrStart(config.port, !(localBubble || remoteBubble))) {
         if (!ctx.isAlive() || !automatic() || !stillCurrent(decision)) return;
         if (deps.loadSwitches().voice) {
           log(`${harness} approval: speaking`);
-          if (await play({ requests: [line], harness }, config, toApp, ctx, decision, entry))
+          if (
+            await play({ requests: [line], harness }, config, toApp, ctx, decision, entry, () => {
+              remoteDropped = true;
+            })
+          )
             return;
         }
       } else {
@@ -412,7 +423,7 @@ export function createDaemon(deps) {
     if (!ctx.isAlive() || !stillCurrent(decision)) return;
     const current = deps.loadSwitches();
     if (current.control || current.bubble === false) return;
-    if (remoteBubble && (current.voice || current.avatar)) {
+    if (remoteBubble && !remoteDropped && (current.voice || current.avatar)) {
       emitRemoteCaptions([{ text: line, tag: null }], 'approval-fallback', decision, entry);
     }
     if (localBubble && current.avatar) {
@@ -557,7 +568,7 @@ export function createDaemon(deps) {
     const switches = deps.loadSwitches();
     if (switches.control || (!switches.voice && !switches.avatar)) return;
     const { policy, entry, decision } = evaluate(input);
-    const activeDecision = policy.enabled ? decision : undefined;
+    const activeDecision = deps.companion ? decision : undefined;
     if (policy.enabled) {
       if (decision.action === 'drop') return;
       if (decision.action === 'state-only' || decision.action === 'hold') {

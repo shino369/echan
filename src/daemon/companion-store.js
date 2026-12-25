@@ -86,7 +86,8 @@ export function loadCompanionPolicy(
     (typeof record.routeGen === 'number' &&
       Number.isSafeInteger(record.routeGen) &&
       record.routeGen >= 0);
-  if (!validEnabled || !validRoute || !validDesired || !validGen) {
+  const validCaptions = record.captions === undefined || typeof record.captions === 'boolean';
+  if (!validEnabled || !validRoute || !validDesired || !validGen || !validCaptions) {
     return {
       ok: false,
       present: true,
@@ -175,7 +176,12 @@ export function transitionCompanionRoute(
         }
         const current = loaded.policy;
         if (nextRoute === 'phone' && !phoneConnected) {
-          return { ok: false, error: 'phone not connected', policy: current };
+          /** @type {CompanionPolicy} */
+          const effective =
+            current.route === 'phone'
+              ? { ...current, route: 'hold', desiredRoute: 'phone' }
+              : current;
+          return { ok: false, error: 'phone not connected', policy: effective };
         }
         /** @type {CompanionPolicy} */
         const next = normalizeCompanionPolicy({

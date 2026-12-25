@@ -196,6 +196,7 @@ describe('companion-store (1e)', () => {
       ['bad-route.json', JSON.stringify({ enabled: true, route: 'phon' })],
       ['empty-obj.json', JSON.stringify({})],
       ['bad-enabled.json', JSON.stringify({ enabled: 'true', route: 'phone' })],
+      ['bad-captions.json', JSON.stringify({ enabled: true, route: 'phone', captions: 'false' })],
     ]) {
       const f = path.join(dir, name);
       fs.writeFileSync(f, content, 'utf8');
@@ -220,5 +221,10 @@ describe('companion-store (1e)', () => {
     expect(timedOut.error).toMatch(/timed out/);
     expect(timedOut.policy.route).toBe('hold');
     fs.rmSync(`${lockedFile}.lock`, { force: true });
+
+    // r2-6: refusing transition to phone while offline returns effective hold if saved route is phone.
+    const offlinePhone = transitionCompanionRoute(lockedFile, 'phone', { phoneConnected: false });
+    expect(offlinePhone.ok).toBe(false);
+    expect(offlinePhone.policy).toMatchObject({ route: 'hold', desiredRoute: 'phone' });
   });
 });
