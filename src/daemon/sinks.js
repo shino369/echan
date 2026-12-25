@@ -219,11 +219,12 @@ export function playerSink(config, { spawn = nodeSpawn, log }) {
 }
 
 let remoteStreams = 0;
+const LEADING_TAG = /^\[[^\]\n]*\]/;
 
 /**
  * @typedef {{
  *   begin: (meta: { generation: string, routeGen: number, sessionId: string, rate: number }) => void | Promise<void>,
- *   line: (event: { generation: string, routeGen: number, sessionId: string, offset: number, text: string | null, cue?: string | null }) => void | Promise<void>,
+ *   line: (event: { generation: string, routeGen: number, sessionId: string, offset: number, text: string | null, tag?: string | null, cue?: string | null }) => void | Promise<void>,
  *   audio: (frame: { generation: string, routeGen: number, sessionId: string, seq: number, pcm: Buffer, rate: number }) => void | Promise<void>,
  *   end: (meta: { generation: string, routeGen: number, sessionId: string, totalSamples: number }) => void | Promise<void>,
  *   cancel: (meta: { generation: string, routeGen: number, sessionId: string }) => void | Promise<void>,
@@ -248,6 +249,7 @@ let remoteStreams = 0;
 export function remoteSink({ transport, sessionId, routeGen, captions = true, log, onDrop }) {
   /** @type {string | null} */
   let generation = null;
+  let begun = false;
   let rate = 0;
   let samples = 0;
   let seq = 0;
@@ -286,10 +288,14 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
   function open(r) {
     const nextGen = `remote-${process.pid}-${++remoteStreams}`;
     generation = nextGen;
+    begun = false;
     rate = r;
     samples = 0;
     seq = 0;
-    enqueue(() => transport.begin({ generation: nextGen, routeGen, sessionId, rate: r }));
+    enqueue(() => {
+      begun = true;
+      return transport.begin({ generation: nextGen, routeGen, sessionId, rate: r });
+    });
   }
 
   return {
@@ -311,6 +317,7 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
       }
       const gen = /** @type {string} */ (generation);
       if (pendingText !== null) {
+        const lead = pendingText.match(LEADING_TAG)?.[0];
         const text = captions ? pendingText : null;
         const cue = pendingCue;
         const offset = samples;
@@ -323,6 +330,7 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
             sessionId,
             offset,
             text,
+            ...(lead ? { tag: lead } : {}),
             ...(cue !== undefined && { cue }),
           })
         );
@@ -346,7 +354,7 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
     stop: () => {
       if (stopped) return;
       stopped = true;
-      if (generation && !dead) {
+      if (generation && begun && !dead) {
         const gen = generation;
         Promise.resolve()
           .then(() => transport.cancel({ generation: gen, routeGen, sessionId }))

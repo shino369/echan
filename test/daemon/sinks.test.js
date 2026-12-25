@@ -377,6 +377,7 @@ describe('remoteSink', () => {
       sessionId: 's1',
       offset: 0,
       text: '[優しく]できたよ。',
+      tag: '[優しく]',
       cue: 'smile',
     });
     expect(calls[4][1]).toEqual({
@@ -394,7 +395,7 @@ describe('remoteSink', () => {
     });
   });
 
-  it('omits caption text when captions=false while preserving offset and cue', async () => {
+  it('omits caption text when captions=false while preserving offset, leading voice tag, and cue (r1-4)', async () => {
     const { transport, calls } = fakeRemote();
     const sink = remoteSink({
       transport,
@@ -403,10 +404,18 @@ describe('remoteSink', () => {
       captions: false,
       log: vi.fn(),
     });
-    sink.line?.('ヒミツのテキスト', 'whisper');
+    sink.line?.('[優しく]ヒミツのテキスト');
+    sink.play(pcm(50), 8000);
+    sink.line?.('[囁き]さらにヒミツ', 'whisper');
     sink.play(pcm(50), 8000);
     await sink.finish();
-    expect(calls[1][1]).toMatchObject({ offset: 0, text: null, cue: 'whisper' });
+    expect(calls[1][1]).toMatchObject({ offset: 0, text: null, tag: '[優しく]' });
+    expect(calls[3][1]).toMatchObject({
+      offset: 400,
+      text: null,
+      tag: '[囁き]',
+      cue: 'whisper',
+    });
   });
 
   it('starts a new remote generation on sample rate change without local fallback', async () => {
@@ -469,7 +478,7 @@ describe('remoteSink', () => {
     expect(transport.audio).toHaveBeenCalledOnce();
   });
 
-  it('cancels an active remote stream on stop and ignores later audio', async () => {
+  it('cancels an active remote stream on stop, skips cancel if never begun (r1-10), and ignores later audio', async () => {
     const { transport, calls } = fakeRemote();
     const sink = remoteSink({
       transport,
@@ -479,12 +488,26 @@ describe('remoteSink', () => {
       log: vi.fn(),
     });
     sink.play(pcm(50), 8000);
+    await new Promise((r) => setTimeout(r, 0));
     sink.stop();
     sink.stop();
     sink.play(pcm(50), 8000);
     await sink.finish();
     expect(calls.filter(([op]) => op === 'cancel')).toHaveLength(1);
     expect(calls.some(([op]) => op === 'end')).toBe(false);
+
+    // Synchronous play + stop before begin runs must not emit cancel for an un-begun stream.
+    const { transport: unbegun, calls: unbegunCalls } = fakeRemote();
+    const sUnbegun = remoteSink({
+      transport: unbegun,
+      sessionId: 's1',
+      routeGen: 8,
+      log: vi.fn(),
+    });
+    sUnbegun.play(pcm(50), 8000);
+    sUnbegun.stop();
+    await sUnbegun.finish();
+    expect(unbegunCalls).toEqual([]);
 
     const { transport: strErr } = fakeRemote({
       begin: vi.fn(async () => {

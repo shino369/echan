@@ -90,7 +90,7 @@ export function createDaemon(deps) {
   const sessions = createSessionRegistry();
   let lastSelectionSig = '';
   let lastRouteSig = '';
-  /** @type {{ routeGen: number, sessionKey: string | null } | null} */
+  /** @type {TargetDecision | null} */
   let activeCompanion = null;
   // The fork's Stop hook fires just before native turn/end. Match only opposite
   // sources and consume each pair, so repeated replies in one source still play.
@@ -164,6 +164,25 @@ export function createDaemon(deps) {
     return deps.companion?.getPolicy() ?? DEFAULT_COMPANION_POLICY;
   }
 
+  /**
+   * True when an earlier companion decision still matches the current policy and `routeGen`.
+   * @param {TargetDecision | null | undefined} decision
+   */
+  function stillCurrent(decision) {
+    if (!decision) return true;
+    const p = getPolicy();
+    if (!p.enabled || p.routeGen !== decision.routeGen) return false;
+    if (decision.action === 'local') return p.route === 'pc';
+    if (p.route === 'hold') return false;
+    if (decision.playRemote && !decision.playLocal && p.route !== 'phone') return false;
+    if (decision.playLocal && decision.playRemote && p.route !== 'both') return false;
+    return (
+      decision.sessionKey !== null &&
+      p.sharedSessions.includes(decision.sessionKey) &&
+      (p.selectionMode === 'all-shared' || p.selectedSession === decision.sessionKey)
+    );
+  }
+
   /** Resets progress suppression on selection changes and cancels stale companion playback. */
   function syncCompanionPolicy() {
     const p = getPolicy();
@@ -173,15 +192,13 @@ export function createDaemon(deps) {
       lastNoteBySession.clear();
       lastProgressAt = undefined;
     }
-    if (lastRouteSig && routeSig !== lastRouteSig && activeCompanion) {
-      const stillMatchesGen = p.enabled && p.routeGen === activeCompanion.routeGen;
-      const stillSelected =
-        activeCompanion.sessionKey !== null &&
-        p.sharedSessions.includes(activeCompanion.sessionKey) &&
-        (p.selectionMode === 'all-shared' || p.selectedSession === activeCompanion.sessionKey);
-      if (!stillMatchesGen || !stillSelected || p.route === 'hold') {
-        runner.cancel();
-      }
+    if (
+      lastRouteSig &&
+      routeSig !== lastRouteSig &&
+      activeCompanion &&
+      !stillCurrent(activeCompanion)
+    ) {
+      runner.cancel();
     }
     lastSelectionSig = selectionSig;
     lastRouteSig = routeSig;
@@ -238,17 +255,22 @@ export function createDaemon(deps) {
     );
   }
 
+  const LEADING_TAG = /^\[[^\]\n]*\]/;
+
   /**
    * Builds the delivery sink for one playback job.
    * When `playLocal` is false (`route=phone`), `deps.makeSink` is never invoked so local PC
    * speakers and `playerSink` cannot fire under any failure condition.
+   * In `Both` mode (`playLocal === true`), remote errors are isolated and never invoke `onHold`.
    * @param {VoiceConfig} config @param {boolean} toApp @param {TargetDecision | undefined} decision @param {SessionEntry | null | undefined} entry
+   * @param {() => void} [onRemoteDrop]
    * @returns {import('./sinks.js').Sink}
    */
-  function buildSink(config, toApp, decision, entry) {
+  function buildSink(config, toApp, decision, entry, onRemoteDrop) {
     if (!decision?.playRemote || !deps.companion || !entry) {
       return deps.makeSink(config, toApp);
     }
+    const holdOnDrop = !decision.playLocal;
     /** @type {import('./sinks.js').Sink | null} */
     let remote = null;
     /** @type {Error | null} */
@@ -258,12 +280,16 @@ export function createDaemon(deps) {
         sessionId: entry.id,
         routeGen: decision.routeGen,
         captions: decision.captions,
-        onDrop: (reason) => deps.companion?.onHold?.(reason.message, decision.routeGen),
+        onDrop: (reason) => {
+          onRemoteDrop?.();
+          if (holdOnDrop) deps.companion?.onHold?.(reason.message, decision.routeGen);
+        },
       });
     } catch (error) {
       initError = error instanceof Error ? error : new Error(String(error));
       log(`remote sink init: ${initError.message}`);
-      deps.companion.onHold?.(initError.message, decision.routeGen);
+      onRemoteDrop?.();
+      if (holdOnDrop) deps.companion.onHold?.(initError.message, decision.routeGen);
     }
     if (decision.playLocal) {
       const local = deps.makeSink(config, toApp);
@@ -280,16 +306,23 @@ export function createDaemon(deps) {
       };
     }
     if (decision.showLocalAvatar && toApp) {
-      // Display-only PC avatar: mirror captions/cues silently to Electron while audio plays remotely.
+      // Display-only PC avatar: mirror valid `/v1/command` payloads silently while audio plays remotely.
       const target = remote;
       return {
-        line: (text, cue) => {
-          target.line?.(text, cue);
-          void deps.app.send({
-            text: text.slice(0, 200),
-            for: lineSeconds(text),
-            ...(cue ? { cue } : {}),
-          });
+        line: (rawText, cue) => {
+          target.line?.(rawText, cue);
+          const lead = rawText.match(LEADING_TAG)?.[0];
+          const body = (lead ? rawText.slice(lead.length) : rawText).trim();
+          if (body) {
+            void deps.app.send({
+              text: body.slice(0, 200),
+              for: lineSeconds(body),
+              ...(lead && cue === undefined ? { tag: lead } : {}),
+            });
+          }
+          if (typeof cue === 'string' && cue) {
+            void deps.app.send({ cue });
+          }
         },
         play: (pcm, rate) => target.play(pcm, rate),
         finish: () => target.finish(),
@@ -300,7 +333,7 @@ export function createDaemon(deps) {
   }
 
   /**
-   * @typedef {{ kind: 'speak', job: Job, config: VoiceConfig, toApp: boolean, decision?: TargetDecision, entry?: SessionEntry | null }
+   * @typedef {{ kind: 'speak', job: Job, config: VoiceConfig, toApp: boolean, decision?: TargetDecision, entry?: SessionEntry | null, fallback?: { reply: string, clean: boolean, progress?: boolean } }
    *   | { kind: 'approval', line: string, harness: string, switches: ReturnType<DaemonDeps['loadSwitches']>, decision?: TargetDecision, entry?: SessionEntry | null }
    *   | { kind: 'bubble', reply: string, clean?: boolean, harness: string, config: VoiceConfig, progress?: boolean, toApp?: boolean, decision?: TargetDecision, entry?: SessionEntry | null, reason?: 'voice-off' | 'engine-down' | 'tts-failed' }} Task
    * @typedef {import('./runner.js').RunContext<Task>} RunContext
@@ -309,10 +342,10 @@ export function createDaemon(deps) {
   /**
    * A partial synthesis can already have sent PCM. Drain the sink before reporting failure.
    * @param {Job} job @param {VoiceConfig} config @param {boolean} toApp @param {RunContext} ctx
-   * @param {TargetDecision} [decision] @param {SessionEntry | null} [entry]
+   * @param {TargetDecision} [decision] @param {SessionEntry | null} [entry] @param {() => void} [onRemoteDrop]
    */
-  async function play(job, config, toApp, ctx, decision, entry) {
-    const sink = buildSink(config, toApp, decision, entry);
+  async function play(job, config, toApp, ctx, decision, entry, onRemoteDrop) {
+    const sink = buildSink(config, toApp, decision, entry, onRemoteDrop);
     ctx.onCancel(() => sink.stop());
     let played = false;
     const result = await deps.speak(job, config, {
@@ -325,10 +358,12 @@ export function createDaemon(deps) {
           Array.isArray(job.tags) ? displayLine(input, job.tags[0] ?? null) : input,
           job.cue
         ),
-      isAlive: job.tags ? ctx.isAlive : () => ctx.isAlive() && automatic(),
+      isAlive: job.tags
+        ? ctx.isAlive
+        : () => ctx.isAlive() && automatic() && stillCurrent(decision),
       log,
     });
-    if (!ctx.isAlive()) return false;
+    if (!ctx.isAlive() || !stillCurrent(decision)) return false;
     try {
       await sink.finish();
     } catch (error) {
@@ -354,8 +389,8 @@ export function createDaemon(deps) {
     let toApp = false;
     const wantLocalAvatar = switches.avatar && (!decision || decision.showLocalAvatar);
     if (wantLocalAvatar) {
-      toApp = await waitForAvatar(ctx.isAlive);
-      if (!ctx.isAlive() || !automatic()) return;
+      toApp = await waitForAvatar(() => ctx.isAlive() && stillCurrent(decision));
+      if (!ctx.isAlive() || !automatic() || !stillCurrent(decision)) return;
       if (toApp) void deps.app.send({ hook: 'approval' });
     }
     const localBubble = toApp && switches.bubble !== false;
@@ -364,7 +399,7 @@ export function createDaemon(deps) {
     if (switches.voice && deps.loadSwitches().voice) {
       const config = { ...deps.loadVoiceConfig(), style: null };
       if (await upOrStart(config.port, !(localBubble || remoteBubble))) {
-        if (!ctx.isAlive() || !automatic()) return;
+        if (!ctx.isAlive() || !automatic() || !stillCurrent(decision)) return;
         if (deps.loadSwitches().voice) {
           log(`${harness} approval: speaking`);
           if (await play({ requests: [line], harness }, config, toApp, ctx, decision, entry))
@@ -374,7 +409,7 @@ export function createDaemon(deps) {
         log(`${harness} approval: engine down`);
       }
     }
-    if (!ctx.isAlive()) return;
+    if (!ctx.isAlive() || !stillCurrent(decision)) return;
     const current = deps.loadSwitches();
     if (current.control || current.bubble === false) return;
     if (remoteBubble && (current.voice || current.avatar)) {
@@ -389,10 +424,7 @@ export function createDaemon(deps) {
   const runner = createRunner({
     /** @param {Task} task */
     run: async (task, ctx) => {
-      activeCompanion =
-        task.decision?.shareState && task.decision.action !== 'local'
-          ? { routeGen: task.decision.routeGen, sessionKey: task.decision.sessionKey }
-          : null;
+      activeCompanion = task.decision ?? null;
       try {
         if (task.kind === 'approval') return await announce(task, ctx);
         if (task.kind === 'bubble') {
@@ -402,17 +434,52 @@ export function createDaemon(deps) {
             progress: task.progress,
             clean: task.clean === true,
           });
-          if (!ctx.isAlive() || !automatic()) return;
+          if (!ctx.isAlive() || !automatic() || !stillCurrent(task.decision)) return;
           emitRemoteCaptions(lines, task.reason ?? 'voice-off', task.decision, task.entry);
           if (task.toApp !== false) {
             await showLines(lines, {
               send: deps.app.send,
-              isAlive: () => ctx.isAlive() && automatic(),
+              isAlive: () => ctx.isAlive() && automatic() && stillCurrent(task.decision),
             });
           }
           return;
         }
-        return await play(task.job, task.config, task.toApp, ctx, task.decision, task.entry);
+        let remoteDropped = false;
+        const ok = await play(
+          task.job,
+          task.config,
+          task.toApp,
+          ctx,
+          task.decision,
+          task.entry,
+          () => {
+            remoteDropped = true;
+          }
+        );
+        if (
+          !ok &&
+          !remoteDropped &&
+          ctx.isAlive() &&
+          automatic() &&
+          stillCurrent(task.decision) &&
+          task.fallback &&
+          task.decision &&
+          (task.decision.playRemote || task.decision.showRemoteAvatar)
+        ) {
+          const cur = deps.loadSwitches();
+          if (cur.bubble !== false && (cur.voice || cur.avatar)) {
+            const lines = await (deps.bubble ?? bubbleLines)(task.fallback.reply, task.config, {
+              harness: task.job.harness,
+              log,
+              progress: task.fallback.progress,
+              clean: task.fallback.clean,
+            });
+            if (ctx.isAlive() && automatic() && stillCurrent(task.decision)) {
+              emitRemoteCaptions(lines, 'tts-failed', task.decision, task.entry);
+            }
+          }
+        }
+        return ok;
       } finally {
         activeCompanion = null;
       }
@@ -488,8 +555,9 @@ export function createDaemon(deps) {
   /** @param {import('./events.js').DaemonEvent} input */
   async function handle(input) {
     const switches = deps.loadSwitches();
-    if (switches.control) return;
+    if (switches.control || (!switches.voice && !switches.avatar)) return;
     const { policy, entry, decision } = evaluate(input);
+    const activeDecision = policy.enabled ? decision : undefined;
     if (policy.enabled) {
       if (decision.action === 'drop') return;
       if (decision.action === 'state-only' || decision.action === 'hold') {
@@ -499,7 +567,6 @@ export function createDaemon(deps) {
     }
     const remoteActive = policy.enabled && (decision.playRemote || decision.showRemoteAvatar);
     if (input.event === 'approval') {
-      if (!switches.voice && !switches.avatar) return;
       emitState(input, decision, entry);
       const harness = input.harness ?? 'claude';
       void runner.start({
@@ -507,14 +574,14 @@ export function createDaemon(deps) {
         line: approvalLine(input.raw, harness),
         harness,
         switches,
-        decision: policy.enabled ? decision : undefined,
+        decision: activeDecision,
         entry,
       });
       return;
     }
     const wantLocalApp = switches.avatar && decision.showLocalAvatar;
     const toApp = wantLocalApp ? await deps.app.ensure() : false;
-    if (wantLocalApp && !automatic()) return;
+    if ((wantLocalApp && !automatic()) || !stillCurrent(activeDecision)) return;
     const hook = toApp ? toolHook(input) : null;
     if (hook) void deps.app.send({ hook });
     emitState(input, decision, entry);
@@ -546,7 +613,7 @@ export function createDaemon(deps) {
     // Transfer the writer to playback. Skipped events release it in the queue.
     /** @param {Task} task */
     function start(task) {
-      if (!automatic()) return;
+      if (!automatic() || !stillCurrent(activeDecision)) return;
       const id = input.writerId;
       input.writerId = undefined;
       void runner.start(task).finally(() => releaseWriter(id));
@@ -580,7 +647,7 @@ export function createDaemon(deps) {
       let progressReason = /** @type {'voice-off' | 'engine-down'} */ ('voice-off');
       if (switches.voice) {
         const up = await replyEngine(effectiveConfig.port);
-        if (queuedApprovals || !automatic()) return;
+        if (queuedApprovals || !automatic() || !stillCurrent(activeDecision)) return;
         if (up) {
           writeState({ lastId: picked.key, lastAt: picked.now });
           start({
@@ -595,8 +662,9 @@ export function createDaemon(deps) {
             },
             config: effectiveConfig,
             toApp,
-            decision: policy.enabled ? decision : undefined,
+            decision: activeDecision,
             entry,
+            fallback: { reply: picked.redacted, clean: picked.clean, progress: true },
           });
           log(`${input.harness} post_tool: speaking`);
           return;
@@ -614,7 +682,7 @@ export function createDaemon(deps) {
         config: effectiveConfig,
         progress: true,
         toApp,
-        decision: policy.enabled ? decision : undefined,
+        decision: activeDecision,
         entry,
         reason: progressReason,
       });
@@ -624,6 +692,8 @@ export function createDaemon(deps) {
 
     let reason = 'voice off';
     if (switches.voice) {
+      const replyText = replyOf(input);
+      const redactedReply = replyText ? redactSecrets(replyText) : '';
       const result = await handleStop(input, effectiveConfig, {
         up: replyEngine,
         start: (job) =>
@@ -632,11 +702,14 @@ export function createDaemon(deps) {
             job,
             config: effectiveConfig,
             toApp,
-            decision: policy.enabled ? decision : undefined,
+            decision: activeDecision,
             entry,
+            ...(replyText
+              ? { fallback: { reply: redactedReply, clean: redactedReply === replyText } }
+              : {}),
           }),
       });
-      if (queuedApprovals) return;
+      if (queuedApprovals || !stillCurrent(activeDecision)) return;
       log(`${input.harness} ${input.event}: ${result.spoken ? 'speaking' : result.reason}`);
       if (result.spoken) return;
       reason = result.reason ?? '';
@@ -658,7 +731,7 @@ export function createDaemon(deps) {
       harness: input.harness ?? 'claude',
       config: effectiveConfig,
       toApp,
-      decision: policy.enabled ? decision : undefined,
+      decision: activeDecision,
       entry,
       reason: reason === 'engine down' ? 'engine-down' : 'voice-off',
     });
@@ -680,13 +753,14 @@ export function createDaemon(deps) {
         return { ok: true };
       }
       if (getPolicy().enabled) {
+        const switches = deps.loadSwitches();
         const { decision, entry } = evaluate(input);
         if (decision.action === 'drop') {
           void releaseWriter(input.writerId);
           return { ok: true };
         }
         if (decision.action === 'state-only' || decision.action === 'hold') {
-          emitState(input, decision, entry);
+          if (switches.voice || switches.avatar) emitState(input, decision, entry);
           void releaseWriter(input.writerId);
           return { ok: true };
         }

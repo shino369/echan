@@ -69,8 +69,8 @@ describe('createSessionRegistry', () => {
     expect(reg.keyOf('s2')).toBe('codex:secret-uuid-b');
     expect(reg.observe({ harness: 'claude', session: null, raw: {} }, 250)).toBeNull();
 
-    // Refresh a so b becomes oldest, then observe c to evict b.
-    reg.observe({ harness: 'agy', session: 'secret-uuid-a', raw: { cwd: 'C:\\x\\kyoten' } }, 300);
+    // Refresh a without cwd so its existing workspace label is preserved (r1-9), then observe c to evict b.
+    reg.observe({ harness: 'agy', session: 'secret-uuid-a', raw: {} }, 300);
     const c = reg.observe({ harness: 'dsh', session: 'secret-uuid-c', raw: {} }, 400);
     expect(c?.id).toBe('s3');
     expect(reg.idOf('codex:secret-uuid-b')).toBeNull();

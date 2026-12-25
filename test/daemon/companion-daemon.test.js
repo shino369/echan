@@ -434,19 +434,11 @@ describe('companion daemon routing (1d)', () => {
     ]);
   });
 
-  test('logs async sendState/sendCaption errors and drops queued events if policy changes before handle runs', async () => {
-    /** @type {() => void} */
-    let releaseFirst = () => {};
-    const holdFirst = new Promise((r) => (releaseFirst = () => r(undefined)));
-    let calls = 0;
-    const { daemon, deps, setPolicy } = setupCompanion(
+  test('logs async sendState/sendCaption errors and drops stale queued events when policy changes mid-flight', async () => {
+    const errCase = setupCompanion(
       {},
       {
-        engineUp: async () => {
-          calls++;
-          if (calls === 1) await holdFirst;
-          return false;
-        },
+        engineUp: async () => false,
         companion: {
           sendState: vi.fn(async () => {
             throw new Error('state channel busy');
@@ -457,15 +449,34 @@ describe('companion daemon routing (1d)', () => {
         },
       }
     );
-    open.push(daemon);
-    daemon.event(stopEvent('最初のイベントだよ。', 'a', 'agy'));
-    daemon.event(stopEvent('2件目は途中でドロップだよ。', 'a', 'agy'));
+    open.push(errCase.daemon);
+    errCase.daemon.event(stopEvent('エラーログ確認だよ。', 'a', 'agy'));
+    await flush(errCase.daemon);
+    expect(errCase.deps.log).toHaveBeenCalledWith('companion state: state channel busy');
+    expect(errCase.deps.log).toHaveBeenCalledWith('companion caption: caption channel busy');
+
+    /** @type {() => void} */
+    let releaseFirst = () => {};
+    const holdFirst = new Promise((r) => (releaseFirst = () => r(undefined)));
+    let calls = 0;
+    const staleCase = setupCompanion(
+      {},
+      {
+        engineUp: async () => {
+          calls++;
+          if (calls === 1) await holdFirst;
+          return false;
+        },
+      }
+    );
+    open.push(staleCase.daemon);
+    staleCase.daemon.event(stopEvent('最初のイベントだよ。', 'a', 'agy'));
+    staleCase.daemon.event(stopEvent('2件目は途中でドロップだよ。', 'a', 'agy'));
     await new Promise((r) => setTimeout(r, 10));
-    setPolicy({ sharedSessions: [], selectedSession: null, routeGen: 2 });
+    staleCase.setPolicy({ sharedSessions: [], selectedSession: null, routeGen: 2 });
     releaseFirst();
-    await flush(daemon);
-    expect(deps.log).toHaveBeenCalledWith('companion state: state channel busy');
-    expect(deps.log).toHaveBeenCalledWith('companion caption: caption channel busy');
+    await flush(staleCase.daemon);
+    expect(staleCase.captions).toEqual([]);
   });
 
   test('speaks approval remotely when engine is up and falls back to remote caption on progress engine-down', async () => {
@@ -495,5 +506,136 @@ describe('companion daemon routing (1d)', () => {
     await flush(daemon);
     expect(captions).toHaveLength(1);
     expect(captions[0]).toMatchObject({ reason: 'engine-down' });
+  });
+
+  test('r1-1: re-checks policy/routeGen after async awaits and cancels local playback when switching to hold/phone', async () => {
+    /** @type {(v: boolean) => void} */
+    let releaseEngine = () => {};
+    const waitEngine = new Promise((r) => (releaseEngine = r));
+    const { daemon, makeSink, setPolicy } = setupCompanion(
+      { route: 'pc', desiredRoute: 'pc', routeGen: 1 },
+      {
+        engineUp: async () => waitEngine,
+        startEngine: async () => true,
+      }
+    );
+    open.push(daemon);
+
+    // Event starts on route=pc and awaits replyEngine().
+    daemon.event(stopEvent('PC待機中にホールド切替だよ。', 'a', 'agy'));
+    await new Promise((r) => setTimeout(r, 10));
+    // Transition to hold (routeGen 2) before engine resolves.
+    setPolicy({ route: 'hold', routeGen: 2 });
+    releaseEngine(true);
+    await flush(daemon);
+    expect(makeSink).not.toHaveBeenCalled();
+
+    // Active local playback is cancelled when policy transitions from pc to hold.
+    /** @type {() => void} */
+    let releaseSpeak = () => {};
+    const holdSpeak = new Promise((r) => (releaseSpeak = () => r(undefined)));
+    const localRun = setupCompanion(
+      { route: 'pc', desiredRoute: 'pc', routeGen: 1 },
+      {
+        speak: vi.fn(async (_job, _cfg, { play }) => {
+          play(Buffer.alloc(16), 24000);
+          await holdSpeak;
+          return true;
+        }),
+      }
+    );
+    open.push(localRun.daemon);
+    localRun.daemon.event(stopEvent('PCで再生中に移動だよ。', 'a', 'agy'));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(localRun.localSinks).toHaveLength(1);
+    localRun.setPolicy({ route: 'hold', routeGen: 2 });
+    expect(localRun.localSinks[0].stop).toHaveBeenCalledOnce();
+    releaseSpeak();
+    await flush(localRun.daemon);
+  });
+
+  test('r1-2: remote init or write error in Both mode does NOT call onHold or silence later PC playback', async () => {
+    const { daemon, makeSink, onHold } = setupCompanion(
+      { route: 'both', desiredRoute: 'both', routeGen: 1 },
+      {
+        transport: {
+          audio: vi.fn(async () => {
+            throw new Error('phone dropped');
+          }),
+        },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('1件目のBothだよ。', 'a', 'agy'));
+    await flush(daemon);
+    expect(onHold).not.toHaveBeenCalled();
+    expect(makeSink).toHaveBeenCalledTimes(1);
+
+    daemon.event(stopEvent('2件目もPCで鳴るよ。', 'a', 'agy'));
+    await flush(daemon);
+    expect(makeSink).toHaveBeenCalledTimes(2);
+  });
+
+  test('r1-3: display-only PC avatar sends valid /v1/command payloads (strips [tag] and separates cue)', async () => {
+    const { daemon, app } = setupCompanion(
+      { route: 'phone', avatarTarget: 'pc' },
+      {
+        app: { ensure: vi.fn(async () => true), send: vi.fn(async () => true) },
+        speak: vi.fn(async (_job, _cfg, { play, onLine }) => {
+          onLine?.('[優しく]えらいえらい。');
+          play(Buffer.alloc(16), 24000);
+          return true;
+        }),
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('えらいえらい。', 'a', 'agy'));
+    await flush(daemon);
+    const textCall = app.send.mock.calls.find(
+      (/** @type {[Record<string, unknown>]} */ [cmd]) => 'text' in cmd
+    );
+    expect(textCall?.[0]).toEqual({
+      text: 'えらいえらい。',
+      for: expect.any(Number),
+      tag: '[優しく]',
+    });
+    expect('cue' in (textCall?.[0] ?? {})).toBe(false);
+  });
+
+  test('r1-5: TTS synthesis failure during speak falls back to remote tts-failed caption', async () => {
+    const { daemon, captions, makeSink } = setupCompanion(
+      { route: 'phone', avatarTarget: 'phone' },
+      {
+        engineUp: async () => true,
+        speak: vi.fn(async () => false),
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('合成失敗したよ。', 'a', 'agy'));
+    await flush(daemon);
+    expect(makeSink).not.toHaveBeenCalled();
+    expect(captions).toHaveLength(1);
+    expect(captions[0]).toMatchObject({
+      reason: 'tts-failed',
+      lines: [{ text: '合成失敗したよ。', tag: '[優しく]' }],
+    });
+  });
+
+  test('r1-7: emits no remote state events when both voice and avatar switches are off', async () => {
+    const { daemon, states } = setupCompanion(
+      { route: 'phone', sharedSessions: ['agy:a', 'codex:b'], selectedSession: 'agy:a' },
+      {
+        loadSwitches: () => ({ voice: false, avatar: false, bubble: true, progress: false }),
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('選択セッションだよ。', 'a', 'agy'));
+    daemon.event(approvalEvent('b', 'codex', 'Bash'));
+    daemon.event({
+      harness: 'agy',
+      payload: { hook_event_name: 'PreToolUse', session_id: 'a' },
+    });
+    await flush(daemon);
+    expect(states).toEqual([]);
   });
 });

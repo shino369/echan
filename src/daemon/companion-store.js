@@ -72,7 +72,29 @@ export function loadCompanionPolicy(
       policy: failClosedHold(),
     };
   }
-  const normalized = normalizeCompanionPolicy(parsed);
+  const record = /** @type {Record<string, unknown>} */ (parsed);
+  const validEnabled = typeof record.enabled === 'boolean';
+  const validRoute =
+    typeof record.route === 'string' &&
+    COMPANION_ROUTES.includes(/** @type {CompanionRoute} */ (record.route));
+  const validDesired =
+    record.desiredRoute === undefined ||
+    (typeof record.desiredRoute === 'string' &&
+      COMPANION_ROUTES.includes(/** @type {CompanionRoute} */ (record.desiredRoute)));
+  const validGen =
+    record.routeGen === undefined ||
+    (typeof record.routeGen === 'number' &&
+      Number.isSafeInteger(record.routeGen) &&
+      record.routeGen >= 0);
+  if (!validEnabled || !validRoute || !validDesired || !validGen) {
+    return {
+      ok: false,
+      present: true,
+      error: 'corrupt companion policy fields',
+      policy: failClosedHold(),
+    };
+  }
+  const normalized = normalizeCompanionPolicy(record);
   if (normalized.enabled && normalized.route === 'phone' && !phoneConnected) {
     return {
       ok: true,
@@ -139,41 +161,52 @@ export function transitionCompanionRoute(
     const loaded = loadCompanionPolicy(file, { phoneConnected, exists, readFile });
     return { ok: false, error: `unknown route "${nextRoute}"`, policy: loaded.policy };
   }
-  return withConfigLock(
-    file,
-    () => {
-      const loaded = loadCompanionPolicy(file, { phoneConnected: true, exists, readFile });
-      if (!loaded.ok && !(force && nextRoute === 'pc')) {
-        return {
-          ok: false,
-          error: loaded.error ?? 'corrupt companion policy',
-          policy: loaded.policy,
-        };
-      }
-      const current = loaded.policy;
-      if (nextRoute === 'phone' && !phoneConnected) {
-        return { ok: false, error: 'phone not connected', policy: current };
-      }
-      /** @type {CompanionPolicy} */
-      const next = normalizeCompanionPolicy({
-        ...current,
-        enabled: true,
-        route: nextRoute,
-        desiredRoute: nextRoute === 'hold' ? current.desiredRoute : nextRoute,
-        routeGen: current.routeGen + 1,
-      });
-      try {
-        write(file, next);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
+  try {
+    return withConfigLock(
+      file,
+      () => {
+        const loaded = loadCompanionPolicy(file, { phoneConnected: true, exists, readFile });
+        if (!loaded.ok && !(force && nextRoute === 'pc')) {
+          return {
+            ok: false,
+            error: loaded.error ?? 'corrupt companion policy',
+            policy: loaded.policy,
+          };
+        }
+        const current = loaded.policy;
+        if (nextRoute === 'phone' && !phoneConnected) {
+          return { ok: false, error: 'phone not connected', policy: current };
+        }
         /** @type {CompanionPolicy} */
-        const safePolicy = current.route === 'pc' ? current : { ...current, route: 'hold' };
-        return { ok: false, error: message, policy: safePolicy };
-      }
-      return { ok: true, policy: next };
-    },
-    lockOptions
-  );
+        const next = normalizeCompanionPolicy({
+          ...current,
+          enabled: true,
+          route: nextRoute,
+          desiredRoute: nextRoute === 'hold' ? current.desiredRoute : nextRoute,
+          routeGen: current.routeGen + 1,
+        });
+        try {
+          write(file, next);
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          /** @type {CompanionPolicy} */
+          const safePolicy = current.route === 'pc' ? current : { ...current, route: 'hold' };
+          return { ok: false, error: message, policy: safePolicy };
+        }
+        return { ok: true, policy: next };
+      },
+      lockOptions
+    );
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const loaded = loadCompanionPolicy(file, { phoneConnected: false, exists, readFile });
+    /** @type {CompanionPolicy} */
+    const safePolicy =
+      loaded.ok && loaded.policy.route === 'pc'
+        ? loaded.policy
+        : { ...loaded.policy, route: 'hold' };
+    return { ok: false, error: message, policy: safePolicy };
+  }
 }
 
 /**

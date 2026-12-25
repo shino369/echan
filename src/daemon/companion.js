@@ -127,16 +127,17 @@ export function createSessionRegistry({ max = 64 } = {}) {
       const key = sessionKey(input);
       if (!key) return null;
       const harness = typeof input.harness === 'string' && input.harness ? input.harness : 'claude';
-      const label = sessionLabel(input);
+      const nextLabel = sessionLabel(input);
       const existing = byKey.get(key);
       if (existing) {
         byKey.delete(key);
+        const label = nextLabel !== harness ? nextLabel : existing.label;
         const updated = { ...existing, harness, label, lastSeenAt: at };
         byKey.set(key, updated);
         return updated;
       }
       const id = `s${++seq}`;
-      const entry = { key, id, harness, label, lastSeenAt: at };
+      const entry = { key, id, harness, label: nextLabel, lastSeenAt: at };
       byKey.set(key, entry);
       byId.set(id, key);
       while (byKey.size > max) {

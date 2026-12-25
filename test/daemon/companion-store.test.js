@@ -189,4 +189,36 @@ describe('companion-store (1e)', () => {
     bridge?.onHold?.('lost', 4);
     expect(bridge?.getPolicy()).toMatchObject({ route: 'hold', routeGen: 4 });
   });
+
+  test('r1-6 and r1-8: fails closed on corrupt JSON fields inside an object and catches lock errors', () => {
+    const dir = fresh('comp-strict-');
+    for (const [name, content] of [
+      ['bad-route.json', JSON.stringify({ enabled: true, route: 'phon' })],
+      ['empty-obj.json', JSON.stringify({})],
+      ['bad-enabled.json', JSON.stringify({ enabled: 'true', route: 'phone' })],
+    ]) {
+      const f = path.join(dir, name);
+      fs.writeFileSync(f, content, 'utf8');
+      expect(loadCompanionPolicy(f)).toMatchObject({
+        ok: false,
+        present: true,
+        policy: { enabled: true, route: 'hold' },
+      });
+    }
+
+    // Lock timeout returns a fail-closed result instead of throwing uncaught.
+    const lockedFile = path.join(dir, 'locked.json');
+    saveCompanionPolicy(
+      lockedFile,
+      normalizeCompanionPolicy({ enabled: true, route: 'phone', routeGen: 2 })
+    );
+    fs.writeFileSync(`${lockedFile}.lock`, 'other-owner');
+    const timedOut = transitionCompanionRoute(lockedFile, 'pc', {
+      lockOptions: { lockTimeoutMs: 30, staleMs: 60_000 },
+    });
+    expect(timedOut.ok).toBe(false);
+    expect(timedOut.error).toMatch(/timed out/);
+    expect(timedOut.policy.route).toBe('hold');
+    fs.rmSync(`${lockedFile}.lock`, { force: true });
+  });
 });
