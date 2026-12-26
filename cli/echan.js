@@ -48,6 +48,7 @@ import { recordClone, setup } from './setup.js';
 import { download, installModel, packModel, pinnedModel } from './assets.js';
 import { installSpeech } from './speech.js';
 import { loadConfig } from '../src/voice/config.js';
+import { englishProse, toSpeech } from '../src/voice/speech.js';
 import { importViewer } from '../src/tools/import-viewer.js';
 import { importModel, locateModel3 } from '../src/tools/import-model.js';
 
@@ -83,7 +84,7 @@ copied out of it, such as the kyoten plugin)
                                   Install speech.cpp with its official installer script (latest,
                                   or <v>); the installer checks SHA-256 and adds it to PATH unless
                                   --no-modify-path is given
-  voice <command…>                Any engine command: status, stop, model, voice, asr, test,
+  voice <command…>                Any engine command: status, stop, model, voice, english, asr, test,
                                   make, import (echan voice help prints their usage)
   bubble on|off                   Show or hide the speech bubble (also controls bubble fallback)
   progress on|off                 Speak or show mid-task progress notes on PostToolUse
@@ -401,6 +402,13 @@ async function runVoice(args, deps) {
   const [sub] = args;
   if (sub === undefined) throw new UsageError('voice takes on, off, or an engine command');
   if (sub === 'install') return runVoiceInstall(args.slice(1), deps);
+  if (sub === 'test') {
+    const config = loadConfig(settingsFileOf(deps));
+    const text = args.slice(args[1] === '--harness' ? 3 : 1).join(' ');
+    if (config.english && englishProse(toSpeech(text, config).join(' '))) {
+      return sendSpeech(deps, { text, wait: true }, '/v1/english-test');
+    }
+  }
   if (sub === 'stop') {
     await unlessDown(call(deps, '/v1/stop', { json: {}, daemon: true }));
     return voiceCli(args, deps);
@@ -834,8 +842,13 @@ async function runSay(args, deps) {
     }
   }
   if (values.wait) body.wait = true;
-  const timeoutMs = values.wait ? SAY_WAIT_MS : SAY_START_MS;
-  const post = () => call(deps, '/v1/say', { json: body, daemon: true, timeoutMs });
+  return sendSpeech(deps, body, '/v1/say');
+}
+
+/** @param {Deps} deps @param {{text:string,cue?:string|null,wait?:boolean}} body @param {string} route */
+async function sendSpeech(deps, body, route) {
+  const timeoutMs = body.wait ? SAY_WAIT_MS : SAY_START_MS;
+  const post = () => call(deps, route, { json: body, daemon: true, timeoutMs });
   let res = await unlessDown(post());
   if (res === undefined) {
     if (!(await startDaemonDetached(deps))) {
@@ -845,11 +858,11 @@ async function runSay(args, deps) {
     res = await post();
   }
   if (res.status !== 200) return failed(deps, res);
-  if (values.wait && res.json?.spoken === false) {
+  if (body.wait && res.json?.spoken === false) {
     deps.err('Error: the line was not spoken\nFix: echan voice status');
     return 1;
   }
-  deps.out(values.wait ? 'say done' : 'say queued');
+  deps.out(body.wait ? 'say done' : 'say queued');
   return 0;
 }
 

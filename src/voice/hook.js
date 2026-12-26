@@ -8,8 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { findLastLine } from '../agents/input.js';
 import { lastReplyFromTranscript, readTranscriptTail } from '../agents/transcript.js';
-import { redactSecrets } from '../agents/redact.js';
-import { toSpeech } from './speech.js';
+import { redactReply, toSpeech } from './speech.js';
 
 /**
  * @typedef {{
@@ -244,7 +243,7 @@ export function progressOf(input) {
 
 /**
  * @param {HookInput} input the plugin's stop event
- * @param {{ maxChars: number, chunkChars: number, port: number }} config
+ * @param {{ maxChars: number, chunkChars: number, port: number, english?: boolean }} config
  * @param {{
  *   up: (port: number) => Promise<boolean>,
  *   start: (job: Job) => void,
@@ -257,7 +256,7 @@ export async function handleStop(input, config, deps) {
   }
   const reply = replyOf(input);
   if (!reply) return { spoken: false, reason: 'no reply' };
-  const redacted = redactSecrets(reply);
+  const redacted = redactReply(reply, config.english);
   const clean = redacted === reply;
   const requests = toSpeech(reply, config, { clean });
   if (requests.length === 0) return { spoken: false, reason: 'nothing to speak' };
@@ -278,6 +277,7 @@ export async function handleStop(input, config, deps) {
  * @param {HookInput} input
  * @param {{
  *   chunkChars: number,
+ *   english?: boolean,
  *   progress?: { enabled: boolean, cooldownMs: number, skipWhilePlaying: boolean, maxChars: number },
  * }} config
  * @param {{
@@ -302,13 +302,14 @@ export function selectProgress(input, config, deps) {
   const session = input.session ?? String(input.raw?.conversationId ?? input.raw?.session_id ?? '');
   const key = session ? `${session}:${note.id}` : note.id;
   if (prev.lastId === key) return { ok: false, reason: 'already spoken' };
-  const redacted = redactSecrets(note.text);
+  const redacted = redactReply(note.text, config.english);
   const clean = redacted === note.text;
   const requests = toSpeech(
     note.text,
     {
       maxChars: prog.maxChars,
       chunkChars: config.chunkChars,
+      english: config.english,
     },
     { clean }
   );

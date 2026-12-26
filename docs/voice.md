@@ -1,4 +1,4 @@
-# echan voice — speaking replies in Japanese
+# echan voice — speaking replies
 
 The voice half of echan. It speaks the coding agent's final Japanese reply aloud using local
 [Drama-3-Japanese](https://huggingface.co/Aratako/Drama-3-Japanese) (`Q4_K` GGUF) or
@@ -13,6 +13,82 @@ It runs on **macOS (Apple Silicon / Metal)** and **Windows 11 (Vulkan, e.g. RTX 
 supported agent CLIs, the hooks, and the voice/avatar switches are in the [README](../README.md),
 and the daemon in [design.md](design.md); this page covers the engine, the models, the voices, and
 `<data>/config.json` (`tts` object and top-level `progress` flag).
+
+## Experimental English
+
+Japanese remains the default. With English enabled, a reply or progress note consisting
+of Latin-script prose goes to **KittenTTS 2**. E-chan uses the Sweet Soft English
+reference (`ref34`), the stable preset and seed 13 for the first take. Automatic
+speech still strips markup, paths and secrets. It reads the text directly up to
+the reply or progress limit, bypassing Japanese summaries and style tagging.
+This is a script heuristic. Other Latin-script languages can trigger it too.
+Mixed Japanese replies still follow the Japanese rules. It does not translate.
+
+Keep the normal speech.cpp engine running for Japanese and take verification.
+Use Qwen3-ASR for English checks. The English worker starts on first use and
+exits after one minute idle, on stop or when switching English models.
+Only one English worker runs at once. Cold starts take longer.
+
+### Setup
+
+First set up Japanese speech below. Run `node cli/echan.js voice english` to see
+the interpreter and cache paths. Use a dedicated Python 3.12 environment.
+On Windows with an RTX 5090, the tested setup in PowerShell is
+
+```powershell
+$kitten = Join-Path $env:APPDATA 'echan\kitten'
+uv venv --python 3.12 "$kitten\venv"
+uv pip install --python "$kitten\venv\Scripts\python.exe" --index-url https://download.pytorch.org/whl/cu130 torch==2.11.0 torchaudio==2.11.0
+uv pip install --python "$kitten\venv\Scripts\python.exe" kittenml==0.9.9
+```
+
+With a custom data folder, put `kitten/venv` under `ECHAN_HOME`. Alternatively,
+set `ECHAN_KITTEN_PYTHON` to an existing interpreter and `ECHAN_KITTEN_CACHE`
+to its model cache. The CLI and daemon must inherit the same environment.
+Restart the daemon after changing those paths. Model files are local to this
+machine. See the [KittenTTS 2 model and license](https://huggingface.co/KittenML/kitten-tts-2)
+before use. Powered by KittenML.
+
+```sh
+node cli/echan.js voice english on
+node cli/echan.js voice on
+node cli/echan.js voice test "Hey, Shino! How's your morning going?"
+node cli/echan.js voice english off
+```
+
+`voice english on` downloads missing weights without loading another model before
+setting `tts.english` to true. It does not turn on the master voice switch.
+Subsequent Kitten synthesis runs offline. Disable English alone with
+`voice english off`. Use `voice stop` to interrupt current playback.
+An English `voice test` uses the daemon and requires the voice switch on,
+so testing does not start a second copy of the English model.
+
+### English whispers
+
+Explicit `[whisper]`, `[whispers]` or `[囁き]` at the start of an English
+`say` line selects the Night Train voice and multilingual **Drama 3**.
+The other E-chan tags (including `[gentle]` for `[優しく]`) select avatar cues
+with the normal Kitten voice. Use one leading tag. The Kitten clone alone
+does not produce a reliable whisper.
+
+For whispers only, install speech.cpp with worker protocol 4 (tested with
+0.20.0) and download [Drama 3 Q4_K](https://huggingface.co/sakasegawa/drama-3-GGUF)
+to `~/Models/drama-3/Drama-35B-A3B-v3-Q4_K.gguf` or set
+`ECHAN_ENGLISH_DRAMA` to its absolute path. Built with Fish Audio.
+Allow memory for the 20.79 GB model **in addition** to the main engine.
+Use a small Japanese model such as Irodori v5 PDD2 alongside it.
+
+```sh
+# With both voice and English on
+node cli/echan.js control on
+node cli/echan.js say --wait "[whisper] You can rest your head on my shoulder."
+node cli/echan.js control off
+```
+
+The bundled reference files are synthetic E-chan clips. Normal speech uses
+`src/voice/voices/echan-en-ref34.wav` and the matching transcript in
+`kitten.py`. The whisper uses `echan-en-whisper.voice.gguf`. Neither
+overwrites the imported voice library or the Japanese speaker selection.
 
 ---
 

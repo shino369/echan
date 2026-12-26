@@ -19,6 +19,28 @@ import { fresh } from '../support.js';
 
 const config = loadConfig(path.join(fresh(), 'config.json'));
 
+it('English preview uses the daemon worker, respects voice and cannot unlock manual speech', async () => {
+  const flags = { voice: true, avatar: false, control: false };
+  const voice = { ...config, english: true };
+  const { daemon, spoken } = setup({ loadSwitches: () => flags, loadVoiceConfig: () => voice });
+  try {
+    const text = 'Hey Shino!';
+    expect(await daemon.say({ text })).toMatchObject({ ok: false });
+    expect(await daemon.say({ text: 'こんにちは' }, true)).toMatchObject({ ok: false });
+    const result = await daemon.say({ text }, true);
+    expect(result.ok).toBe(true);
+    if (result.ok) await result.done;
+    expect(spoken).toHaveLength(1);
+    flags.voice = false;
+    expect(await daemon.say({ text }, true)).toMatchObject({ ok: false });
+    flags.voice = true;
+    voice.english = false;
+    expect(await daemon.say({ text }, true)).toMatchObject({ ok: false });
+  } finally {
+    daemon.close();
+  }
+});
+
 /** @param {string} reply @param {string} [session] */
 const stop = (reply, session = 's') => ({
   harness: 'claude',

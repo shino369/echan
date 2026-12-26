@@ -5,6 +5,32 @@
  */
 import { REDACTED, redactSecrets } from '../agents/redact.js';
 
+const EMPHASIS = /(\*\*|~~|\*)(?=\S)([^\n]*?\S)\1/g;
+
+/** Normalize before the hook's first redaction too, since the dialogue box
+ * may receive only the redacted copy. In **password:** the final ** would
+ * otherwise be mistaken for the value.
+ * @param {string} text @param {boolean} [english]
+ */
+export function redactReply(text, english = false) {
+  if (!english) return redactSecrets(text);
+  // A label may contain the separator, or the separator can follow the
+  // entire link. Keep ordinary links intact for the markup pass.
+  const labels = text.replace(/\[([^[\]\n]+)\]\([^\n)]*\)/g, (link, label, offset) => {
+    const key = label.replace(/^[*_~]+|[*_~]+$/g, '').trim();
+    return /[=:]$/.test(key) ||
+      /^\s*[=:]/.test(text.slice(offset + link.length, offset + link.length + 32))
+      ? key
+      : link;
+  });
+  const plain = labels
+    .replace(/(?<![\w*~])[_*~]+(?=[a-z0-9][\w-]*[*~]*\s*[:=])/gi, '')
+    .replace(/([:=])[*_~]+(?=\s)/g, '$1')
+    .replace(/([a-z0-9])[*_~]+(?=\s*[:=])/gi, '$1')
+    .replace(EMPHASIS, '$2');
+  return redactSecrets(plain);
+}
+
 /** A reply is spoken only when this share of its letters is kana or kanji (the language guard's MIN_SHARE). */
 export const MIN_JAPANESE_SHARE = 0.2;
 
@@ -400,12 +426,19 @@ export function stripPaths(text) {
  * markdown symbols, pictographs, and secrets.
  *
  * @param {string} text
- * @param {{ clean?: boolean, keepNumbers?: boolean, keepScopes?: boolean, dropInlineCode?: boolean, isTag?: (tag: string) => boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`; `keepScopes`: keep v5 scoped tags (`<soft>…</soft>`); `dropInlineCode`: drop backticked code spans for language detection
+ * @param {{ clean?: boolean, english?: boolean, keepNumbers?: boolean, keepScopes?: boolean, dropInlineCode?: boolean, isTag?: (tag: string) => boolean }} [options] See toSpeech and scriptRequests.
  * @returns {string}
  */
 function stripMarkup(
   text,
-  { clean = false, keepNumbers = false, keepScopes = false, dropInlineCode = false, isTag } = {}
+  {
+    clean = false,
+    english = false,
+    keepNumbers = false,
+    keepScopes = false,
+    dropInlineCode = false,
+    isTag,
+  } = {}
 ) {
   const kept = [];
   let fence = null;
@@ -459,11 +492,10 @@ function stripMarkup(
   );
   // A clean input can skip re-redacting only when stripping changed nothing before
   // redaction; markup removal can bring text together into a new secret pattern.
-  const safe = clean && !dropped && !codeChanged && joined === text ? prose : redactSecrets(prose);
+  const safe =
+    clean && !dropped && !codeChanged && prose === text ? prose : redactReply(prose, english);
   const withoutPaths = stripPaths(
-    safe
-      .split(REDACTED)
-      .join(' ')
+    (english ? safe : safe.split(REDACTED).join(' '))
       .replace(keepScopes ? SCRIPT_HTML_BLOCK : HTML_BLOCK, ' ')
       .replace(/<[^>]+>/g, (tag) => {
         const scoped = /^<(\/?)([a-z][\w-]*)>$/.exec(tag);
@@ -477,19 +509,28 @@ function stripMarkup(
       })
       .replace(/https?:\/\/[^<\s()（）「」、。]+/g, ' ')
   );
+  const normalized = withoutPaths
+    .replace(/\b[\w-]+\.[a-z]{1,5}:\d+\b/gi, ' ')
+    // A manual countdown like "3. 2. 1." looks like an ordered list.
+    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|(\d+[.)]\s+))/gm, keepNumbers ? '$1' : '')
+    .replace(EMPHASIS, '$2')
+    .replace(new RegExp(`(?:${PICTOGRAPHS.source})+[ \\t]+`, 'gu'), '\n')
+    // A heart ends the persona's sentence: "終わったよ♡手で" would run together once it is dropped.
+    .replace(
+      /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー])[♡♥❤💕💖💗]+️?(?=[\p{L}\p{N}])/gu,
+      '。'
+    )
+    .replace(PICTOGRAPHS, '');
+  // Removing emphasis or a link can expose an assignment. Check again
+  // before splitting or turning the underscore in API_KEY into a space.
+  // Strip delivery scopes before the final assignment check, while keys
+  // such as API_KEY still contain their underscores.
+  const cleaned = english
+    ? redactSecrets(normalized.replace(SCOPED_TAG_RE, '')).split(REDACTED).join(' ')
+    : normalized;
+  const preserveCase = english && englishProse(cleaned);
   return (
-    withoutPaths
-      .replace(/\b[\w-]+\.[a-z]{1,5}:\d+\b/gi, ' ')
-      // A manual countdown like "3. 2. 1." looks like an ordered list.
-      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|(\d+[.)]\s+))/gm, keepNumbers ? '$1' : '')
-      .replace(/(\*\*|~~|\*)(?=\S)([^\n]*?\S)\1/g, '$2')
-      .replace(new RegExp(`(?:${PICTOGRAPHS.source})+[ \\t]+`, 'gu'), '\n')
-      // A heart ends the persona's sentence: "終わったよ♡手で" would run together once it is dropped.
-      .replace(
-        /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー])[♡♥❤💕💖💗]+️?(?=[\p{L}\p{N}])/gu,
-        '。'
-      )
-      .replace(PICTOGRAPHS, '')
+    cleaned
       // Forms Drama reads badly (measured, voice-plugin task s1): "#81" as a
       // hashtag, "Q4_K_M" mumbled, a vowel-less word such as "pnpm" cut short.
       .replace(/#(?=\d)/g, '')
@@ -498,7 +539,7 @@ function stripMarkup(
         keepScopes
           ? /\[[^\]\n]*\]|\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g
           : /\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g,
-        (match) => (match.startsWith('[') ? match : match.toUpperCase())
+        (match) => (preserveCase || match.startsWith('[') ? match : match.toUpperCase())
       )
       .replace(/[（(「『[]\s*(?:(?:→|->|=>|[-–—・:,、])\s*)*[）)」』\]]/g, '')
   );
@@ -760,19 +801,69 @@ export function scriptRequests(text, chunkChars, scoped, v5 = false, isTag) {
 }
 
 /**
+ * Choose once per job. Japanese with technical terms keeps its existing
+ * voice and sample rate. Only Latin prose opts in.
+ * @param {string} text
+ */
+export function englishProse(text) {
+  // A countdown can carry Latin delivery tags but no English words.
+  return (
+    /[a-z]/i.test(stripScriptTags(text)) && !/\p{L}/u.test(text.replace(/\p{Script=Latin}/gu, ''))
+  );
+}
+
+/** Keep English punctuation and word boundaries when joining short sentences.
+ * @param {string} prose @param {number} maxChars
+ */
+function englishRequests(prose, maxChars) {
+  if (!(maxChars > 0) || /^\s*[\w-]+\s*=\s*$/.test(prose)) return [];
+  const width = Math.min(140, maxChars);
+  /** @type {string[]} */
+  const out = [];
+  let used = 0;
+  for (const part of splitRequests(prose, width, false)) {
+    const last = out.length - 1;
+    used += part.length + (last >= 0 ? 1 : 0);
+    if (used > maxChars) break;
+    if (last >= 0 && out[last].length + 1 + part.length <= width) out[last] += ' ' + part;
+    else out.push(part);
+  }
+  return out;
+}
+
+/** @param {string} text @param {(tag:string)=>boolean} isTag */
+export function englishScript(text, isTag) {
+  // Do not reinterpret a Japanese script or a tagged countdown as English
+  // just because Markdown cleanup removes words inside parentheses.
+  if (!englishProse(text)) return null;
+  // Parse dialogue with the same tag/link rules as scriptRequests. Strip
+  // scopes only afterwards so [event]<slow>(words)</slow> never becomes a link.
+  const prose = stripMarkup(text, {
+    keepNumbers: true,
+    keepScopes: true,
+    english: true,
+    isTag,
+  });
+  return englishProse(prose) ? englishRequests(prose, Infinity) : null;
+}
+
+/**
  * The requests to speak for one reply, untagged; empty when nothing should be spoken.
  *
  * @param {unknown} text the agent's reply
- * @param {{ maxChars: number, chunkChars: number }} config
+ * @param {{ maxChars: number, chunkChars: number, english?: boolean }} config
  * @param {{ clean?: boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`
  * @returns {string[]}
  */
 export function toSpeech(text, config, options = {}) {
   if (typeof text !== 'string' || text.trim() === '') return [];
-  const prose = stripMarkup(text, options);
+  const prose = stripMarkup(text, { ...options, english: config.english });
   const shareText = text.includes('`')
     ? stripMarkup(text, { ...options, dropInlineCode: true })
     : prose;
+  if (config.english && englishProse(shareText) && englishProse(prose)) {
+    return englishRequests(prose, config.maxChars);
+  }
   if (japaneseShare(shareText) < MIN_JAPANESE_SHARE) return [];
   const out = [];
   let total = 0;

@@ -173,6 +173,14 @@ test('avatar only: tool calls move her, and the reply goes to the dialogue box',
   expect(asked).toEqual([]);
 });
 
+test('English opt-in sends a redacted English reply to the avatar without a Japanese rewrite', async () => {
+  setSwitches({ voice: false, avatar: true }, { english: true, jev: false });
+  await hook(stop('Hey, Shino! Let me see. **API_KEY:** hiddenvalue', 'english'));
+  await expect.poll(bubbleText, { timeout: 5000 }).toContain('Hey, Shino! Let me see.');
+  expect(await bubbleText()).not.toContain('hiddenvalue');
+  expect(asked).toEqual([]);
+});
+
 test('avatar menu toggles Speech bubble and Progress notes in the single config.json, and post_tool uses bubble when voice is off', async () => {
   await request({
     socketPath: ctx.daemonSock,

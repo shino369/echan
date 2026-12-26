@@ -34,6 +34,7 @@ import {
 import { claimGeneration, stopRecorded } from './proc.js';
 import { toSpeech } from './speech.js';
 import { readJevKey, resolveTagger } from './tag.js';
+import { kittenPaths, workerCommand } from './english.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // ECHAN_VOICE_DIR points at another voice folder (its config.json, voices, and pid records), the
@@ -353,14 +354,17 @@ export function statusLines(config, facts) {
     `engine: ${facts.up ? 'up' : 'down'} (${engineMeta})`,
     `voice file: ${facts.voiceFile ? `${config.voice} (${config.voiceFile})` : 'missing (run voice.js make or voice.js import)'}`,
     `tagger: ${tagger}`,
+    ...(config.english ? [ENGLISH_ON] : []),
   ];
 }
 
+const ENGLISH_ON =
+  'English: on (KittenTTS 2, Sweet Soft ref34, stable, seed 13; [whisper] uses Drama 3)';
 export const CANDIDATES = 6;
 
 /** `echan voice help`; docs/cli.md is generated from it (pnpm docs:cli). */
 export const VOICE_USAGE =
-  'usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]';
+  'usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | english [on|off] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]';
 
 /**
  * 16-bit mono PCM as a WAVE file.
@@ -1499,6 +1503,32 @@ async function main() {
     stateFile: statePath(),
   });
   let config = loadConfig(configFile, { voiceDir: DIR });
+  if (command === 'english') {
+    const [mode] = rest;
+    if (rest.length && (rest.length !== 1 || (mode !== 'on' && mode !== 'off'))) {
+      throw new Error('usage: echan voice english [on|off]');
+    }
+    const { python, cache } = kittenPaths();
+    if (mode === 'on') {
+      // Finish the optional model download outside the per-take timeout.
+      const [bin, ...args] = workerCommand(config.speech, false);
+      const ready = spawnSync(bin, [...args, '--prepare'], {
+        windowsHide: true,
+        stdio: ['ignore', 'ignore', 'inherit'],
+        timeout: 600000,
+      });
+      if (ready.status !== 0)
+        throw new Error(
+          'KittenTTS 2 setup failed (' +
+            python +
+            ').\nFix: install the optional English runtime as described in docs/voice.md.'
+        );
+    }
+    if (mode) updateTtsConfig(configFile, (tts) => ({ ...tts, english: mode === 'on' }));
+    console.log((mode ? mode === 'on' : config.english) ? ENGLISH_ON : 'English: off');
+    console.log('Python: ' + python + '\nCache: ' + cache);
+    return 0;
+  }
   if (command === 'model') {
     const opts = parseModelOptions(rest, { allowPositionalModel: true });
     if (
@@ -1611,7 +1641,9 @@ async function main() {
     const text = textArgs.join(' ');
     const requests = toSpeech(text, config);
     if (requests.length === 0) {
-      console.error('nothing to speak (empty, or under 20% Japanese)');
+      console.error(
+        config.english ? 'nothing to speak' : 'nothing to speak (empty, or under 20% Japanese)'
+      );
       return 1;
     }
     if (!(await requireEngine(config))) return 1;
