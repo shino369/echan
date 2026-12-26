@@ -89,6 +89,7 @@ async function readJsonBody(req) {
  *   publicOrigin?: string | null,
  *   secureCookie?: boolean,
  *   paceMs?: number | null,
+ *   heartbeatMs?: number,
  *   inboxOptions?: Parameters<typeof createInbox>[0],
  *   wsOptions?: Parameters<typeof acceptWebSocket>[3],
  *   now?: () => number,
@@ -107,6 +108,7 @@ export async function startCompanionBridge({
   publicOrigin = null,
   secureCookie = true,
   paceMs = null,
+  heartbeatMs = 5000,
   inboxOptions = {},
   wsOptions = {},
   now = Date.now,
@@ -154,6 +156,7 @@ export async function startCompanionBridge({
    *   audioQueue: QueuedAudioItem[],
    *   burstRemaining: Map<number, number>,
    *   paceTimer: ReturnType<typeof setTimeout> | null,
+   *   alive: boolean,
    * }} PeerConn
    */
   /** @type {Set<PeerConn>} */
@@ -729,11 +732,25 @@ export async function startCompanionBridge({
       audioQueue: [],
       burstRemaining: new Map(),
       paceTimer: null,
+      alive: true,
     };
+    // Add the new connection before replacing any older socket from the same device so a clean
+    // reload/reconnect does not falsely drop peers.size to 0 and trigger Hold.
     peers.add(peer);
+    for (const prev of [...peers]) {
+      if (prev !== peer && prev.deviceId === dev.id) {
+        stopPeerPacer(prev);
+        peers.delete(prev);
+        prev.ws.close(4000, 'replaced');
+      }
+    }
     log(`companion ws connected: ${dev.name} (${dev.id})`);
 
+    ws.onPong(() => {
+      peer.alive = true;
+    });
     ws.onMessage((data, isBinary) => {
+      peer.alive = true;
       if (isBinary) {
         ws.close(1008, 'unexpected client binary frame');
         return;
@@ -742,7 +759,7 @@ export async function startCompanionBridge({
     });
     ws.onClose(() => {
       stopPeerPacer(peer);
-      peers.delete(peer);
+      if (!peers.delete(peer)) return;
       log(`companion ws closed: ${dev.name} (${dev.id})`);
       if (peers.size === 0 && policy.route === 'phone') {
         const held = transitionCompanionRoute(policyFile, 'hold', { phoneConnected: false });
@@ -751,6 +768,23 @@ export async function startCompanionBridge({
       }
     });
   });
+
+  /** @type {ReturnType<typeof setInterval> | null} */
+  let heartbeatTimer = null;
+  if (heartbeatMs > 0) {
+    heartbeatTimer = setInterval(() => {
+      for (const peer of [...peers]) {
+        if (!peer.alive) {
+          log(`companion ws heartbeat timeout: ${peer.deviceName} (${peer.deviceId})`);
+          peer.ws.terminate('heartbeat timeout');
+          continue;
+        }
+        peer.alive = false;
+        peer.ws.ping();
+      }
+    }, heartbeatMs);
+    heartbeatTimer.unref?.();
+  }
 
   await new Promise((resolve, reject) => {
     httpServer.once('error', reject);
@@ -955,7 +989,11 @@ export async function startCompanionBridge({
           };
         }
         if (action === 'pair') {
-          return { ok: true, ...auth.startPairing({ hostLabel: body.hostLabel }) };
+          return {
+            ok: true,
+            url: expectedOrigin(),
+            ...auth.startPairing({ hostLabel: body.hostLabel }),
+          };
         }
         if (action === 'approve') {
           const id =
@@ -1009,6 +1047,10 @@ export async function startCompanionBridge({
     listDevices: () => auth.listDevices(),
     listInbox: () => publicInbox(),
     async close() {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
       for (const peer of [...peers]) {
         stopPeerPacer(peer);
         peer.ws.close(1001, 'bridge closing');

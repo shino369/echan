@@ -36,13 +36,13 @@ test('Companion Web/PWA pairs, streams PCM with safe captions, rotates, replays 
 
   try {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(bridge.url);
-
-    // 1. Unauthenticated browser lands on Pairing screen.
-    await expect(page.locator('#pairing')).toBeVisible();
     const pairing = bridge.startPairing({ hostLabel: 'e2e-pc' });
+    // 1. Unauthenticated browser opened via QR fragment (#pair=<code>) auto-fills code and strips fragment from URL.
+    await page.goto(`${bridge.url}/#pair=${pairing.code}`);
+    await expect(page.locator('#pairing')).toBeVisible();
+    await expect(page.locator('#pair-code')).toHaveValue(pairing.code);
+    expect(await page.evaluate(() => location.hash)).toBe('');
     await page.locator('#device-name').fill('Pixel 8a E2E');
-    await page.locator('#pair-code').fill(pairing.code);
     await page.locator('#pair-submit').click();
     await expect(page.locator('#confirm-code')).toHaveText(pairing.confirmCode);
 

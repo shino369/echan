@@ -852,5 +852,65 @@ describe('companion bridge end-to-end (2c)', () => {
     sink5.stop();
     await sink5.finish();
     ws4.close(1000);
+
+    // Heartbeat watchdog detects silent half-open TCP drops and transitions phone -> hold,
+    // and reconnecting from the same device replaces the prior socket (code 4000) without triggering Hold.
+    const dir5 = fresh('bridge-hb-');
+    const tok5 = 'a'.repeat(64);
+    const env5 = { ...process.env, ECHAN_HOME: dir5 };
+    const b5 = await startCompanionBridge({
+      policyFile: companionPath({ env: env5 }),
+      devicesFile: companionDevicesPath({ env: env5 }),
+      ipcSocketPath: companionSocketPath({ env: env5, token: tok5 }),
+      ipcToken: tok5,
+      secureCookie: false,
+      heartbeatMs: 30,
+      log: vi.fn(),
+    });
+    closers.push(b5.close);
+    const { token: dt5 } = await pairDevice(b5.url, 'MobilePhone', b5);
+    const ws5a = new WebSocket(b5.url.replace(/^http/, 'ws') + '/ws', {
+      // @ts-ignore undici headers
+      headers: { authorization: `Bearer ${dt5}`, origin: b5.url },
+    });
+    await new Promise((r) => (ws5a.onopen = r));
+    expect(b5.setRoute('phone').ok).toBe(true);
+    // Second connection from same device replaces ws5a with code 4000 while staying on route=phone.
+    const replacedCode = new Promise((r) => (ws5a.onclose = (e) => r(e.code)));
+    const ws5b = new WebSocket(b5.url.replace(/^http/, 'ws') + '/ws', {
+      // @ts-ignore undici headers
+      headers: { authorization: `Bearer ${dt5}`, origin: b5.url },
+    });
+    await new Promise((r) => (ws5b.onopen = r));
+    expect(await replacedCode).toBe(4000);
+    expect(b5.getPolicy().route).toBe('phone');
+    // Second distinct device connects alongside ws5b while heartbeat ping/pong keeps both alive.
+    const { token: dt5other } = await pairDevice(b5.url, 'OtherPhone', b5);
+    const ws5other = new WebSocket(b5.url.replace(/^http/, 'ws') + '/ws', {
+      // @ts-ignore undici headers
+      headers: { authorization: `Bearer ${dt5other}`, origin: b5.url },
+    });
+    await new Promise((r) => (ws5other.onopen = r));
+    await new Promise((r) => setTimeout(r, 80));
+    expect(b5.getPolicy().route).toBe('phone');
+    ws5b.close(1000);
+    ws5other.close(1000);
+    await new Promise((r) => setTimeout(r, 25));
+
+    // Raw TCP client that completes WS upgrade but NEVER answers ping -> heartbeat terminates it -> Hold!
+    const rawSock = net.connect(b5.port, '127.0.0.1', () => {
+      rawSock.write(
+        `GET /ws HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+          `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n` +
+          `Origin: ${b5.url}\r\nAuthorization: Bearer ${dt5}\r\n\r\n`
+      );
+    });
+    await new Promise((r) => rawSock.once('data', r));
+    expect(b5.setRoute('phone').ok).toBe(true);
+    for (let i = 0; i < 40 && b5.getPolicy().route !== 'hold'; i++) {
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    expect(b5.getPolicy().route).toBe('hold');
+    rawSock.destroy();
   });
 });

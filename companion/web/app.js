@@ -496,6 +496,7 @@ function handleServerMessage(msg) {
 
 function connectWs() {
   if (revoked) return;
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
   clearTimeout(reconnectTimer);
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   ws = new WebSocket(`${proto}${location.host}/ws`);
@@ -523,7 +524,7 @@ function connectWs() {
     hostStatus.textContent = '未接続';
     connDot.dataset.state = 'offline';
     stateText.textContent = '未接続';
-    if (revoked || e.code === 4001) return;
+    if (revoked || e.code === 4001 || e.code === 4000) return;
     const jitter = Math.round(Math.random() * 400);
     reconnectTimer = setTimeout(connectWs, reconnectDelay + jitter);
     reconnectDelay = Math.min(30_000, reconnectDelay * 2);
@@ -577,17 +578,21 @@ pairSubmit.onclick = async () => {
     const claimId = data.claimId;
     clearInterval(pollTimer);
     const pollStartedAt = Date.now();
+    let pollInFlight = false;
     pollTimer = setInterval(async () => {
+      if (pollInFlight) return;
       if (Date.now() - pollStartedAt > 95_000) {
         showPairing('ペアリングが期限切れになったよ。PC で新しいコードを発行してね。');
         return;
       }
+      pollInFlight = true;
       try {
         const ex = await fetch('/api/pair/exchange', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ claimId }),
         });
+        if (!pollTimer) return;
         if (ex.status === 200) {
           revoked = false;
           showCompanion();
@@ -596,6 +601,8 @@ pairSubmit.onclick = async () => {
         }
       } catch {
         // transient network error; retry until timeout
+      } finally {
+        pollInFlight = false;
       }
     }, 800);
   } catch {
@@ -711,8 +718,21 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
+// Extract one-time pairing code from URL fragment (#pair=<hex>) without sending it to server.
+function takeHashPairingCode() {
+  const m = location.hash.match(/^#pair=([0-9a-f]{16,128})$/i);
+  if (!m) return '';
+  try {
+    history.replaceState(null, '', location.pathname + location.search);
+  } catch {
+    // ignore history API errors
+  }
+  return m[1];
+}
+
 // Boot: check authentication via /api/me
 async function boot() {
+  const hashCode = takeHashPairingCode();
   try {
     const res = await fetch('/api/me');
     if (res.status === 200) {
@@ -723,5 +743,10 @@ async function boot() {
     // fall through to pairing
   }
   showPairing();
+  if (hashCode) {
+    pairCodeInput.value = hashCode;
+    pairMsg.textContent = 'QR からコードを読み取ったよ！「ペアリングを申請」を押してね。';
+    pairSubmit.focus();
+  }
 }
 void boot();

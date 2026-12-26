@@ -155,6 +155,7 @@ export async function runCompanion(args, deps) {
       deps.err(`Pair failed: ${res.json?.error ?? res.status}`);
       return 1;
     }
+    if (res.json.url) deps.out(`Pairing URL: ${res.json.url}/#pair=${res.json.code}`);
     deps.out(`Pairing code: ${res.json.code}`);
     deps.out(`Confirm code: ${res.json.confirmCode} (expires in 90s)`);
     return 0;

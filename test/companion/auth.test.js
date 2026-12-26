@@ -90,6 +90,17 @@ describe('companion pairing auth and revocation (2b)', () => {
       clock += PAIRING_TTL_MS + 1;
       expect(auth2.approvePairing(c3.claimId).ok).toBe(false);
     }
+
+    // Valid claim near the end of the 90s window extends PC approval grace to at least 60s.
+    const p4 = auth2.startPairing({ hostLabel: 'pc' });
+    clock += PAIRING_TTL_MS - 5_000;
+    const c4 = auth2.claimPairing({ code: p4.code, deviceName: 'Pixel 8a' });
+    expect(c4.ok).toBe(true);
+    if (c4.ok) {
+      clock += 30_000; // past original 90s, still within 60s post-claim approval grace
+      expect(auth2.hasPendingClaim(c4.claimId)).toBe(true);
+      expect(auth2.approvePairing(c4.claimId).ok).toBe(true);
+    }
   });
 
   test('extracts tokens from Bearer header or HttpOnly cookie only (never query) and validates Origin', () => {

@@ -15,7 +15,9 @@ const KEY_RE = /^[A-Za-z0-9+/]{22}==$/;
  *   sendBinary: (buf: Buffer) => boolean,
  *   ping: (payload?: Buffer) => boolean,
  *   close: (code?: number, reason?: string) => void,
+ *   terminate: (reason?: string) => void,
  *   onMessage: (fn: (data: string | Buffer, isBinary: boolean) => void) => void,
+ *   onPong: (fn: (payload: Buffer) => void) => void,
  *   onClose: (fn: (code: number, reason: string) => void) => void,
  *   onError: (fn: (err: Error) => void) => void,
  * }} WebSocketPeer
@@ -105,6 +107,8 @@ export function acceptWebSocket(
 
   /** @type {Array<(data: string | Buffer, isBinary: boolean) => void>} */
   const msgHandlers = [];
+  /** @type {Array<(payload: Buffer) => void>} */
+  const pongHandlers = [];
   /** @type {Array<(code: number, reason: string) => void>} */
   const closeHandlers = [];
   /** @type {Array<(err: Error) => void>} */
@@ -128,7 +132,15 @@ export function acceptWebSocket(
       // socket already gone
     }
     socket.end();
+    setTimeout(() => socket.destroy(), 200).unref?.();
     finishClose(code, reason);
+  }
+
+  /** Immediately destroys a dead/half-open socket without waiting for TCP FIN. @param {string} [reason] */
+  function terminate(reason = 'timeout') {
+    if (closed) return;
+    socket.destroy();
+    finishClose(1006, reason);
   }
 
   /** @param {number} opcode @param {Buffer} payload @param {{ bypassBackpressure?: boolean }} [opts] */
@@ -193,7 +205,10 @@ export function acceptWebSocket(
         sendRaw(0xa, data);
         continue;
       }
-      if (opcode === 0xa) continue;
+      if (opcode === 0xa) {
+        for (const fn of pongHandlers) fn(data);
+        continue;
+      }
 
       if (opcode === 0x1 || opcode === 0x2) {
         if (fragOp !== null) return close(1002, 'unexpected frame');
@@ -253,7 +268,9 @@ export function acceptWebSocket(
     sendBinary: (payload) => sendRaw(0x2, payload),
     ping: (payload = Buffer.alloc(0)) => sendRaw(0x9, payload),
     close,
+    terminate,
     onMessage: (fn) => msgHandlers.push(fn),
+    onPong: (fn) => pongHandlers.push(fn),
     onClose: (fn) => closeHandlers.push(fn),
     onError: (fn) => errHandlers.push(fn),
   };

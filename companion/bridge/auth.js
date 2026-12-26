@@ -133,6 +133,8 @@ export function createAuthStore(file, { now = Date.now } = {}) {
         return { ok: false, error: 'invalid pairing code' };
       }
       const claimId = randomBytes(12).toString('hex');
+      // Give the PC operator at least 60s to verify confirmCode and approve after a valid claim.
+      pairing.expiresAt = Math.max(pairing.expiresAt, now() + 60_000);
       pairing.claim = {
         claimId,
         deviceName: cleanName(deviceName),

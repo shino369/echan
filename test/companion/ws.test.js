@@ -193,12 +193,14 @@ describe('zero-dep RFC 6455 WebSocket server (2a)', () => {
     const fakeSock = /** @type {any} */ (new EventEmitter());
     fakeSock.write = () => {};
     fakeSock.end = () => {};
+    fakeSock.destroy = () => {};
     fakeSock.destroyed = false;
     fakeSock.writable = true;
     fakeSock.writableLength = 0;
     const headFrame = Buffer.concat([
       maskFrame(0x2, Buffer.from([1, 2]), false),
       maskFrame(0x0, Buffer.from([3, 4]), true),
+      maskFrame(0xa, Buffer.from('ok'), true),
     ]);
     const peer = acceptWebSocket(
       /** @type {any} */ ({
@@ -214,12 +216,15 @@ describe('zero-dep RFC 6455 WebSocket server (2a)', () => {
     expect(peer).not.toBeNull();
     /** @type {Array<{ data: string | Buffer, isBinary: boolean }>} */
     const pipelined = [];
+    let pongPayload = '';
     peer?.onMessage((data, isBinary) => pipelined.push({ data, isBinary }));
-    // Pipelined head frames drain in a microtask AFTER onMessage is attached (r1-11).
+    peer?.onPong((p) => (pongPayload = p.toString('utf8')));
+    // Pipelined head frames drain in a microtask AFTER onMessage/onPong are attached (r1-11).
     await new Promise((r) => queueMicrotask(() => r(undefined)));
     expect(pipelined).toHaveLength(1);
     expect(pipelined[0].isBinary).toBe(true);
     expect(/** @type {Buffer} */ (pipelined[0].data).equals(Buffer.from([1, 2, 3, 4]))).toBe(true);
+    expect(pongPayload).toBe('ok');
 
     // Critical control messages with bypassBackpressure succeed even when socket buffer is full (s7).
     fakeSock.writableLength = 1024 * 1024;
@@ -231,5 +236,34 @@ describe('zero-dep RFC 6455 WebSocket server (2a)', () => {
     fakeSock.emit('error', new Error('ECONNRESET'));
     expect(seenErr).toBe('ECONNRESET');
     expect(peer?.readyState).toBe(3);
+
+    // terminate() destroys a half-open socket immediately and triggers onClose with 1006.
+    let destroyed = false;
+    const sock2 = /** @type {any} */ (new EventEmitter());
+    sock2.write = () => {};
+    sock2.end = () => {};
+    sock2.destroy = () => {
+      destroyed = true;
+    };
+    sock2.destroyed = false;
+    sock2.writable = true;
+    sock2.writableLength = 0;
+    const peer2 = acceptWebSocket(
+      /** @type {any} */ ({
+        headers: {
+          upgrade: 'websocket',
+          'sec-websocket-version': '13',
+          'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+        },
+      }),
+      sock2,
+      Buffer.alloc(0)
+    );
+    let termCode = 0;
+    peer2?.onClose((c) => (termCode = c));
+    peer2?.terminate('heartbeat timeout');
+    peer2?.terminate('idempotent');
+    expect(destroyed).toBe(true);
+    expect(termCode).toBe(1006);
   });
 });
