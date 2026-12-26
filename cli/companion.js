@@ -83,7 +83,7 @@ export async function runCompanion(args, deps) {
     const spawn = deps.spawn ?? nodeSpawn;
     const child = spawn(process.execPath, [BRIDGE_ENTRY, ...rest], {
       cwd: path.resolve(path.dirname(BRIDGE_ENTRY), '../..'),
-      env,
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
       detached: true,
       stdio: 'ignore',
       windowsHide: true,

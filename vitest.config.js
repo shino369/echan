@@ -25,6 +25,7 @@ export default defineConfig({
         'src/main/relay.js',
         'src/main/voices.js',
         'src/main/summary.js',
+        'src/main/companion.js',
         'cli/**/*.js',
       ],
       exclude: ['src/tools/cubism/runtime/**'],

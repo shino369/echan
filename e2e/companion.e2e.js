@@ -8,6 +8,7 @@ import {
   ensureAuthToken,
 } from '../src/shared/paths.js';
 import { fresh } from '../test/support.js';
+import { launch } from './helpers.js';
 
 /** Generates a 1.5s mono 24 kHz sine wave PCM buffer. */
 function tonePcm(seconds = 1.5, rate = 24000) {
@@ -135,5 +136,106 @@ test('Companion Web/PWA pairs, streams PCM with safe captions, rotates, replays 
     await expect(page.locator('#pair-confirm')).toBeHidden();
   } finally {
     await bridge.close();
+  }
+});
+
+test('Electron tray Companion submenu reflects status, toggles captions, pairs, and stops bridge', async () => {
+  const ctx = await launch();
+  /** @type {Awaited<ReturnType<typeof startCompanionBridge>> | null} */
+  let bridge = null;
+  let exitCalled = false;
+  try {
+    const readTray = () =>
+      ctx.app.evaluate(() => {
+        const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+        const comp = items.find((i) => i.label === 'Companion');
+        return (comp?.submenu ?? []).map((/** @type {any} */ s) => ({
+          label: s.label,
+          type: s.type,
+          checked: s.checked,
+          enabled: s.enabled,
+        }));
+      });
+
+    // Stopped by default with zero Companion overhead.
+    const initial = await readTray();
+    expect(initial[0]?.label).toContain('Stopped');
+
+    // Start a live bridge in the same ECHAN_HOME and click Refresh status from the Electron tray.
+    const env = { ...process.env, ECHAN_HOME: ctx.home };
+    const token = ctx.token ?? ensureAuthToken(ctx.home);
+    bridge = await startCompanionBridge({
+      policyFile: companionPath({ env }),
+      devicesFile: companionDevicesPath({ env }),
+      ipcSocketPath: companionSocketPath({ env, token }),
+      ipcToken: token,
+      secureCookie: false,
+      log: () => {},
+      onExit: () => {
+        exitCalled = true;
+      },
+    });
+
+    await ctx.app.evaluate(() => {
+      const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+      const comp = items.find((i) => i.label === 'Companion');
+      comp.submenu.find((/** @type {any} */ s) => s.label === 'Refresh status').click();
+    });
+    await expect
+      .poll(async () => (await readTray())[0]?.label ?? '')
+      .toContain('Running (waiting for phone)');
+
+    // Toggle Send captions off via the Electron tray checkbox and wait for menu rebuild to finish.
+    await ctx.app.evaluate(() => {
+      const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+      const comp = items.find((i) => i.label === 'Companion');
+      comp.submenu.find((/** @type {any} */ s) => s.label === 'Send captions').click();
+    });
+    await expect.poll(() => bridge?.getPolicy().captions).toBe(false);
+    await expect
+      .poll(async () => {
+        const cap = (await readTray()).find((/** @type {any} */ s) => s.label === 'Send captions');
+        return Boolean(cap && cap.checked === false && cap.enabled === true);
+      })
+      .toBe(true);
+
+    // Click Pair new device… and verify the bridge now has an active pending pairing window.
+    await ctx.app.evaluate(() => {
+      const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+      const comp = items.find((i) => i.label === 'Companion');
+      comp.submenu.find((/** @type {any} */ s) => s.label === 'Pair new device…').click();
+    });
+    const { request } = await import('../src/shared/client.js');
+    await expect
+      .poll(async () => {
+        const st = await request({
+          socketPath: companionSocketPath({ env, token }),
+          method: 'POST',
+          path: '/v1/admin/status',
+          json: {},
+          token,
+        });
+        return st.json?.pairing?.confirmCode ?? '';
+      })
+      .toMatch(/^\d{3}-\d{3}$/);
+    await expect
+      .poll(async () => {
+        const stopItem = (await readTray()).find(
+          (/** @type {any} */ s) => s.label === 'Stop Companion'
+        );
+        return stopItem?.enabled === true;
+      })
+      .toBe(true);
+
+    // Click Stop Companion from the tray and verify bridge onExit fires cleanly.
+    await ctx.app.evaluate(() => {
+      const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+      const comp = items.find((i) => i.label === 'Companion');
+      comp.submenu.find((/** @type {any} */ s) => s.label === 'Stop Companion').click();
+    });
+    await expect.poll(() => exitCalled).toBe(true);
+  } finally {
+    await bridge?.close();
+    await ctx.app.close();
   }
 });
