@@ -779,8 +779,7 @@ export async function startCompanionBridge({
           peer.ws.terminate('heartbeat timeout');
           continue;
         }
-        peer.alive = false;
-        peer.ws.ping();
+        if (peer.ws.ping()) peer.alive = false;
       }
     }, heartbeatMs);
     heartbeatTimer.unref?.();

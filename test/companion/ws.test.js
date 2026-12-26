@@ -226,10 +226,11 @@ describe('zero-dep RFC 6455 WebSocket server (2a)', () => {
     expect(/** @type {Buffer} */ (pipelined[0].data).equals(Buffer.from([1, 2, 3, 4]))).toBe(true);
     expect(pongPayload).toBe('ok');
 
-    // Critical control messages with bypassBackpressure succeed even when socket buffer is full (s7).
+    // Critical control messages with bypassBackpressure and heartbeat ping() succeed even when socket buffer is full (s7/s5).
     fakeSock.writableLength = 1024 * 1024;
     expect(peer?.sendJson({ type: 'normal' })).toBe(false);
     expect(peer?.sendJson({ type: 'speech.cancel' }, { bypassBackpressure: true })).toBe(true);
+    expect(peer?.ping()).toBe(true);
 
     let seenErr = '';
     peer?.onError((e) => (seenErr = e.message));

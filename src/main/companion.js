@@ -172,7 +172,9 @@ export function companionMenuItems({ status, busy, onAction }) {
         type: 'radio',
         checked: status.policy.route === r.id,
         enabled: !busy && r.enabled,
-        click: () => onAction({ kind: 'route', route: r.id }),
+        click: () => {
+          if (status.policy.route !== r.id) onAction({ kind: 'route', route: r.id });
+        },
       })),
     },
     {

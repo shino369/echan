@@ -218,6 +218,20 @@ test('Electron tray Companion submenu reflects status, toggles captions, pairs, 
         return st.json?.pairing?.confirmCode ?? '';
       })
       .toMatch(/^\d{3}-\d{3}$/);
+
+    // When a phone claims pairing in-memory, the tray poller surfaces Approve automatically (s4).
+    const p2 = bridge.startPairing({ hostLabel: 'e2e-pc' });
+    const claimRes = await fetch(`${bridge.url}/api/pair/claim`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: bridge.url },
+      body: JSON.stringify({ code: p2.code, deviceName: 'TrayPhone' }),
+    });
+    expect(claimRes.status).toBe(200);
+    await expect
+      .poll(async () =>
+        (await readTray()).some((/** @type {any} */ s) => s.label?.includes('Approve "TrayPhone"'))
+      )
+      .toBe(true);
     await expect
       .poll(async () => {
         const stopItem = (await readTray()).find(

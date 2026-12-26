@@ -266,7 +266,7 @@ export function acceptWebSocket(
     sendText: (text, opts) => sendRaw(0x1, Buffer.from(text, 'utf8'), opts),
     sendJson: (obj, opts) => sendRaw(0x1, Buffer.from(JSON.stringify(obj), 'utf8'), opts),
     sendBinary: (payload) => sendRaw(0x2, payload),
-    ping: (payload = Buffer.alloc(0)) => sendRaw(0x9, payload),
+    ping: (payload = Buffer.alloc(0)) => sendRaw(0x9, payload, { bypassBackpressure: true }),
     close,
     terminate,
     onMessage: (fn) => msgHandlers.push(fn),

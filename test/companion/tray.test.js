@@ -147,7 +147,9 @@ describe('Electron tray Companion submenu (2e)', () => {
     expect(
       routeMenuStopped.submenu.find((/** @type {any} */ r) => r.label === 'Both').enabled
     ).toBe(false);
+    // Clicking already-checked PC is a no-op so desktop-only installs do not write companion.json (r1-3).
     routeMenuStopped.submenu.find((/** @type {any} */ r) => r.label === 'PC').click();
+    expect(actions.filter((a) => a.kind === 'route')).toEqual([]);
 
     // 2. Running + connected + pending pairing claim + 1 active & 1 revoked device
     const connectedItems = companionMenuItems({
@@ -181,6 +183,10 @@ describe('Electron tray Companion submenu (2e)', () => {
     const subConn = /** @type {any[]} */ (connectedItems[0].submenu);
     expect(subConn[0].label).toContain('Pixel 8a');
     expect(subConn[0].label).toContain('PHONE');
+    subConn
+      .find((i) => i.label === 'Audio route')
+      .submenu.find((/** @type {any} */ r) => r.label === 'PC')
+      .click();
     subConn.find((i) => i.label === 'Stop Companion').click();
     subConn.find((i) => i.label === 'Pair new device…').click();
     const approveItem = subConn.find((i) => i.label?.includes('Approve "Pixel Tablet"'));
@@ -298,9 +304,10 @@ describe('Electron tray Companion submenu (2e)', () => {
       pairing: { url: null, code: '', confirmCode: '' },
     });
 
-    // Start delegates to runner with --serve flag when requested
-    const fakeRun = vi.fn(async (argv) => {
+    // Start delegates to runner with --serve flag and ELECTRON_RUN_AS_NODE=1 (r1-4).
+    const fakeRun = vi.fn(async (argv, deps) => {
       expect(argv).toEqual(['start', '--serve', '--https-port', '8444']);
+      expect(deps?.env?.ELECTRON_RUN_AS_NODE).toBe('1');
       return 0;
     });
     expect(
@@ -312,8 +319,9 @@ describe('Electron tray Companion submenu (2e)', () => {
       ).ok
     ).toBe(true);
 
-    const fakeRunLocal = vi.fn(async (argv) => {
+    const fakeRunLocal = vi.fn(async (argv, deps) => {
       expect(argv).toEqual(['start']);
+      expect(deps?.env?.ELECTRON_RUN_AS_NODE).toBe('1');
       return 0;
     });
     expect(
@@ -324,6 +332,33 @@ describe('Electron tray Companion submenu (2e)', () => {
         )
       ).ok
     ).toBe(true);
+
+    // Direct CLI start also sets ELECTRON_RUN_AS_NODE=1 when spawning the bridge child process (r1-4).
+    const { runCompanion } = await import('../../cli/companion.js');
+    const spawnSpy = vi.fn(() => ({ on: vi.fn(), unref: vi.fn() }));
+    const startRes = await runCompanion(['start'], {
+      out: vi.fn(),
+      err: vi.fn(),
+      env,
+      spawn: /** @type {any} */ (spawnSpy),
+      request: /** @type {any} */ (
+        vi.fn(async () => ({
+          status: 200,
+          json: {
+            ok: true,
+            url: 'http://127.0.0.1:5000',
+            localPort: 5000,
+            policy: { route: 'pc' },
+          },
+        }))
+      ),
+    });
+    expect(startRes).toBe(0);
+    expect(spawnSpy).toHaveBeenCalledWith(
+      process.execPath,
+      expect.any(Array),
+      expect.objectContaining({ env: expect.objectContaining({ ELECTRON_RUN_AS_NODE: '1' }) })
+    );
 
     expect((await runCompanionTrayAction({ kind: 'stop' }, { env })).ok).toBe(true);
     await new Promise((r) => setTimeout(r, 20));

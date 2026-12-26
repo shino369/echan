@@ -432,13 +432,17 @@ ipcMain.on('window:scale', (event, direction) => {
     setScale(store.scale + 0.1 * Math.sign(direction));
 });
 ipcMain.on('window:menu', (event) => {
-  if (fromAvatar(event)) {
+  if (!fromAvatar(event)) return;
+  void (
+    existsSync(companionPath()) ? refreshCompanion({ rebuild: false }) : Promise.resolve()
+  ).then(() => {
+    if (quitting) return;
     Menu.buildFromTemplate(menuTemplate()).popup({
       callback: () => {
         if (process.platform === 'win32') ensureOnTop(true);
       },
     });
-  }
+  });
 });
 
 /**
@@ -657,16 +661,52 @@ let runningImport = false;
 let quitting = false;
 let companionStatus = emptyCompanionStatus();
 let companionBusy = false;
+/** @type {ReturnType<typeof setInterval> | null} */
+let companionPollTimer = null;
 const MAX_STDERR = 16 * 1024;
 
-/** Refreshes live or persisted Companion status for the tray submenu. */
-async function refreshCompanion() {
+/** @param {import('./companion.js').CompanionTrayStatus} s */
+function companionSig(s) {
+  return JSON.stringify([
+    s.running,
+    s.connected,
+    s.peers.map((p) => p.id),
+    s.policy.route,
+    s.policy.captions,
+    s.pairing?.confirmCode ?? null,
+    s.pairing?.claim?.claimId ?? null,
+    s.devices.filter((d) => d.revokedAt === null).map((d) => d.id),
+  ]);
+}
+
+function syncCompanionPoller() {
+  const active = !quitting && (companionStatus.running || Boolean(companionStatus.pairing));
+  if (active && !companionPollTimer) {
+    companionPollTimer = setInterval(() => {
+      if (!companionBusy && !quitting) void refreshCompanion({ onlyIfChanged: true });
+    }, 2000);
+    companionPollTimer.unref?.();
+  } else if (!active && companionPollTimer) {
+    clearInterval(companionPollTimer);
+    companionPollTimer = null;
+  }
+}
+
+/**
+ * Refreshes live or persisted Companion status for the tray submenu.
+ * @param {{ rebuild?: boolean, onlyIfChanged?: boolean }} [opts]
+ */
+async function refreshCompanion({ rebuild = true, onlyIfChanged = false } = {}) {
+  const prevSig = companionSig(companionStatus);
   try {
     companionStatus = await readCompanionStatus();
   } catch (error) {
     console.error('companion status:', /** @type {Error} */ (error).message);
   }
-  if (!quitting) buildMenu();
+  syncCompanionPoller();
+  if (!quitting && rebuild && (!onlyIfChanged || companionSig(companionStatus) !== prevSig)) {
+    buildMenu();
+  }
 }
 
 /** @param {import('./companion.js').CompanionTrayAction} action */
@@ -707,6 +747,7 @@ async function handleCompanionAction(action) {
     if (!E2E) dialog.showErrorBox('E-chan Companion', message);
   } finally {
     companionBusy = false;
+    syncCompanionPoller();
     if (!quitting) buildMenu();
   }
 }
@@ -1249,11 +1290,17 @@ async function start() {
   tray = new Tray(HIDDEN ? nativeImage.createEmpty() : trayIcon);
   tray.setToolTip('E-chan');
   if (process.platform === 'win32') {
-    tray.on('click', () => {
-      if (existsSync(companionPath())) void refreshCompanion();
-      buildMenu();
-      tray?.popUpContextMenu();
-    });
+    const popupTray = () => {
+      void (
+        existsSync(companionPath()) ? refreshCompanion({ rebuild: false }) : Promise.resolve()
+      ).then(() => {
+        if (quitting) return;
+        buildMenu();
+        tray?.popUpContextMenu();
+      });
+    };
+    tray.on('click', popupTray);
+    tray.on('right-click', popupTray);
   }
   try {
     mkdirSync(userVoicesDir(), { recursive: true, mode: 0o700 });
@@ -1419,6 +1466,10 @@ async function start() {
   app.on('before-quit', () => {
     quitting = true;
     stopTopmostWatch();
+    if (companionPollTimer) {
+      clearInterval(companionPollTimer);
+      companionPollTimer = null;
+    }
     configWatcher?.close();
     for (const entry of [...modelWatchers.values()]) entry.stop();
     persist.flush();
