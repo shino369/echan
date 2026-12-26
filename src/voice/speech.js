@@ -523,7 +523,11 @@ function stripMarkup(
     .replace(PICTOGRAPHS, '');
   // Removing emphasis or a link can expose an assignment. Check again
   // before splitting or turning the underscore in API_KEY into a space.
-  const cleaned = english ? redactSecrets(normalized).split(REDACTED).join(' ') : normalized;
+  // Strip delivery scopes before the final assignment check, while keys
+  // such as API_KEY still contain their underscores.
+  const cleaned = english
+    ? redactSecrets(normalized.replace(SCOPED_TAG_RE, '')).split(REDACTED).join(' ')
+    : normalized;
   const preserveCase = english && englishProse(cleaned);
   return (
     cleaned
@@ -829,6 +833,9 @@ function englishRequests(prose, maxChars) {
 
 /** @param {string} text @param {(tag:string)=>boolean} isTag */
 export function englishScript(text, isTag) {
+  // Do not reinterpret a Japanese script or a tagged countdown as English
+  // just because Markdown cleanup removes words inside parentheses.
+  if (!englishProse(text)) return null;
   // Parse dialogue with the same tag/link rules as scriptRequests. Strip
   // scopes only afterwards so [event]<slow>(words)</slow> never becomes a link.
   const prose = stripMarkup(text, {
@@ -836,7 +843,7 @@ export function englishScript(text, isTag) {
     keepScopes: true,
     english: true,
     isTag,
-  }).replace(SCOPED_TAG_RE, '');
+  });
   return englishProse(prose) ? englishRequests(prose, Infinity) : null;
 }
 

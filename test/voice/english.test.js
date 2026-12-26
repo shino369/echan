@@ -48,9 +48,23 @@ describe('opt-in English', () => {
     const base = loadConfig('test.json', {
       read: () => JSON.stringify({ tts: { model: 'irodori-tts-v5-pdd2' } }),
     });
-    for (const text of ['[囁き][soft inhale](おやすみ。)', '[囁き][soft inhale](3、2、1。)']) {
+    for (const text of [
+      '[囁き][soft inhale](おやすみ。)',
+      '[囁き][soft inhale](3、2、1。)',
+      '[囁き]<slow>[soft inhale](おやすみ。): 3、2、1。</slow>',
+      '[囁き]<slow>[soft inhale](3、2、1。): 3、2、1。</slow>',
+    ]) {
       expect(sayLine(text, { ...base, english: true })).toEqual(sayLine(text, base));
     }
+  });
+  test.each([
+    'password: <slow>testvalue</slow>',
+    'API_KEY=<soft>testvalue</soft>',
+    '**token:** <slow>testvalue</slow>',
+  ])('redacts credentials inside scoped English requests: %s', (expr) => {
+    const parsed = sayLine('[whisper] Hello. ' + expr, config());
+    expect(parsed.ok).toBe(true);
+    expect(JSON.stringify(parsed)).not.toContain('testvalue');
   });
   test.each([
     '__password:__',
