@@ -400,12 +400,19 @@ export function stripPaths(text) {
  * markdown symbols, pictographs, and secrets.
  *
  * @param {string} text
- * @param {{ clean?: boolean, keepNumbers?: boolean, keepScopes?: boolean, dropInlineCode?: boolean, isTag?: (tag: string) => boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`; `keepScopes`: keep v5 scoped tags (`<soft>…</soft>`); `dropInlineCode`: drop backticked code spans for language detection
+ * @param {{ clean?: boolean, english?: boolean, keepNumbers?: boolean, keepScopes?: boolean, dropInlineCode?: boolean, isTag?: (tag: string) => boolean }} [options] See toSpeech and scriptRequests.
  * @returns {string}
  */
 function stripMarkup(
   text,
-  { clean = false, keepNumbers = false, keepScopes = false, dropInlineCode = false, isTag } = {}
+  {
+    clean = false,
+    english = false,
+    keepNumbers = false,
+    keepScopes = false,
+    dropInlineCode = false,
+    isTag,
+  } = {}
 ) {
   const kept = [];
   let fence = null;
@@ -477,6 +484,7 @@ function stripMarkup(
       })
       .replace(/https?:\/\/[^<\s()（）「」、。]+/g, ' ')
   );
+  const preserveCase = english && englishProse(withoutPaths);
   return (
     withoutPaths
       .replace(/\b[\w-]+\.[a-z]{1,5}:\d+\b/gi, ' ')
@@ -498,7 +506,7 @@ function stripMarkup(
         keepScopes
           ? /\[[^\]\n]*\]|\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g
           : /\b[bcdfghjklmnpqrstvwxz]{2,6}\b/g,
-        (match) => (match.startsWith('[') ? match : match.toUpperCase())
+        (match) => (preserveCase || match.startsWith('[') ? match : match.toUpperCase())
       )
       .replace(/[（(「『[]\s*(?:(?:→|->|=>|[-–—・:,、])\s*)*[）)」』\]]/g, '')
   );
@@ -760,19 +768,56 @@ export function scriptRequests(text, chunkChars, scoped, v5 = false, isTag) {
 }
 
 /**
+ * Choose once per job. Japanese with technical terms keeps its existing
+ * voice and sample rate. Only Latin prose opts in.
+ * @param {string} text
+ */
+export function englishProse(text) {
+  return /[a-z]/i.test(text) && !/\p{L}/u.test(text.replace(/\p{Script=Latin}/gu, ''));
+}
+
+/** Keep English punctuation and word boundaries when joining short sentences.
+ * @param {string} prose @param {number} maxChars
+ */
+function englishRequests(prose, maxChars) {
+  if (!(maxChars > 0) || /^\s*[\w-]+\s*=\s*$/.test(prose)) return [];
+  const width = Math.min(140, maxChars);
+  /** @type {string[]} */
+  const out = [];
+  let used = 0;
+  for (const part of splitRequests(prose, width, false)) {
+    const last = out.length - 1;
+    used += part.length + (last >= 0 ? 1 : 0);
+    if (used > maxChars) break;
+    if (last >= 0 && out[last].length + 1 + part.length <= width) out[last] += ' ' + part;
+    else out.push(part);
+  }
+  return out;
+}
+
+/** @param {string} text */
+export function englishScript(text) {
+  const prose = stripMarkup(text, { keepNumbers: true, english: true });
+  return englishProse(prose) ? englishRequests(prose, Infinity) : null;
+}
+
+/**
  * The requests to speak for one reply, untagged; empty when nothing should be spoken.
  *
  * @param {unknown} text the agent's reply
- * @param {{ maxChars: number, chunkChars: number }} config
+ * @param {{ maxChars: number, chunkChars: number, english?: boolean }} config
  * @param {{ clean?: boolean }} [options] `clean`: `redactSecrets(text)` already returned `text`
  * @returns {string[]}
  */
 export function toSpeech(text, config, options = {}) {
   if (typeof text !== 'string' || text.trim() === '') return [];
-  const prose = stripMarkup(text, options);
+  const prose = stripMarkup(text, { ...options, english: config.english });
   const shareText = text.includes('`')
     ? stripMarkup(text, { ...options, dropInlineCode: true })
     : prose;
+  if (config.english && englishProse(shareText) && englishProse(prose)) {
+    return englishRequests(prose, config.maxChars);
+  }
   if (japaneseShare(shareText) < MIN_JAPANESE_SHARE) return [];
   const out = [];
   let total = 0;

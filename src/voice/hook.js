@@ -278,6 +278,7 @@ export async function handleStop(input, config, deps) {
  * @param {HookInput} input
  * @param {{
  *   chunkChars: number,
+ *   english?: boolean,
  *   progress?: { enabled: boolean, cooldownMs: number, skipWhilePlaying: boolean, maxChars: number },
  * }} config
  * @param {{
@@ -309,6 +310,7 @@ export function selectProgress(input, config, deps) {
     {
       maxChars: prog.maxChars,
       chunkChars: config.chunkChars,
+      english: config.english,
     },
     { clean }
   );

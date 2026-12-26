@@ -24,7 +24,14 @@ import {
 import { claimGeneration, isCurrentGeneration, stopRecorded } from './proc.js';
 import { needsSpoken, spokenParts } from './spoken.js';
 import { DRAMA_TAGS } from './drama-tags.js';
-import { balanceScopes, scriptRequests, V5_SCOPED_TAGS } from './speech.js';
+import {
+  balanceScopes,
+  englishProse,
+  englishScript,
+  scriptRequests,
+  V5_SCOPED_TAGS,
+} from './speech.js';
+import { englishTake, stopEnglish } from './english.js';
 import { pickTags, rulesTag } from './tag.js';
 import { engineErrorDetail, wavFile } from './voice.js';
 
@@ -273,8 +280,10 @@ const hasSpeech = (text) => /[\p{L}\p{N}]/u.test(text.replace(UNSPOKEN, ''));
  * @param {string} input
  * @returns {string[] | null}
  */
-function retryPieces(input) {
-  const raw = input.match(/[^。！？!?]+[。！？!?]*/g) ?? [];
+function retryPieces(input, english = false) {
+  const raw = english
+    ? input.split(/(?<=[.!?])\s+/)
+    : (input.match(/[^。！？!?]+[。！？!?]*/g) ?? []);
   if (raw.length <= 1) return null;
   const pieces = balanceScopes(raw);
   return pieces.length > 1 ? pieces : null;
@@ -303,7 +312,24 @@ export function heardCoverage(input, heard) {
  * @param {string} heard the transcript of the take
  * @param {number} [minCoverage]
  */
-export function heardAll(input, heard, minCoverage = DEFAULT_ASR_MIN_COVERAGE) {
+export function heardAll(input, heard, minCoverage = DEFAULT_ASR_MIN_COVERAGE, english = false) {
+  if (english) {
+    // Reject dropped endings, allowing punctuation, contractions and ASR
+    // spelling variants of the name used in the reference.
+    const words = (/** @type {string} */ s) =>
+      s
+        .replace(UNSPOKEN, '')
+        .toLowerCase()
+        .replace(/['’]/g, '')
+        .replace(/\bshino[whb]?\b/g, 'shino')
+        .match(/[a-z0-9]+/g) ?? [];
+    const want = words(input);
+    const got = words(heard);
+    return (
+      got.length > 0 &&
+      (!want.length || (got.at(-1) === want.at(-1) && heardCoverage(input, heard) >= minCoverage))
+    );
+  }
   const text = fold(heard);
   let from = 0;
   for (const sentence of input.replace(UNSPOKEN, '').split(/[。！？!?]/)) {
@@ -348,6 +374,7 @@ function scoreTake(input, take, cut, heard, heardOk) {
  *   gapMs: number,
  *   fadeMs?: number,
  *   verifyTakes: boolean,
+ *   english?: boolean,
  *   tailCheck?: boolean,
  *   asrMinCoverage?: number,
  *   transcribe?: (pcm: Buffer, rate: number) => Promise<string | null>,
@@ -400,7 +427,7 @@ async function speakOne(text, tag, deps, log) {
     } else if (deps.transcribe) {
       heard = await deps.transcribe(take.pcm, take.rate);
       if (!alive()) return;
-      if (heard !== null && !heardAll(input, heard, minCoverage)) {
+      if (heard !== null && !heardAll(input, heard, minCoverage, deps.english)) {
         heardOk = false;
         log(
           `take lost words (cov ${(heardCoverage(input, heard) * 100).toFixed(0)}%, heard "${heard}"), attempt ${attempt + 1}: ${input}`
@@ -418,7 +445,7 @@ async function speakOne(text, tag, deps, log) {
     // A joined request is remade one sentence at a time on its first failure:
     // the first short take is ready quickly, avoiding long retry silence.
     if (attempt < MAX_RETRIES) {
-      const pieces = retryPieces(text);
+      const pieces = retryPieces(text, deps.english);
       if (pieces) {
         for (const piece of pieces) {
           if (!alive()) return;
@@ -637,6 +664,26 @@ export const isV5FreeTag = (tag) => tag.length <= 60 && V5_FREE_TAG.test(tag);
 export function sayLine(text, config) {
   text = text.trim();
   const lead = text.match(LEADING_TAG)?.[0] ?? null;
+  if (config.english) {
+    const requests = englishScript(lead ? text.slice(lead.length).trimStart() : text);
+    if (requests) {
+      const aliases = new Map([
+        ['[whisper]', '[囁き]'],
+        ['[whispers]', '[囁き]'],
+        ['[gentle]', '[優しく]'],
+      ]);
+      const tag = lead ? (aliases.get(lead) ?? lead) : null;
+      if (tag && !Object.hasOwn(STYLE_DEFAULTS.tags, tag))
+        return {
+          ok: false,
+          error: 'unknown English voice tag ' + tag,
+          fix: 'use [whisper], [gentle] or an E-chan tag',
+        };
+      if (!requests.length)
+        return { ok: false, error: 'nothing to speak', fix: 'give an English line' };
+      return { ok: true, requests, tag };
+    }
+  }
   const v5 = config.engine === 'irodori' && irodoriVersion(config.model) === 5;
   const mapping = config.irodori[irodoriVersion(config.model) === 5 ? 'tagMap' : 'tagEmoji'];
   const allowed =
@@ -894,11 +941,11 @@ export async function synthesize(
  * @param {number} timeoutMs
  * @returns {Promise<string | null>}
  */
-async function transcribeTake(port, pcm, rate, timeoutMs) {
+async function transcribeTake(port, pcm, rate, timeoutMs, language = 'ja') {
   try {
     const form = new FormData();
     form.append('file', new Blob([wavFile(pcm, rate)], { type: 'audio/wav' }), 'take.wav');
-    form.append('language', 'ja');
+    form.append('language', language);
     const res = await fetch(`http://127.0.0.1:${port}/v1/audio/transcriptions`, {
       method: 'POST',
       body: form,
@@ -931,20 +978,29 @@ export async function speakJob(job, config, { play, onLine, isAlive, log }) {
   // Full-control jobs carry their tags already: no tagger, no rules fallback, and their lines
   // may carry Irodori-TTS v5 free-form English tags.
   const explicit = Array.isArray(job.tags);
+  const english = config.english && englishProse(requests.join(' '));
   const synth = (/** @type {string} */ input, /** @type {number | undefined} */ seed) =>
-    synthesize(
-      config.port,
-      config.voice,
-      input,
-      seed,
-      config.synthTimeoutMs,
-      fetch,
-      config,
-      explicit ? { freeTags: true } : undefined
-    );
+    english
+      ? englishTake(
+          config,
+          explicit && job.tags?.[0] ? input.replace(LEADING_TAG, '') : input,
+          job.tags?.[0] === '[囁き]',
+          seed,
+          isAlive
+        )
+      : synthesize(
+          config.port,
+          config.voice,
+          input,
+          seed,
+          config.synthTimeoutMs,
+          fetch,
+          config,
+          explicit ? { freeTags: true } : undefined
+        );
   const transcribe = config.asr
     ? (/** @type {Buffer} */ pcm, /** @type {number} */ rate) =>
-        transcribeTake(config.port, pcm, rate, config.asrTimeoutMs)
+        transcribeTake(config.port, pcm, rate, config.asrTimeoutMs, english ? 'en' : 'ja')
     : undefined;
   const common = {
     synth,
@@ -954,14 +1010,23 @@ export async function speakJob(job, config, { play, onLine, isAlive, log }) {
     gapMs: config.gapMs,
     fadeMs: config.fadeMs,
     verifyTakes: config.verifyTakes,
-    tailCheck: config.engine === 'irodori',
+    english,
+    tailCheck: !english && config.engine === 'irodori',
     asrMinCoverage: config.asrMinCoverage,
     isAlive,
     log,
   };
   const noPackTags = scopedTags(config);
   try {
-    if (shouldUseSpoken(job, requests, config)) {
+    if (english) {
+      // The Japanese writer, tagger and packing pass would rewrite English.
+      await speakAll(requests, {
+        ...common,
+        tags: Promise.resolve({ tags: job.tags ?? [] }),
+        fallback: () => null,
+        firstWaitMs: 0,
+      });
+    } else if (shouldUseSpoken(job, requests, config)) {
       const spokenConfig = job.progress
         ? {
             ...config,
@@ -1085,7 +1150,12 @@ async function main() {
     }
     return { write: (/** @type {Buffer} */ pcm) => child.stdin.write(pcm) };
   }, config.leadMs);
-  await speakJob(job, config, { play: playback.play, isAlive, log: logLine });
+  const result = await speakJob(job, config, { play: playback.play, isAlive, log: logLine });
+  stopEnglish();
+  if (result === false) {
+    console.error('Speech failed. Check the voice log and engine settings.');
+    process.exitCode = 1;
+  }
   if (!isAlive()) {
     playback.stop();
     /** @type {import('node:child_process').ChildProcess | null} */ (player)?.kill();

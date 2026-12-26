@@ -43,7 +43,7 @@ copied out of it, such as the kyoten plugin)
                                   Install speech.cpp with its official installer script (latest,
                                   or <v>); the installer checks SHA-256 and adds it to PATH unless
                                   --no-modify-path is given
-  voice <command…>                Any engine command: status, stop, model, voice, asr, test,
+  voice <command…>                Any engine command: status, stop, model, voice, english, asr, test,
                                   make, import (echan voice help prints their usage)
   bubble on|off                   Show or hide the speech bubble (also controls bubble fallback)
   progress on|off                 Speak or show mid-task progress notes on PostToolUse
@@ -93,5 +93,5 @@ Exit codes: 0 done, 1 refused or failed (with a Fix line), 2 usage error, 3 app 
 `echan voice <command…>` runs an engine command. `echan voice help` prints:
 
 ```text
-usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]
+usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | english [on|off] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]
 ```

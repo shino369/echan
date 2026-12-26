@@ -83,7 +83,7 @@ copied out of it, such as the kyoten plugin)
                                   Install speech.cpp with its official installer script (latest,
                                   or <v>); the installer checks SHA-256 and adds it to PATH unless
                                   --no-modify-path is given
-  voice <command…>                Any engine command: status, stop, model, voice, asr, test,
+  voice <command…>                Any engine command: status, stop, model, voice, english, asr, test,
                                   make, import (echan voice help prints their usage)
   bubble on|off                   Show or hide the speech bubble (also controls bubble fallback)
   progress on|off                 Speak or show mid-task progress notes on PostToolUse

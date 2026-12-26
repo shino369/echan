@@ -51,6 +51,12 @@ or two sentences. With the avatar on, `say` handles the bubble, lip sync and cue
 
 ## Choose tags for the current engine
 
+For an English script, check `pnpm plugin run echan voice english` first.
+When enabled, use plain English for KittenTTS 2 or one leading `[whisper]`
+for multilingual Drama 3. Keep its spoken text in chat without the tag.
+Skip the Japanese engine-specific markup below for English lines.
+If English is off, tell the user about the optional setup in docs/voice.md.
+
 **Defaults for every engine** — Start with `[囁き]` for whispering or `[優しく]` for gentle
 speech. For plain reading, omit the tag. If unsure of the engine, use only these defaults.
 Other built-in voice tags are `[甘えるように]`, `[からかうように]`, `[呆れたように]`, `[心配そうに]`

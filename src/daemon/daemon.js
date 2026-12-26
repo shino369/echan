@@ -13,6 +13,7 @@ import { bubbleLines, showLines, toolHook } from './avatar.js';
 import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
 import { displayLine, sayLine } from '../voice/say.js';
+import { stopEnglish } from '../voice/english.js';
 
 /** @param {unknown} v @returns {v is Record<string, any>} */
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -565,6 +566,7 @@ export function createDaemon(deps) {
     /** Waits until every queued event is handled (tests and shutdown). */
     settled: () => queue,
     stop() {
+      stopEnglish();
       sayGeneration++;
       for (const cancel of waiting) cancel();
       runner.cancel();
@@ -574,6 +576,7 @@ export function createDaemon(deps) {
       return { ok: true, pid: process.pid, speaking: runner.busy, switches: deps.loadSwitches() };
     },
     close() {
+      stopEnglish();
       sayGeneration++;
       clearTimeout(idleTimer);
       for (const cancel of waiting) cancel();

@@ -2,7 +2,7 @@
 // one or two short dialogue-box lines with the cue of each line's voice tag. Long replies go
 // through the writer (the same low-tier model call as the spoken rewrite, with a bubble-sized
 // limit); short ones are cut by the rules, with no model call.
-import { toSpeech } from '../voice/speech.js';
+import { englishProse, toSpeech } from '../voice/speech.js';
 import { spokenParts } from '../voice/spoken.js';
 import { rulesTag } from '../voice/tag.js';
 
@@ -41,13 +41,9 @@ export function toolHook(input) {
  */
 export async function bubbleLines(reply, config, deps) {
   const clean = deps.clean === true;
-  const requests = toSpeech(
-    reply,
-    { maxChars: config.maxChars, chunkChars: config.chunkChars },
-    { clean }
-  );
+  const requests = toSpeech(reply, config, { clean });
   if (requests.length === 0) return [];
-  const style = config.style;
+  const style = config.english && englishProse(requests.join(' ')) ? null : config.style;
   if (!deps.progress && style && requests.join('').length > BUBBLE_CHARS) {
     const [first] = (deps.parts ?? spokenParts)(
       reply,

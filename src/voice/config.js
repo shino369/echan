@@ -247,6 +247,8 @@ export const IRODORI_DEFAULTS = {
 };
 
 export const DEFAULTS = {
+  /** Opt in to local English speech alongside the Japanese engine. */
+  english: false,
   speech: SPEECH_DEFAULT.posix,
   /** TTS engine family: `'auto'` detects `'irodori'` from the model name, otherwise `'drama'`. */
   engine: /** @type {'auto' | 'drama' | 'irodori'} */ ('auto'),
@@ -504,6 +506,7 @@ export function loadConfig(configFile, options = {}) {
     voiceFile: defaultVoiceFile,
     ...user,
     model: rawModel,
+    english: user.english === true,
     engine,
     irodori,
     style,
