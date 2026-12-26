@@ -62,6 +62,7 @@ copied out of it, such as the kyoten plugin)
   avatar on|off                   Show E-chan on the desktop (starts the app), or quit her
   model [name]                    List installed models, or switch the avatar model (reloads the app)
   daemon status|stop              The background process that speaks: show it, or stop it
+  companion <subcommand…>         Manage the optional tailnet Web/PWA companion bridge (echan companion help)
   off                             Turn everything off: avatar, voice, control mode, engine, and daemon
 
 Setup

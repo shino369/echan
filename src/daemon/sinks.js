@@ -217,3 +217,228 @@ export function playerSink(config, { spawn = nodeSpawn, log }) {
     },
   };
 }
+
+let remoteStreams = 0;
+const LEADING_TAG = /^\[[^\]\n]*\]/;
+
+/**
+ * @typedef {{
+ *   begin: (meta: { generation: string, routeGen: number, sessionId: string, rate: number }) => void | Promise<void>,
+ *   line: (event: { generation: string, routeGen: number, sessionId: string, offset: number, text: string | null, tag?: string | null, cue?: string | null }) => void | Promise<void>,
+ *   audio: (frame: { generation: string, routeGen: number, sessionId: string, seq: number, pcm: Buffer, rate: number }) => void | Promise<void>,
+ *   end: (meta: { generation: string, routeGen: number, sessionId: string, totalSamples: number }) => void | Promise<void>,
+ *   cancel: (meta: { generation: string, routeGen: number, sessionId: string }) => void | Promise<void>,
+ * }} RemoteAudioTransport
+ */
+
+/**
+ * Remote companion sink: streams PCM and sample-aligned lines to the companion bridge with zero
+ * local fallback. On sample-rate change, ends the previous generation and starts a new remote
+ * stream at the new rate. On any transport error, invokes `onDrop` once and discards remaining
+ * audio without ever touching local speakers.
+ * @param {{
+ *   transport: RemoteAudioTransport,
+ *   sessionId: string,
+ *   routeGen: number,
+ *   captions?: boolean,
+ *   log: (line: string) => void,
+ *   onDrop?: (reason: Error) => void,
+ * }} deps
+ * @returns {Sink}
+ */
+export function remoteSink({ transport, sessionId, routeGen, captions = true, log, onDrop }) {
+  /** @type {string | null} */
+  let generation = null;
+  /** @type {string | null} */
+  let activeGen = null;
+  let rate = 0;
+  let samples = 0;
+  let seq = 0;
+  /** @type {string | null} */
+  let pendingText = null;
+  /** @type {string | null | undefined} */
+  let pendingCue;
+  let stopped = false;
+  let dead = false;
+  /** @type {Error | undefined} */
+  let failure;
+  /** @type {Promise<void>} */
+  let chain = Promise.resolve();
+
+  /** @param {unknown} error */
+  function fail(error) {
+    dead = true;
+    activeGen = null;
+    failure = error instanceof Error ? error : new Error(String(error));
+    log(`remote audio: ${failure.message}`);
+    onDrop?.(failure);
+  }
+
+  /** @param {() => void | Promise<void>} step */
+  function enqueue(step) {
+    chain = chain.then(async () => {
+      if (stopped || dead) return;
+      try {
+        await step();
+      } catch (error) {
+        fail(error);
+      }
+    });
+  }
+
+  /** @param {number} r */
+  function open(r) {
+    const nextGen = `remote-${process.pid}-${++remoteStreams}`;
+    generation = nextGen;
+    rate = r;
+    samples = 0;
+    seq = 0;
+    enqueue(() => {
+      activeGen = nextGen;
+      return transport.begin({ generation: nextGen, routeGen, sessionId, rate: r });
+    });
+  }
+
+  return {
+    line: (input, cue) => {
+      pendingText = input;
+      pendingCue = cue;
+    },
+    play: (pcm, r) => {
+      if (stopped || dead) return;
+      if (generation && rate && r !== rate) {
+        const prevGen = generation;
+        const prevSamples = samples;
+        enqueue(() => {
+          if (activeGen === prevGen) activeGen = null;
+          return transport.end({
+            generation: prevGen,
+            routeGen,
+            sessionId,
+            totalSamples: prevSamples,
+          });
+        });
+        open(r);
+      } else if (!generation) {
+        open(r);
+      }
+      const gen = /** @type {string} */ (generation);
+      if (pendingText !== null) {
+        const lead = pendingText.match(LEADING_TAG)?.[0];
+        const text = captions ? pendingText : null;
+        const cue = pendingCue;
+        const offset = samples;
+        pendingText = null;
+        pendingCue = undefined;
+        enqueue(() =>
+          transport.line({
+            generation: gen,
+            routeGen,
+            sessionId,
+            offset,
+            text,
+            ...(lead ? { tag: lead } : {}),
+            ...(cue !== undefined && { cue }),
+          })
+        );
+      }
+      const frameSeq = seq++;
+      samples += pcm.length / 2;
+      enqueue(() =>
+        transport.audio({ generation: gen, routeGen, sessionId, seq: frameSeq, pcm, rate: r })
+      );
+    },
+    finish: async () => {
+      if (stopped) return;
+      if (generation && !dead) {
+        const gen = generation;
+        const totalSamples = samples;
+        enqueue(() => {
+          if (activeGen === gen) activeGen = null;
+          return transport.end({ generation: gen, routeGen, sessionId, totalSamples });
+        });
+      }
+      await chain;
+      if (!stopped && failure) throw failure;
+    },
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      if (activeGen && !dead) {
+        const gen = activeGen;
+        activeGen = null;
+        Promise.resolve()
+          .then(() => transport.cancel({ generation: gen, routeGen, sessionId }))
+          .catch(() => {});
+      }
+    },
+  };
+}
+
+/**
+ * Fans out a single TTS synthesis to a local sink and an optional remote sink (`Both` mode).
+ * Remote failures are logged and isolated so local playback is never interrupted.
+ * @param {Sink} local
+ * @param {Sink | null | undefined} remote
+ * @param {{ log: (line: string) => void }} deps
+ * @returns {Sink}
+ */
+export function teeSink(local, remote, { log }) {
+  let remoteAlive = Boolean(remote);
+
+  /** @param {unknown} error */
+  function dropRemote(error) {
+    remoteAlive = false;
+    log(`both remote: ${error instanceof Error ? error.message : String(error)}`);
+    try {
+      /** @type {Sink} */ (remote).stop();
+    } catch {
+      // ignore stop errors on an already failed remote sink
+    }
+  }
+
+  return {
+    line: (input, cue) => {
+      local.line?.(input, cue);
+      if (remoteAlive) {
+        try {
+          /** @type {Sink} */ (remote).line?.(input, cue);
+        } catch (error) {
+          dropRemote(error);
+        }
+      }
+    },
+    play: (pcm, rate) => {
+      local.play(pcm, rate);
+      if (remoteAlive) {
+        try {
+          /** @type {Sink} */ (remote).play(pcm, rate);
+        } catch (error) {
+          dropRemote(error);
+        }
+      }
+    },
+    finish: async () => {
+      const remoteDone = remoteAlive
+        ? Promise.resolve()
+            .then(() => /** @type {Sink} */ (remote).finish())
+            .catch(dropRemote)
+        : Promise.resolve();
+      await Promise.all([local.finish(), remoteDone]);
+    },
+    stop: () => {
+      try {
+        local.stop();
+      } finally {
+        if (remote) {
+          remoteAlive = false;
+          try {
+            remote.stop();
+          } catch {
+            // ignore remote stop failure
+          }
+        }
+      }
+    },
+  };
+}

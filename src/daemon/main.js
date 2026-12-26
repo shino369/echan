@@ -21,6 +21,7 @@ import { toHookInput } from './events.js';
 import { request } from '../shared/client.js';
 import { AlreadyRunningError } from '../shared/listen.js';
 import {
+  companionSocketPath,
   daemonLogPath,
   daemonSocketPath,
   dataDir,
@@ -34,6 +35,9 @@ import { loadConfig } from '../voice/config.js';
 import { speakJob } from '../voice/say.js';
 import { engineUp } from '../voice/voice.js';
 import { createDaemon, MAX_EVENT_BYTES, startDaemonServer } from './daemon.js';
+import { DEFAULT_COMPANION_POLICY } from './companion.js';
+import { loadCompanionPolicy } from './companion-store.js';
+import { createCompanionIpcClient } from '../../companion/bridge/ipc.js';
 import { appClient, startApp } from './app.js';
 import { startEngineCli } from './engine.js';
 import { appSink, playerSink } from './sinks.js';
@@ -154,6 +158,32 @@ async function main() {
       if (sent !== 'down') return;
     }
   }
+  const compFile = path.join(dir, 'companion.json');
+  const compLoaded = loadCompanionPolicy(compFile, { phoneConnected: false });
+  const initialPolicy = !compLoaded.present
+    ? DEFAULT_COMPANION_POLICY
+    : compLoaded.ok
+      ? compLoaded.policy
+      : {
+          ...DEFAULT_COMPANION_POLICY,
+          enabled: true,
+          route: /** @type {const} */ ('hold'),
+          desiredRoute: /** @type {const} */ ('phone'),
+        };
+  const companion = createCompanionIpcClient({
+    socketPath: companionSocketPath({ env: { ...process.env, ECHAN_HOME: dir }, token }),
+    token,
+    initialPolicy,
+    policyFile: compFile,
+    log,
+  });
+  if (compLoaded.present) {
+    if (await companion.refreshPolicy()) {
+      log(`companion: connected to bridge IPC (route=${companion.getPolicy().route})`);
+    } else if (!compLoaded.ok) {
+      log(`companion: ${compLoaded.error}; staying on hold until explicitly switched`);
+    }
+  }
   const daemon = createDaemon({
     loadSwitches: () => loadFlags(configFile),
     loadVoiceConfig: () => loadConfig(configFile, { voiceDir: VOICE_DIR }),
@@ -165,6 +195,7 @@ async function main() {
       return toApp ? appSink({ socketPath: appSock, token, log, fallback: player }) : player();
     },
     app: appClient({ socketPath: appSock, token, startApp: () => startApp(), log }),
+    companion,
     log,
     onIdleExit: () => {
       log('idle, exiting');

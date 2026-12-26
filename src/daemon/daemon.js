@@ -9,9 +9,11 @@ import { handleStop, progressOf, replyOf, selectProgress, textHash } from '../vo
 import { releaseWriter } from '../voice/writer.js';
 import { dshRoute } from '../voice/dsh.js';
 import { approvalLine } from './approval.js';
-import { bubbleLines, showLines, toolHook } from './avatar.js';
+import { bubbleLines, lineSeconds, showLines, toolHook } from './avatar.js';
+import { createSessionRegistry, decideTarget, DEFAULT_COMPANION_POLICY } from './companion.js';
 import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
+import { teeSink } from './sinks.js';
 import { displayLine, sayLine } from '../voice/say.js';
 
 /** @param {unknown} v @returns {v is Record<string, any>} */
@@ -31,6 +33,39 @@ export const ENGINE_RETRY_MS = 60 * 1000;
 /**
  * @typedef {import('../voice/config.js').VoiceConfig} VoiceConfig
  * @typedef {import('../voice/hook.js').Job} Job
+ * @typedef {import('./companion.js').CompanionPolicy} CompanionPolicy
+ * @typedef {import('./companion.js').TargetDecision} TargetDecision
+ * @typedef {import('./companion.js').PublicSession & { key: string }} SessionEntry
+ * @typedef {{
+ *   getPolicy: () => CompanionPolicy,
+ *   isConnected?: () => boolean,
+ *   refreshPolicy?: () => Promise<boolean>,
+ *   makeRemoteSink: (meta: {
+ *     sessionId: string,
+ *     sessionKey?: string | null,
+ *     routeGen: number,
+ *     captions: boolean,
+ *     onDrop: (reason: Error) => void,
+ *   }) => import('./sinks.js').Sink,
+ *   sendState?: (event: {
+ *     sessionId: string,
+ *     sessionKey?: string | null,
+ *     harness: string,
+ *     label: string,
+ *     routeGen: number,
+ *     kind: 'pre_tool' | 'post_tool' | 'post_tool_error' | 'approval' | 'stop',
+ *     at: number,
+ *   }) => void | Promise<void>,
+ *   sendCaption?: (event: {
+ *     sessionId: string,
+ *     sessionKey?: string | null,
+ *     routeGen: number,
+ *     lines: Array<{ text: string | null, tag: string | null }>,
+ *     reason: 'voice-off' | 'engine-down' | 'tts-failed' | 'approval-fallback',
+ *     at: number,
+ *   }) => void | Promise<void>,
+ *   onHold?: (reason: string, routeGen: number) => void,
+ * }} CompanionBridge
  * @typedef {{
  *   loadSwitches: () => Pick<import('../shared/config.js').Flags, 'voice' | 'avatar'> & Partial<import('../shared/config.js').Flags>,
  *   loadVoiceConfig: () => VoiceConfig,
@@ -41,6 +76,8 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  *   makeSink: (config: VoiceConfig, toApp: boolean) => import('./sinks.js').Sink,
  *   app: Pick<ReturnType<typeof import('./app.js').appClient>, 'ensure' | 'send'>,
  *   bubble?: typeof bubbleLines,
+ *   companion?: CompanionBridge,
+ *   companionPollMs?: number,
  *   log: (line: string) => void,
  *   onIdleExit: () => void,
  *   idleMs?: number,
@@ -55,6 +92,11 @@ export function createDaemon(deps) {
   let idleTimer;
   /** @type {Map<string, string>} */
   const lastNoteBySession = new Map();
+  const sessions = createSessionRegistry();
+  let lastSelectionSig = '';
+  let lastRouteSig = '';
+  /** @type {TargetDecision | null} */
+  let activeCompanion = null;
   // The fork's Stop hook fires just before native turn/end. Match only opposite
   // sources and consume each pair, so repeated replies in one source still play.
   /** @type {Set<()=>void>} */
@@ -122,19 +164,210 @@ export function createDaemon(deps) {
     }
   }
 
+  /** @returns {CompanionPolicy} */
+  function getPolicy() {
+    return deps.companion?.getPolicy() ?? DEFAULT_COMPANION_POLICY;
+  }
+
   /**
-   * @typedef {{ kind: 'speak', job: Job, config: VoiceConfig, toApp: boolean }
-   *   | { kind: 'approval', line: string, harness: string, switches: ReturnType<DaemonDeps['loadSwitches']> }
-   *   | { kind: 'bubble', reply: string, clean?: boolean, harness: string, config: VoiceConfig, progress?: boolean }} Task
+   * True when an earlier companion decision still matches the current policy and `routeGen`.
+   * @param {TargetDecision | null | undefined} decision
+   */
+  function stillCurrent(decision) {
+    if (!decision) return true;
+    const p = getPolicy();
+    if (decision.action === 'local') {
+      if (!p.enabled) return true;
+      return p.route === 'pc' && p.routeGen === decision.routeGen;
+    }
+    if (!p.enabled || p.routeGen !== decision.routeGen || p.route === 'hold') return false;
+    if (decision.playRemote && !decision.playLocal && p.route !== 'phone') return false;
+    if (decision.playLocal && decision.playRemote && p.route !== 'both') return false;
+    return (
+      decision.sessionKey !== null &&
+      p.sharedSessions.includes(decision.sessionKey) &&
+      (p.selectionMode === 'all-shared' || p.selectedSession === decision.sessionKey)
+    );
+  }
+
+  /** Resets progress suppression on selection changes and cancels stale companion playback. */
+  function syncCompanionPolicy() {
+    const p = getPolicy();
+    const selectionSig = `${p.selectionMode}:${p.selectedSession ?? ''}:${p.sharedSessions.join(',')}`;
+    const routeSig = `${p.enabled}:${p.route}:${p.routeGen}:${selectionSig}`;
+    if (lastSelectionSig && selectionSig !== lastSelectionSig) {
+      lastNoteBySession.clear();
+      lastProgressAt = undefined;
+    }
+    if (
+      lastRouteSig &&
+      routeSig !== lastRouteSig &&
+      activeCompanion &&
+      !stillCurrent(activeCompanion)
+    ) {
+      runner.cancel();
+    }
+    lastSelectionSig = selectionSig;
+    lastRouteSig = routeSig;
+  }
+
+  /** Refreshes policy from the companion bridge/store when supported, then syncs state. */
+  async function refreshCompanion() {
+    if (!deps.companion?.refreshPolicy) return;
+    try {
+      await deps.companion.refreshPolicy();
+    } catch {
+      // keep fail-closed policy state
+    }
+    syncCompanionPolicy();
+  }
+
+  /** @param {DaemonEvent} input */
+  function evaluate(input) {
+    syncCompanionPolicy();
+    const policy = getPolicy();
+    const entry = sessions.observe(input, now());
+    const decision = decideTarget(input, policy, {
+      phoneConnected: deps.companion?.isConnected?.() ?? true,
+    });
+    return { policy, entry, decision };
+  }
+
+  /** @param {DaemonEvent} input @param {TargetDecision} decision @param {SessionEntry | null} entry */
+  function emitState(input, decision, entry) {
+    if (!deps.companion?.sendState || !decision.shareState || !entry) return;
+    const kind = toolHook(input);
+    Promise.resolve(
+      deps.companion.sendState({
+        sessionId: entry.id,
+        sessionKey: entry.key,
+        harness: entry.harness,
+        label: entry.label,
+        routeGen: decision.routeGen,
+        kind,
+        at: now(),
+      })
+    ).catch((error) =>
+      log(`companion state: ${error instanceof Error ? error.message : String(error)}`)
+    );
+  }
+
+  /**
+   * @param {Array<{ text: string, tag: string | null }>} lines
+   * @param {'voice-off' | 'engine-down' | 'tts-failed' | 'approval-fallback'} reason
+   * @param {TargetDecision | undefined} decision
+   * @param {SessionEntry | null | undefined} entry
+   */
+  function emitRemoteCaptions(lines, reason, decision, entry) {
+    if (!deps.companion?.sendCaption || !decision || !entry) return;
+    if (!decision.playRemote && !decision.showRemoteAvatar) return;
+    const captionsOn = getPolicy().captions;
+    Promise.resolve(
+      deps.companion.sendCaption({
+        sessionId: entry.id,
+        sessionKey: entry.key,
+        routeGen: decision.routeGen,
+        lines: lines.map((l) => ({ text: captionsOn ? l.text : null, tag: l.tag })),
+        reason,
+        at: now(),
+      })
+    ).catch((error) =>
+      log(`companion caption: ${error instanceof Error ? error.message : String(error)}`)
+    );
+  }
+
+  const LEADING_TAG = /^\[[^\]\n]*\]/;
+
+  /**
+   * Builds the delivery sink for one playback job.
+   * When `playLocal` is false (`route=phone`), `deps.makeSink` is never invoked so local PC
+   * speakers and `playerSink` cannot fire under any failure condition.
+   * In `Both` mode (`playLocal === true`), remote errors are isolated and never invoke `onHold`.
+   * @param {VoiceConfig} config @param {boolean} toApp @param {TargetDecision | undefined} decision @param {SessionEntry | null | undefined} entry
+   * @param {() => void} [onRemoteDrop]
+   * @returns {import('./sinks.js').Sink}
+   */
+  function buildSink(config, toApp, decision, entry, onRemoteDrop) {
+    if (!decision?.playRemote || !deps.companion || !entry) {
+      return deps.makeSink(config, toApp);
+    }
+    const holdOnDrop = !decision.playLocal;
+    /** @type {import('./sinks.js').Sink | null} */
+    let remote = null;
+    /** @type {Error | null} */
+    let initError = null;
+    try {
+      remote = deps.companion.makeRemoteSink({
+        sessionId: entry.id,
+        sessionKey: entry.key,
+        routeGen: decision.routeGen,
+        captions: getPolicy().captions,
+        onDrop: (reason) => {
+          onRemoteDrop?.();
+          if (holdOnDrop) deps.companion?.onHold?.(reason.message, decision.routeGen);
+        },
+      });
+    } catch (error) {
+      initError = error instanceof Error ? error : new Error(String(error));
+      log(`remote sink init: ${initError.message}`);
+      onRemoteDrop?.();
+      if (holdOnDrop) deps.companion.onHold?.(initError.message, decision.routeGen);
+    }
+    if (decision.playLocal) {
+      const local = deps.makeSink(config, toApp);
+      return remote ? teeSink(local, remote, { log }) : local;
+    }
+    if (!remote) {
+      return {
+        play: () => {},
+        line: () => {},
+        finish: async () => {
+          throw initError ?? new Error('remote sink unavailable');
+        },
+        stop: () => {},
+      };
+    }
+    if (decision.showLocalAvatar && toApp) {
+      // Display-only PC avatar: mirror valid `/v1/command` payloads silently while audio plays remotely.
+      const target = remote;
+      return {
+        line: (rawText, cue) => {
+          target.line?.(rawText, cue);
+          const lead = rawText.match(LEADING_TAG)?.[0];
+          const body = (lead ? rawText.slice(lead.length) : rawText).trim();
+          if (body) {
+            void deps.app.send({
+              text: body.slice(0, 200),
+              for: lineSeconds(body),
+              ...(lead && cue === undefined ? { tag: lead } : {}),
+            });
+          }
+          if (typeof cue === 'string' && cue) {
+            void deps.app.send({ cue });
+          }
+        },
+        play: (pcm, rate) => target.play(pcm, rate),
+        finish: () => target.finish(),
+        stop: () => target.stop(),
+      };
+    }
+    return remote;
+  }
+
+  /**
+   * @typedef {{ kind: 'speak', job: Job, config: VoiceConfig, toApp: boolean, decision?: TargetDecision, entry?: SessionEntry | null, fallback?: { reply: string, clean: boolean, progress?: boolean } }
+   *   | { kind: 'approval', line: string, harness: string, switches: ReturnType<DaemonDeps['loadSwitches']>, decision?: TargetDecision, entry?: SessionEntry | null }
+   *   | { kind: 'bubble', reply: string, clean?: boolean, harness: string, config: VoiceConfig, progress?: boolean, toApp?: boolean, decision?: TargetDecision, entry?: SessionEntry | null, reason?: 'voice-off' | 'engine-down' | 'tts-failed' }} Task
    * @typedef {import('./runner.js').RunContext<Task>} RunContext
    */
 
   /**
    * A partial synthesis can already have sent PCM. Drain the sink before reporting failure.
    * @param {Job} job @param {VoiceConfig} config @param {boolean} toApp @param {RunContext} ctx
+   * @param {TargetDecision} [decision] @param {SessionEntry | null} [entry] @param {() => void} [onRemoteDrop]
    */
-  async function play(job, config, toApp, ctx) {
-    const sink = deps.makeSink(config, toApp);
+  async function play(job, config, toApp, ctx, decision, entry, onRemoteDrop) {
+    const sink = buildSink(config, toApp, decision, entry, onRemoteDrop);
     ctx.onCancel(() => sink.stop());
     let played = false;
     const result = await deps.speak(job, config, {
@@ -147,10 +380,15 @@ export function createDaemon(deps) {
           Array.isArray(job.tags) ? displayLine(input, job.tags[0] ?? null) : input,
           job.cue
         ),
-      isAlive: job.tags ? ctx.isAlive : () => ctx.isAlive() && automatic(),
+      isAlive: job.tags
+        ? ctx.isAlive
+        : () => ctx.isAlive() && automatic() && stillCurrent(decision),
       log,
     });
-    if (!ctx.isAlive()) return false;
+    if (!ctx.isAlive() || !stillCurrent(decision)) {
+      sink.stop();
+      return false;
+    }
     try {
       await sink.finish();
     } catch (error) {
@@ -171,30 +409,43 @@ export function createDaemon(deps) {
   }
 
   /** @param {Extract<Task, {kind:'approval'}>} task @param {RunContext} ctx */
-  async function announce({ line, harness, switches }, ctx) {
+  async function announce({ line, harness, switches, decision, entry }, ctx) {
     // Wait inside the cancellable job so the event queue can still accept newer replies.
     let toApp = false;
-    if (switches.avatar) {
-      toApp = await waitForAvatar(ctx.isAlive);
-      if (!ctx.isAlive() || !automatic()) return;
+    const wantLocalAvatar = switches.avatar && (!decision || decision.showLocalAvatar);
+    if (wantLocalAvatar) {
+      toApp = await waitForAvatar(() => ctx.isAlive() && stillCurrent(decision));
+      if (!ctx.isAlive() || !automatic() || !stillCurrent(decision)) return;
       if (toApp) void deps.app.send({ hook: 'approval' });
     }
-    const bubble = toApp && switches.bubble !== false;
+    const localBubble = toApp && switches.bubble !== false;
+    const remoteWant = Boolean(decision && (decision.playRemote || decision.showRemoteAvatar));
+    const remoteBubble = remoteWant && switches.bubble !== false;
+    let remoteDropped = false;
     if (switches.voice && deps.loadSwitches().voice) {
       const config = { ...deps.loadVoiceConfig(), style: null };
-      if (await upOrStart(config.port, !bubble)) {
-        if (!ctx.isAlive() || !automatic()) return;
+      if (await upOrStart(config.port, !(localBubble || remoteBubble))) {
+        if (!ctx.isAlive() || !automatic() || !stillCurrent(decision)) return;
         if (deps.loadSwitches().voice) {
           log(`${harness} approval: speaking`);
-          if (await play({ requests: [line], harness }, config, toApp, ctx)) return;
+          if (
+            await play({ requests: [line], harness }, config, toApp, ctx, decision, entry, () => {
+              remoteDropped = true;
+            })
+          )
+            return;
         }
       } else {
         log(`${harness} approval: engine down`);
       }
     }
-    if (bubble && ctx.isAlive()) {
-      const current = deps.loadSwitches();
-      if (current.control || !current.avatar || current.bubble === false) return;
+    if (!ctx.isAlive() || !stillCurrent(decision)) return;
+    const current = deps.loadSwitches();
+    if (current.control || current.bubble === false) return;
+    if (remoteBubble && !remoteDropped && (current.voice || current.avatar)) {
+      emitRemoteCaptions([{ text: line, tag: null }], 'approval-fallback', decision, entry);
+    }
+    if (localBubble && current.avatar) {
       log(`${harness} approval: dialogue box`);
       await showLines([{ text: line, tag: null }], { send: deps.app.send, isAlive: ctx.isAlive });
     }
@@ -203,21 +454,65 @@ export function createDaemon(deps) {
   const runner = createRunner({
     /** @param {Task} task */
     run: async (task, ctx) => {
-      if (task.kind === 'approval') return announce(task, ctx);
-      if (task.kind === 'bubble') {
-        const lines = await (deps.bubble ?? bubbleLines)(task.reply, task.config, {
-          harness: task.harness,
-          log,
-          progress: task.progress,
-          clean: task.clean === true,
-        });
-        await showLines(lines, {
-          send: deps.app.send,
-          isAlive: () => ctx.isAlive() && automatic(),
-        });
-        return;
+      activeCompanion = task.decision ?? null;
+      try {
+        if (task.kind === 'approval') return await announce(task, ctx);
+        if (task.kind === 'bubble') {
+          const lines = await (deps.bubble ?? bubbleLines)(task.reply, task.config, {
+            harness: task.harness,
+            log,
+            progress: task.progress,
+            clean: task.clean === true,
+          });
+          if (!ctx.isAlive() || !automatic() || !stillCurrent(task.decision)) return;
+          emitRemoteCaptions(lines, task.reason ?? 'voice-off', task.decision, task.entry);
+          if (task.toApp !== false) {
+            await showLines(lines, {
+              send: deps.app.send,
+              isAlive: () => ctx.isAlive() && automatic() && stillCurrent(task.decision),
+            });
+          }
+          return;
+        }
+        let remoteDropped = false;
+        const ok = await play(
+          task.job,
+          task.config,
+          task.toApp,
+          ctx,
+          task.decision,
+          task.entry,
+          () => {
+            remoteDropped = true;
+          }
+        );
+        if (
+          !ok &&
+          !remoteDropped &&
+          ctx.isAlive() &&
+          automatic() &&
+          stillCurrent(task.decision) &&
+          task.fallback &&
+          task.decision &&
+          (task.decision.playRemote || task.decision.showRemoteAvatar)
+        ) {
+          const cur = deps.loadSwitches();
+          if (cur.bubble !== false && (cur.voice || cur.avatar)) {
+            const lines = await (deps.bubble ?? bubbleLines)(task.fallback.reply, task.config, {
+              harness: task.job.harness,
+              log,
+              progress: task.fallback.progress,
+              clean: task.fallback.clean,
+            });
+            if (ctx.isAlive() && automatic() && stillCurrent(task.decision)) {
+              emitRemoteCaptions(lines, 'tts-failed', task.decision, task.entry);
+            }
+          }
+        }
+        return ok;
+      } finally {
+        activeCompanion = null;
       }
-      return play(task.job, task.config, task.toApp, ctx);
     },
     log,
     onIdle: () => armIdle(),
@@ -290,23 +585,44 @@ export function createDaemon(deps) {
   /** @param {import('./events.js').DaemonEvent} input */
   async function handle(input) {
     const switches = deps.loadSwitches();
-    if (switches.control) return;
+    if (switches.control || (!switches.voice && !switches.avatar)) return;
+    await refreshCompanion();
+    const { policy, entry, decision } = evaluate(input);
+    const activeDecision = deps.companion ? decision : undefined;
+    if (policy.enabled) {
+      if (decision.action === 'drop') return;
+      if (decision.action === 'state-only' || decision.action === 'hold') {
+        emitState(input, decision, entry);
+        return;
+      }
+    }
+    const remoteActive = policy.enabled && (decision.playRemote || decision.showRemoteAvatar);
     if (input.event === 'approval') {
-      if (!switches.voice && !switches.avatar) return;
+      emitState(input, decision, entry);
       const harness = input.harness ?? 'claude';
       void runner.start({
         kind: 'approval',
         line: approvalLine(input.raw, harness),
         harness,
         switches,
+        decision: activeDecision,
+        entry,
       });
       return;
     }
-    const toApp = switches.avatar ? await deps.app.ensure() : false;
-    if (switches.avatar && !automatic()) return;
+    const wantLocalApp = switches.avatar && decision.showLocalAvatar;
+    const toApp = wantLocalApp ? await deps.app.ensure() : false;
+    if ((wantLocalApp && !automatic()) || !stillCurrent(activeDecision)) return;
     const hook = toApp ? toolHook(input) : null;
     if (hook) void deps.app.send({ hook });
-    if (input.event === 'pre_tool' || queuedApprovals || (!switches.voice && !toApp)) return;
+    emitState(input, decision, entry);
+    const remoteCaptionReady = remoteActive && (switches.voice || switches.avatar);
+    if (
+      input.event === 'pre_tool' ||
+      queuedApprovals ||
+      (!switches.voice && !toApp && !remoteCaptionReady)
+    )
+      return;
     const config = deps.loadVoiceConfig();
     const bubbleOn = switches.bubble !== false;
     const progressOn =
@@ -328,7 +644,7 @@ export function createDaemon(deps) {
     // Transfer the writer to playback. Skipped events release it in the queue.
     /** @param {Task} task */
     function start(task) {
-      if (!automatic()) return;
+      if (!automatic() || !stillCurrent(activeDecision)) return;
       const id = input.writerId;
       input.writerId = undefined;
       void runner.start(task).finally(() => releaseWriter(id));
@@ -347,7 +663,7 @@ export function createDaemon(deps) {
           if (oldest !== undefined) lastNoteBySession.delete(oldest);
         }
       };
-      if (!switches.voice && (!toApp || !bubbleOn)) {
+      if (!switches.voice && (!bubbleOn || (!toApp && !remoteCaptionReady))) {
         if (progressOn) log(`${input.harness} post_tool: output off`);
         return;
       }
@@ -359,9 +675,10 @@ export function createDaemon(deps) {
         log(`${input.harness} post_tool: ${picked.reason}`);
         return;
       }
+      let progressReason = /** @type {'voice-off' | 'engine-down'} */ ('voice-off');
       if (switches.voice) {
         const up = await replyEngine(effectiveConfig.port);
-        if (queuedApprovals || !automatic()) return;
+        if (queuedApprovals || !automatic() || !stillCurrent(activeDecision)) return;
         if (up) {
           writeState({ lastId: picked.key, lastAt: picked.now });
           start({
@@ -376,13 +693,17 @@ export function createDaemon(deps) {
             },
             config: effectiveConfig,
             toApp,
+            decision: activeDecision,
+            entry,
+            fallback: { reply: picked.redacted, clean: picked.clean, progress: true },
           });
           log(`${input.harness} post_tool: speaking`);
           return;
         }
+        progressReason = 'engine-down';
         log(`${input.harness} post_tool: engine down`);
       }
-      if (!toApp || !bubbleOn) return;
+      if (!bubbleOn || (!toApp && !remoteCaptionReady)) return;
       writeState({ lastId: picked.key, lastAt: picked.now });
       start({
         kind: 'bubble',
@@ -391,6 +712,10 @@ export function createDaemon(deps) {
         harness: input.harness ?? 'claude',
         config: effectiveConfig,
         progress: true,
+        toApp,
+        decision: activeDecision,
+        entry,
+        reason: progressReason,
       });
       log(`${input.harness} post_tool: dialogue box`);
       return;
@@ -398,17 +723,35 @@ export function createDaemon(deps) {
 
     let reason = 'voice off';
     if (switches.voice) {
+      const replyText = replyOf(input);
+      const redactedReply = replyText ? redactSecrets(replyText) : '';
       const result = await handleStop(input, effectiveConfig, {
         up: replyEngine,
-        start: (job) => start({ kind: 'speak', job, config: effectiveConfig, toApp }),
+        start: (job) =>
+          start({
+            kind: 'speak',
+            job,
+            config: effectiveConfig,
+            toApp,
+            decision: activeDecision,
+            entry,
+            ...(replyText
+              ? { fallback: { reply: redactedReply, clean: redactedReply === replyText } }
+              : {}),
+          }),
       });
-      if (queuedApprovals) return;
+      if (queuedApprovals || !stillCurrent(activeDecision)) return;
       log(`${input.harness} ${input.event}: ${result.spoken ? 'speaking' : result.reason}`);
       if (result.spoken) return;
       reason = result.reason ?? '';
     }
-    // No voice (switched off, or the engine is down): the reply goes to the dialogue box when on.
-    if (!toApp || !bubbleOn || (reason !== 'voice off' && reason !== 'engine down')) return;
+    // No voice (switched off, or the engine is down): the reply goes to the dialogue box / remote captions when on.
+    if (
+      !bubbleOn ||
+      (!toApp && !remoteCaptionReady) ||
+      (reason !== 'voice off' && reason !== 'engine down')
+    )
+      return;
     const reply = replyOf(input);
     if (!reply) return;
     const redacted = redactSecrets(reply);
@@ -418,11 +761,23 @@ export function createDaemon(deps) {
       clean: redacted === reply,
       harness: input.harness ?? 'claude',
       config: effectiveConfig,
+      toApp,
+      decision: activeDecision,
+      entry,
+      reason: reason === 'engine down' ? 'engine-down' : 'voice-off',
     });
     log(`${input.harness} stop: dialogue box`);
   }
 
   armIdle();
+  /** @type {ReturnType<typeof setInterval> | undefined} */
+  let companionPollTimer;
+  if (deps.companion?.refreshPolicy) {
+    companionPollTimer = setInterval(() => {
+      if (runner.busy || getPolicy().enabled) void refreshCompanion();
+    }, deps.companionPollMs ?? 1500);
+    companionPollTimer.unref?.();
+  }
   return {
     /**
      * Queues one hook event and answers at once; events are handled in arrival order.
@@ -435,6 +790,19 @@ export function createDaemon(deps) {
         log(`${input.harness} ${input.event}: control mode`);
         void releaseWriter(input.writerId);
         return { ok: true };
+      }
+      if (!deps.companion?.refreshPolicy && getPolicy().enabled) {
+        const switches = deps.loadSwitches();
+        const { decision, entry } = evaluate(input);
+        if (decision.action === 'drop') {
+          void releaseWriter(input.writerId);
+          return { ok: true };
+        }
+        if (decision.action === 'state-only' || decision.action === 'hold') {
+          if (switches.voice || switches.avatar) emitState(input, decision, entry);
+          void releaseWriter(input.writerId);
+          return { ok: true };
+        }
       }
       // A matching native reply takes the bridge's existing place in the queue.
       const full = queued >= MAX_QUEUE;
@@ -564,6 +932,8 @@ export function createDaemon(deps) {
     },
     /** Waits until every queued event is handled (tests and shutdown). */
     settled: () => queue,
+    syncCompanionPolicy,
+    sessions: () => sessions.list(),
     stop() {
       sayGeneration++;
       for (const cancel of waiting) cancel();
@@ -576,6 +946,7 @@ export function createDaemon(deps) {
     close() {
       sayGeneration++;
       clearTimeout(idleTimer);
+      clearInterval(companionPollTimer);
       for (const cancel of waiting) cancel();
       runner.cancel();
     },
