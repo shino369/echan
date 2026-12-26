@@ -1,7 +1,5 @@
 # echan
 
-[Experimental English speech and whispers](docs/voice.md#experimental-english) are opt-in.
-
 **English** · [日本語](README.ja.md) · [繁體中文](README.zh-TW.md)
 
 E-chan's voice and Live2D desktop avatar for coding agents (`Claude Code`, `Codex`, `agy`, `dsh`,
