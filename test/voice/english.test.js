@@ -1,6 +1,6 @@
 import { describe, test, expect, vi, afterEach } from 'vitest';
 import { loadConfig } from '../../src/voice/config.js';
-import { toSpeech } from '../../src/voice/speech.js';
+import { redactReply, toSpeech } from '../../src/voice/speech.js';
 import { sayLine, speakJob, heardAll } from '../../src/voice/say.js';
 import { selectProgress } from '../../src/voice/hook.js';
 import { bubbleLines } from '../../src/daemon/avatar.js';
@@ -19,6 +19,35 @@ afterEach(() => {
 });
 
 describe('opt-in English', () => {
+  test.each([
+    '__password:__',
+    '***password:***',
+    '[password:](https://example.org)',
+    '[**password:**](link)',
+    '~~__api_key:__~~',
+    '__api_key__:',
+    '_password:_',
+  ])('masks %s before the first and second pass', (key) => {
+    const text = 'Look. ' + key + ' testvalue Next.';
+    expect(redactReply(text, true)).not.toContain('testvalue');
+    expect(JSON.stringify(sayLine(text, config()))).not.toContain('testvalue');
+    expect(toSpeech(text, config()).join(' ')).not.toContain('testvalue');
+  });
+  test('retries each sentence after a dropped quoted warning', async () => {
+    const rest = 'The deployment is still running.';
+    const input = '“Wait.” ' + rest;
+    const synth = vi
+      .spyOn(workers, 'englishTake')
+      .mockResolvedValue({ pcm: Buffer.alloc(4 * 48000), rate: 24000 });
+    const replies = [rest, 'Wait.', rest];
+    vi.stubGlobal('fetch', async () => Response.json({ text: replies.shift() }));
+    await speakJob({ requests: [input], harness: 'codex' }, config(), {
+      play: vi.fn(),
+      isAlive: () => true,
+      log: vi.fn(),
+    });
+    expect(synth.mock.calls.map((args) => args[1])).toEqual([input, '“Wait.”', rest]);
+  });
   test('progress bubble never gets a value after a bold assignment separator', async () => {
     const picked = selectProgress(
       {

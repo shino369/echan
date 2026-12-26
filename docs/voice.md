@@ -56,7 +56,7 @@ node cli/echan.js voice test "Hey, Shino! How's your morning going?"
 node cli/echan.js voice english off
 ```
 
-`voice english on` loads the model and downloads missing weights before
+`voice english on` downloads missing weights without loading another model before
 setting `tts.english` to true. It does not turn on the master voice switch.
 Subsequent Kitten synthesis runs offline. Disable English alone with
 `voice english off`. Use `voice stop` to interrupt current playback.

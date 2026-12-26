@@ -13,7 +13,22 @@ const EMPHASIS = /(\*\*|~~|\*)(?=\S)([^\n]*?\S)\1/g;
  * @param {string} text @param {boolean} [english]
  */
 export function redactReply(text, english = false) {
-  return redactSecrets(english ? text.replace(EMPHASIS, '$2') : text);
+  if (!english) return redactSecrets(text);
+  // A label may contain the separator, or the separator can follow the
+  // entire link. Keep ordinary links intact for the markup pass.
+  const labels = text.replace(/\[([^[\]\n]+)\]\([^\n)]*\)/g, (link, label, offset) => {
+    const key = label.replace(/^[*_~]+|[*_~]+$/g, '').trim();
+    return /[=:]$/.test(key) ||
+      /^\s*[=:]/.test(text.slice(offset + link.length, offset + link.length + 32))
+      ? key
+      : link;
+  });
+  const plain = labels
+    .replace(/(?<![\w*~])[_*~]+(?=[a-z0-9][\w-]*[*~]*\s*[:=])/gi, '')
+    .replace(/([:=])[*_~]+(?=\s)/g, '$1')
+    .replace(/([a-z0-9])[*_~]+(?=\s*[:=])/gi, '$1')
+    .replace(EMPHASIS, '$2');
+  return redactSecrets(plain);
 }
 
 /** A reply is spoken only when this share of its letters is kana or kanji (the language guard's MIN_SHARE). */

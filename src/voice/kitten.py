@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 
+MODEL = "KittenML/kitten-tts-2"
 REFERENCE = Path(__file__).parent / "voices" / "echan-en-ref34.wav"
 TRANSCRIPT = (
     "Oh, you fixed it already. Let me see. Nice work. All the tests passed, even the one that kept "
@@ -18,15 +19,30 @@ def send(kind, **payload):
     print(json.dumps(dict(type=kind, **payload)), file=sys.__stdout__, flush=True)
 
 
+def prepare(cache):
+    # Match kittenml 0.9.9's packed file selection without loading weights
+    # into a second process when the daemon already has a warm worker.
+    from huggingface_hub import hf_hub_download, snapshot_download
+    from kittenml.get_model import _kitten2_files
+    from kittenml.repo import resolve_repo
+    from kittenml.kittentts2.vocoder import CHATTERBOX_REPO, S3GEN_WEIGHTS
+
+    _, _, config = resolve_repo(MODEL, cache)
+    snapshot_download(
+        repo_id=MODEL, cache_dir=cache, allow_patterns=_kitten2_files(config, weights="packed")
+    )
+    hf_hub_download(repo_id=CHATTERBOX_REPO, filename=S3GEN_WEIGHTS, cache_dir=cache)
+
+
 def main():
-    if "--prepare" not in sys.argv[2:]:
-        os.environ["HF_HUB_OFFLINE"] = "1"
+    cache = str(Path(sys.argv[1]))
+    if "--prepare" in sys.argv[2:]:
+        return prepare(cache)
+    os.environ["HF_HUB_OFFLINE"] = "1"
     import numpy as np
     from kittenml import KittenTTS
 
-    model = KittenTTS("KittenML/kitten-tts-2", weights="packed", cache_dir=str(Path(sys.argv[1])))
-    if "--prepare" in sys.argv[2:]:
-        return
+    model = KittenTTS(MODEL, weights="packed", cache_dir=cache)
     send("ready", protocol=4, model={"sample_rate": model.sample_rate})
     for line in sys.stdin.buffer:
         job = json.loads(line)

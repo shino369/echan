@@ -273,6 +273,14 @@ const spokenChars = (/** @type {string} */ text) =>
 const hasSpeech = (text) => /[\p{L}\p{N}]/u.test(text.replace(UNSPOKEN, ''));
 
 /**
+ * Keep closing quotes attached to each sentence for both QA and retries.
+ * @param {string} input
+ */
+function englishSentences(input) {
+  return input.split(/(?<=[.!?]["'”’)\]]*)\s+/u);
+}
+
+/**
  * Split the request body for a per-sentence retry. Inline events stay in place.
  * Keep trailing tags with the preceding sentence and balance scopes per piece.
  * Null when the request is a single sentence.
@@ -281,9 +289,7 @@ const hasSpeech = (text) => /[\p{L}\p{N}]/u.test(text.replace(UNSPOKEN, ''));
  * @returns {string[] | null}
  */
 function retryPieces(input, english = false) {
-  const raw = english
-    ? input.split(/(?<=[.!?])\s+/)
-    : (input.match(/[^。！？!?]+[。！？!?]*/g) ?? []);
+  const raw = english ? englishSentences(input) : (input.match(/[^。！？!?]+[。！？!?]*/g) ?? []);
   if (raw.length <= 1) return null;
   const pieces = balanceScopes(raw);
   return pieces.length > 1 ? pieces : null;
@@ -327,7 +333,7 @@ export function heardAll(input, heard, minCoverage = DEFAULT_ASR_MIN_COVERAGE, e
     const got = words(heard);
     if (!got.length || heardCoverage(input, heard) < minCoverage) return false;
     let next = 0;
-    const sentences = input.split(/(?<=[.!?])\s+/);
+    const sentences = englishSentences(input);
     for (const sentence of sentences) {
       const tail = words(sentence).at(-1);
       if (!tail) continue;
