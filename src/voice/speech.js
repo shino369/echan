@@ -5,6 +5,17 @@
  */
 import { REDACTED, redactSecrets } from '../agents/redact.js';
 
+const EMPHASIS = /(\*\*|~~|\*)(?=\S)([^\n]*?\S)\1/g;
+
+/** Normalize before the hook's first redaction too, since the dialogue box
+ * may receive only the redacted copy. In **password:** the final ** would
+ * otherwise be mistaken for the value.
+ * @param {string} text @param {boolean} [english]
+ */
+export function redactReply(text, english = false) {
+  return redactSecrets(english ? text.replace(EMPHASIS, '$2') : text);
+}
+
 /** A reply is spoken only when this share of its letters is kana or kanji (the language guard's MIN_SHARE). */
 export const MIN_JAPANESE_SHARE = 0.2;
 
@@ -466,11 +477,10 @@ function stripMarkup(
   );
   // A clean input can skip re-redacting only when stripping changed nothing before
   // redaction; markup removal can bring text together into a new secret pattern.
-  const safe = clean && !dropped && !codeChanged && joined === text ? prose : redactSecrets(prose);
+  const safe =
+    clean && !dropped && !codeChanged && prose === text ? prose : redactReply(prose, english);
   const withoutPaths = stripPaths(
-    safe
-      .split(REDACTED)
-      .join(' ')
+    (english ? safe : safe.split(REDACTED).join(' '))
       .replace(keepScopes ? SCRIPT_HTML_BLOCK : HTML_BLOCK, ' ')
       .replace(/<[^>]+>/g, (tag) => {
         const scoped = /^<(\/?)([a-z][\w-]*)>$/.exec(tag);
@@ -484,20 +494,24 @@ function stripMarkup(
       })
       .replace(/https?:\/\/[^<\s()（）「」、。]+/g, ' ')
   );
-  const preserveCase = english && englishProse(withoutPaths);
+  const normalized = withoutPaths
+    .replace(/\b[\w-]+\.[a-z]{1,5}:\d+\b/gi, ' ')
+    // A manual countdown like "3. 2. 1." looks like an ordered list.
+    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|(\d+[.)]\s+))/gm, keepNumbers ? '$1' : '')
+    .replace(EMPHASIS, '$2')
+    .replace(new RegExp(`(?:${PICTOGRAPHS.source})+[ \\t]+`, 'gu'), '\n')
+    // A heart ends the persona's sentence: "終わったよ♡手で" would run together once it is dropped.
+    .replace(
+      /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー])[♡♥❤💕💖💗]+️?(?=[\p{L}\p{N}])/gu,
+      '。'
+    )
+    .replace(PICTOGRAPHS, '');
+  // Removing emphasis or a link can expose an assignment. Check again
+  // before splitting or turning the underscore in API_KEY into a space.
+  const cleaned = english ? redactSecrets(normalized).split(REDACTED).join(' ') : normalized;
+  const preserveCase = english && englishProse(cleaned);
   return (
-    withoutPaths
-      .replace(/\b[\w-]+\.[a-z]{1,5}:\d+\b/gi, ' ')
-      // A manual countdown like "3. 2. 1." looks like an ordered list.
-      .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+|(\d+[.)]\s+))/gm, keepNumbers ? '$1' : '')
-      .replace(/(\*\*|~~|\*)(?=\S)([^\n]*?\S)\1/g, '$2')
-      .replace(new RegExp(`(?:${PICTOGRAPHS.source})+[ \\t]+`, 'gu'), '\n')
-      // A heart ends the persona's sentence: "終わったよ♡手で" would run together once it is dropped.
-      .replace(
-        /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー])[♡♥❤💕💖💗]+️?(?=[\p{L}\p{N}])/gu,
-        '。'
-      )
-      .replace(PICTOGRAPHS, '')
+    cleaned
       // Forms Drama reads badly (measured, voice-plugin task s1): "#81" as a
       // hashtag, "Q4_K_M" mumbled, a vowel-less word such as "pnpm" cut short.
       .replace(/#(?=\d)/g, '')

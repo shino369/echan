@@ -4,7 +4,6 @@ import http from 'node:http';
 import { MAX_EVENT_BYTES } from '../../hooks/echan/hook.js';
 import { listenPrivate } from '../shared/listen.js';
 import { validAuthToken } from '../shared/paths.js';
-import { redactSecrets } from '../agents/redact.js';
 import { handleStop, progressOf, replyOf, selectProgress, textHash } from '../voice/hook.js';
 import { releaseWriter } from '../voice/writer.js';
 import { dshRoute } from '../voice/dsh.js';
@@ -14,6 +13,7 @@ import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
 import { displayLine, sayLine } from '../voice/say.js';
 import { stopEnglish } from '../voice/english.js';
+import { englishProse, redactReply, toSpeech } from '../voice/speech.js';
 
 /** @param {unknown} v @returns {v is Record<string, any>} */
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -412,7 +412,7 @@ export function createDaemon(deps) {
     if (!toApp || !bubbleOn || (reason !== 'voice off' && reason !== 'engine down')) return;
     const reply = replyOf(input);
     if (!reply) return;
-    const redacted = redactSecrets(reply);
+    const redacted = redactReply(reply, config.english);
     start({
       kind: 'bubble',
       reply: redacted,
@@ -474,9 +474,10 @@ export function createDaemon(deps) {
      * (no tagger, no summary). Needs `control` and `voice` on. Resolves when the line is accepted
      * (or refused); `done` settles with whether the line finished.
      * @param {unknown} body
+     * @param {boolean} [preview] English voice test, limited to automatic English prose.
      * @returns {Promise<{ ok: true, done: Promise<{ spoken: boolean }> } | { ok: false, error: string, fix?: string }>}
      */
-    say(body) {
+    say(body, preview = false) {
       if (!isObject(body) || typeof body.text !== 'string' || !body.text.trim()) {
         return Promise.resolve({
           ok: false,
@@ -492,7 +493,7 @@ export function createDaemon(deps) {
         });
       }
       const switches = deps.loadSwitches();
-      if (!switches.control) {
+      if (!preview && !switches.control) {
         return Promise.resolve({
           ok: false,
           error: 'control mode is off',
@@ -514,8 +515,18 @@ export function createDaemon(deps) {
         });
       }
       if (queued >= MAX_QUEUE) return Promise.resolve({ ok: false, error: 'daemon queue full' });
-      const parsed = sayLine(body.text, config);
+      /** @type {ReturnType<typeof sayLine>} */
+      const parsed = preview
+        ? { ok: true, requests: toSpeech(body.text, config), tag: null }
+        : sayLine(body.text, config);
       if (!parsed.ok) return Promise.resolve(parsed);
+      if (preview && (!config.english || !englishProse(parsed.requests.join(' ')))) {
+        return Promise.resolve({
+          ok: false,
+          error: 'English preview unavailable',
+          fix: 'enable English and provide an English line',
+        });
+      }
       const cue = /** @type {string | null | undefined} */ (body.cue);
       const job = {
         requests: parsed.requests,
@@ -527,7 +538,7 @@ export function createDaemon(deps) {
       const activeSwitches = () => {
         if (generation !== sayGeneration) return null;
         const current = deps.loadSwitches();
-        return current.control && current.voice ? current : null;
+        return (preview || current.control) && current.voice ? current : null;
       };
       armIdle();
       queued++;
@@ -610,7 +621,8 @@ async function readJson(req) {
 
 /**
  * HTTP over the daemon's private socket: POST /v1/event, POST /v1/say (full-control speech),
- * GET /v1/status, POST /v1/stop (stop speaking), POST /v1/exit.
+ * POST /v1/english-test (automatic English prose only), GET /v1/status,
+ * POST /v1/stop (stop speaking), POST /v1/exit.
  * @param {{ socketPath: string, daemon: ReturnType<typeof createDaemon>, onExit: () => void, token?: string }} options
  */
 export async function startDaemonServer({ socketPath, daemon, onExit, token }) {
@@ -627,13 +639,13 @@ export async function startDaemonServer({ socketPath, daemon, onExit, token }) {
       const answer = daemon.event(body);
       return sendJson(res, answer.ok ? 200 : 400, answer);
     }
-    if (route === 'POST /v1/say') {
+    if (route === 'POST /v1/say' || route === 'POST /v1/english-test') {
       const body = await readJson(req);
       if (body === undefined)
         return sendJson(res, 400, { ok: false, error: 'invalid or too large' });
       let answer;
       try {
-        answer = await daemon.say(body);
+        answer = await daemon.say(body, route === 'POST /v1/english-test');
       } catch (error) {
         return sendJson(res, 500, {
           ok: false,

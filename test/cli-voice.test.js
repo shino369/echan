@@ -33,6 +33,20 @@ function io(over = {}) {
 const json = (/** @type {string} */ file) => JSON.parse(readFileSync(file, 'utf8'));
 
 describe('echan voice', () => {
+  it('runs English tests on the daemon rather than loading another copy of the model', async () => {
+    const t = io();
+    writeFileSync(t.deps.settingsFile, JSON.stringify({ tts: { english: true } }));
+    expect(await main(['voice', 'test', '--harness', 'codex', 'Hey, Shino!'], t.deps)).toBe(0);
+    expect(t.request).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: '/v1/english-test',
+        json: { text: 'Hey, Shino!', wait: true },
+      })
+    );
+    expect(t.spawned).toEqual([]);
+    await main(['voice', 'test', 'こんにちは。'], t.deps);
+    expect(t.spawned).toHaveLength(1);
+  });
   it('on: sets the switch, records the clone, and forwards flags to the engine', async () => {
     const t = io();
     expect(await main(['voice', 'on', '--model', 'irodori-tts-v5'], t.deps)).toBe(0);

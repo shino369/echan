@@ -323,12 +323,19 @@ export function heardAll(input, heard, minCoverage = DEFAULT_ASR_MIN_COVERAGE, e
         .replace(/['’]/g, '')
         .replace(/\bshino[whb]?\b/g, 'shino')
         .match(/[a-z0-9]+/g) ?? [];
-    const want = words(input);
+    /** @type {string[]} */
     const got = words(heard);
-    return (
-      got.length > 0 &&
-      (!want.length || (got.at(-1) === want.at(-1) && heardCoverage(input, heard) >= minCoverage))
-    );
+    if (!got.length || heardCoverage(input, heard) < minCoverage) return false;
+    let next = 0;
+    const sentences = input.split(/(?<=[.!?])\s+/);
+    for (const sentence of sentences) {
+      const tail = words(sentence).at(-1);
+      if (!tail) continue;
+      const pos = got.indexOf(tail, next);
+      if (pos < 0) return false;
+      next = pos + 1;
+    }
+    return words(input).at(-1) === got.at(-1);
   }
   const text = fold(heard);
   let from = 0;

@@ -19,6 +19,61 @@ afterEach(() => {
 });
 
 describe('opt-in English', () => {
+  test('progress bubble never gets a value after a bold assignment separator', async () => {
+    const picked = selectProgress(
+      {
+        harness: 'dsh',
+        event: 'post_tool',
+        raw: { last_assistant_message: 'Hi. **password:** testvalue Next.' },
+      },
+      config(),
+      { isPlaying: () => false, readState: () => ({}) }
+    );
+    expect(picked.ok).toBe(true);
+    if (picked.ok) {
+      expect(picked.redacted).not.toContain('testvalue');
+      expect(
+        JSON.stringify(
+          await bubbleLines(picked.redacted, config(), {
+            clean: picked.clean,
+            harness: 'dsh',
+            log: vi.fn(),
+          })
+        )
+      ).not.toContain('testvalue');
+    }
+  });
+  test('protects a separator inside the bold key and retains following text', () => {
+    expect(toSpeech('Look. **password:** testvalue Next.', config()).join(' ')).toBe(
+      'Look. password: Next.'
+    );
+    expect(toSpeech('Hello token=testvalue world.', config()).join(' ')).toContain('world.');
+  });
+  test('redacts assignments exposed by Markdown and other cleanup before chunking', async () => {
+    for (const key of [
+      '**password**',
+      '~~API_KEY~~',
+      '[password](https://example.org)',
+      '**api-key**',
+    ]) {
+      const text = 'Hello. ' + key + ': testvalue';
+      const parsed = sayLine(text, config());
+      expect(parsed).toMatchObject({ ok: true });
+      expect(JSON.stringify(parsed)).not.toContain('testvalue');
+      expect(toSpeech(text, config(), { clean: true }).join('')).not.toContain('testvalue');
+      expect(
+        JSON.stringify(await bubbleLines(text, config(), { harness: 'codex', log: vi.fn() }))
+      ).not.toContain('testvalue');
+    }
+  });
+  test('rejects a lost sentence even if total coverage is high', () => {
+    const rest = 'The deployment is still running.';
+    expect(heardAll('Wait. ' + rest, rest, 0.65, true)).toBe(false);
+    expect(heardAll('Wait. Wait. ' + rest, 'Wait, ' + rest, 0.65, true)).toBe(false);
+    expect(heardAll('Wait. ' + rest, 'Wait, the deployment is still running', 0.65, true)).toBe(
+      true
+    );
+  });
   test('keeps Japanese defaults and mixed technical replies unchanged', () => {
     expect(toSpeech(line, config(false))).toEqual([]);
     const ja = 'テストが通ったよ。Run this now. PRも出すね。';

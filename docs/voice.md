@@ -60,6 +60,8 @@ node cli/echan.js voice english off
 setting `tts.english` to true. It does not turn on the master voice switch.
 Subsequent Kitten synthesis runs offline. Disable English alone with
 `voice english off`. Use `voice stop` to interrupt current playback.
+An English `voice test` uses the daemon and requires the voice switch on,
+so testing does not start a second copy of the English model.
 
 ### English whispers
 
