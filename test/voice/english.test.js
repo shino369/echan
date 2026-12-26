@@ -1,6 +1,6 @@
 import { describe, test, expect, vi, afterEach } from 'vitest';
 import { loadConfig } from '../../src/voice/config.js';
-import { redactReply, toSpeech } from '../../src/voice/speech.js';
+import { englishProse, redactReply, toSpeech } from '../../src/voice/speech.js';
 import { sayLine, speakJob, heardAll } from '../../src/voice/say.js';
 import { selectProgress } from '../../src/voice/hook.js';
 import { bubbleLines } from '../../src/daemon/avatar.js';
@@ -19,6 +19,29 @@ afterEach(() => {
 });
 
 describe('opt-in English', () => {
+  test.each(['irodori-tts-v5-pdd2', 'irodori-tts-v5', 'irodori-tts-40', 'drama-3-ja'])(
+    'keeps scoped Japanese scripts on the existing %s route',
+    (model) => {
+      const base = loadConfig('test.json', { read: () => JSON.stringify({ tts: { model } }) });
+      for (const text of [
+        '[囁き][soft inhale]<slow>おやすみ。</slow>',
+        '[soft inhale]<soft>しのくん。</soft>OK？',
+        '[優しく]<soft>今日はね。</soft>Thank you!',
+        '[囁き]<slow>3、2、1。</slow>',
+      ]) {
+        const actual = sayLine(text, { ...base, english: true });
+        expect(actual).toEqual(sayLine(text, base));
+        if (actual.ok) expect(englishProse(actual.requests.join(' '))).toBe(false);
+      }
+    }
+  );
+  test('preserves the words inside a scoped English line', () => {
+    expect(sayLine('[whisper]<slow>Close your eyes.</slow> Good night.', config())).toMatchObject({
+      ok: true,
+      tag: '[囁き]',
+      requests: ['Close your eyes. Good night.'],
+    });
+  });
   test.each([
     '__password:__',
     '***password:***',

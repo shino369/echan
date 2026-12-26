@@ -802,7 +802,10 @@ export function scriptRequests(text, chunkChars, scoped, v5 = false, isTag) {
  * @param {string} text
  */
 export function englishProse(text) {
-  return /[a-z]/i.test(text) && !/\p{L}/u.test(text.replace(/\p{Script=Latin}/gu, ''));
+  // A countdown can carry Latin delivery tags but no English words.
+  return (
+    /[a-z]/i.test(stripScriptTags(text)) && !/\p{L}/u.test(text.replace(/\p{Script=Latin}/gu, ''))
+  );
 }
 
 /** Keep English punctuation and word boundaries when joining short sentences.
@@ -826,7 +829,9 @@ function englishRequests(prose, maxChars) {
 
 /** @param {string} text */
 export function englishScript(text) {
-  const prose = stripMarkup(text, { keepNumbers: true, english: true });
+  // Treat Irodori scopes as delivery instructions. The ordinary HTML
+  // filter would discard their contents before the language decision.
+  const prose = stripMarkup(text.replace(SCOPED_TAG_RE, ''), { keepNumbers: true, english: true });
   return englishProse(prose) ? englishRequests(prose, Infinity) : null;
 }
 
