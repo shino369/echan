@@ -827,11 +827,16 @@ function englishRequests(prose, maxChars) {
   return out;
 }
 
-/** @param {string} text */
-export function englishScript(text) {
-  // Treat Irodori scopes as delivery instructions. The ordinary HTML
-  // filter would discard their contents before the language decision.
-  const prose = stripMarkup(text.replace(SCOPED_TAG_RE, ''), { keepNumbers: true, english: true });
+/** @param {string} text @param {(tag:string)=>boolean} isTag */
+export function englishScript(text, isTag) {
+  // Parse dialogue with the same tag/link rules as scriptRequests. Strip
+  // scopes only afterwards so [event]<slow>(words)</slow> never becomes a link.
+  const prose = stripMarkup(text, {
+    keepNumbers: true,
+    keepScopes: true,
+    english: true,
+    isTag,
+  }).replace(SCOPED_TAG_RE, '');
   return englishProse(prose) ? englishRequests(prose, Infinity) : null;
 }
 

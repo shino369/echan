@@ -677,8 +677,21 @@ export const isV5FreeTag = (tag) => tag.length <= 60 && V5_FREE_TAG.test(tag);
 export function sayLine(text, config) {
   text = text.trim();
   const lead = text.match(LEADING_TAG)?.[0] ?? null;
+  const v5 = config.engine === 'irodori' && irodoriVersion(config.model) === 5;
+  const mapping = config.irodori[irodoriVersion(config.model) === 5 ? 'tagMap' : 'tagEmoji'];
+  const allowed =
+    config.engine === 'irodori'
+      ? Object.keys(mapping).filter(
+          (tag) => typeof mapping[tag] === 'string' && mapping[tag].trim()
+        )
+      : Object.keys(config.style?.tags ?? STYLE_DEFAULTS.tags);
+  /** @param {string} candidate */
+  const nativeTag = (candidate) =>
+    (v5 && isV5FreeTag(candidate)) || (config.engine === 'drama' && DRAMA_TAGS.has(candidate));
+  /** @param {string} candidate */
+  const isTag = (candidate) => nativeTag(candidate) || allowed.includes(candidate);
   if (config.english) {
-    const requests = englishScript(lead ? text.slice(lead.length).trimStart() : text);
+    const requests = englishScript(lead ? text.slice(lead.length).trimStart() : text, isTag);
     if (requests) {
       const aliases = new Map([
         ['[whisper]', '[囁き]'],
@@ -697,18 +710,7 @@ export function sayLine(text, config) {
       return { ok: true, requests, tag };
     }
   }
-  const v5 = config.engine === 'irodori' && irodoriVersion(config.model) === 5;
-  const mapping = config.irodori[irodoriVersion(config.model) === 5 ? 'tagMap' : 'tagEmoji'];
-  const allowed =
-    config.engine === 'irodori'
-      ? Object.keys(mapping).filter(
-          (tag) => typeof mapping[tag] === 'string' && mapping[tag].trim()
-        )
-      : Object.keys(config.style?.tags ?? STYLE_DEFAULTS.tags);
   const tag = lead && allowed.includes(lead) ? lead : null;
-  /** @param {string} candidate */
-  const nativeTag = (candidate) =>
-    (v5 && isV5FreeTag(candidate)) || (config.engine === 'drama' && DRAMA_TAGS.has(candidate));
   if (lead && !tag && !nativeTag(lead)) {
     return {
       ok: false,
@@ -724,7 +726,7 @@ export function sayLine(text, config) {
     config.chunkChars,
     tag !== null && scopedTags(config).has(tag),
     v5,
-    (candidate) => nativeTag(candidate) || allowed.includes(candidate)
+    isTag
   );
   if (!requests.some(hasSpeech)) {
     return {

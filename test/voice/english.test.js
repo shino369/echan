@@ -25,6 +25,8 @@ describe('opt-in English', () => {
       const base = loadConfig('test.json', { read: () => JSON.stringify({ tts: { model } }) });
       for (const text of [
         '[囁き][soft inhale]<slow>おやすみ。</slow>',
+        '[囁き][soft inhale]<slow>(おやすみ。)</slow>',
+        '[囁き][soft inhale]<slow>(3、2、1。)</slow>',
         '[soft inhale]<soft>しのくん。</soft>OK？',
         '[優しく]<soft>今日はね。</soft>Thank you!',
         '[囁き]<slow>3、2、1。</slow>',
@@ -41,6 +43,14 @@ describe('opt-in English', () => {
       tag: '[囁き]',
       requests: ['Close your eyes. Good night.'],
     });
+  });
+  test('keeps parenthesized Japanese after native v5 events', () => {
+    const base = loadConfig('test.json', {
+      read: () => JSON.stringify({ tts: { model: 'irodori-tts-v5-pdd2' } }),
+    });
+    for (const text of ['[囁き][soft inhale](おやすみ。)', '[囁き][soft inhale](3、2、1。)']) {
+      expect(sayLine(text, { ...base, english: true })).toEqual(sayLine(text, base));
+    }
   });
   test.each([
     '__password:__',
