@@ -717,6 +717,12 @@ async function handleCompanionAction(action) {
   try {
     const res = await runCompanionTrayAction(action);
     companionStatus = await readCompanionStatus();
+    if (action.kind === 'stop' && res.ok && companionStatus.running) {
+      for (let i = 0; i < 10 && companionStatus.running; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        companionStatus = await readCompanionStatus();
+      }
+    }
     if (!res.ok) {
       console.error('companion tray action failed:', res.error);
       if (!E2E) dialog.showErrorBox('E-chan Companion', res.error);
@@ -1290,7 +1296,7 @@ async function start() {
   tray = new Tray(HIDDEN ? nativeImage.createEmpty() : trayIcon);
   tray.setToolTip('E-chan');
   if (process.platform === 'win32') {
-    const popupTray = () => {
+    tray.on('click', () => {
       void (
         existsSync(companionPath()) ? refreshCompanion({ rebuild: false }) : Promise.resolve()
       ).then(() => {
@@ -1298,9 +1304,7 @@ async function start() {
         buildMenu();
         tray?.popUpContextMenu();
       });
-    };
-    tray.on('click', popupTray);
-    tray.on('right-click', popupTray);
+    });
   }
   try {
     mkdirSync(userVoicesDir(), { recursive: true, mode: 0o700 });
@@ -1451,8 +1455,8 @@ async function start() {
     mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
     configWatcher = watch(dataDir(), (_event, name) => {
       if (!name || name === 'config.json') syncConfig();
-      else if (name === 'companion.json' || name === 'companion-devices.json') {
-        void refreshCompanion();
+      else if (/^companion[.-]/.test(name)) {
+        void refreshCompanion({ onlyIfChanged: true });
       } else if (name === 'models') {
         ensureModelWatchers();
         rebuildMenuSoon();

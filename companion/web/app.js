@@ -499,16 +499,19 @@ function connectWs() {
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
   clearTimeout(reconnectTimer);
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  ws = new WebSocket(`${proto}${location.host}/ws`);
-  ws.binaryType = 'arraybuffer';
-  ws.onopen = () => {
+  const sock = new WebSocket(`${proto}${location.host}/ws`);
+  ws = sock;
+  sock.binaryType = 'arraybuffer';
+  sock.onopen = () => {
+    if (sock !== ws) return;
     reconnectDelay = 1000;
     hostStatus.textContent = '接続中';
     connDot.dataset.state = 'online';
     stateText.textContent = '接続中';
     sendControl({ type: 'hello', codecs: ['pcm_s16le'] });
   };
-  ws.onmessage = (e) => {
+  sock.onmessage = (e) => {
+    if (sock !== ws) return;
     if (typeof e.data === 'string') {
       try {
         handleServerMessage(JSON.parse(e.data));
@@ -519,7 +522,8 @@ function connectWs() {
       pushAudioFrame(e.data);
     }
   };
-  ws.onclose = (e) => {
+  sock.onclose = (e) => {
+    if (sock !== ws) return;
     stopPlayback();
     hostStatus.textContent = '未接続';
     connDot.dataset.state = 'offline';
