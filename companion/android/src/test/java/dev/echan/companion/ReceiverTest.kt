@@ -148,6 +148,23 @@ class ReceiverTest {
         assertNull(r.state.value.caption)
     }
 
+    @Test fun floatingReplayPinsTheClipAndNeverArmsTheSpeakers() {
+        r.receive(snap())
+        r.state.value = r.state.value.copy(lastSpeech = LastSpeech("s1", "item-1"))
+        assertNull(r.floatingShortcuts { true }.repeat)
+        r.arm(true)
+        val actions = r.floatingShortcuts { true }
+        assertNotNull(actions.repeat)
+        actions.repeat!!.invoke()
+        assertEquals("item-1", sent.single { it.text("type") == "replay" }.getString("itemId"))
+        r.state.value = r.state.value.copy(lastSpeech = LastSpeech("s1", "new"))
+        actions.repeat.invoke()
+        assertEquals(1, sent.count { it.text("type") == "replay" })
+        r.disconnect()
+        actions.reply?.invoke()
+        assertFalse(sent.any { it.text("type") == "reply.prepare" })
+    }
+
     @Test fun neverStartsAudioAfterOpeningOrReconnectingWithoutExplicitConsent() {
         r.receive(snap())
         r.receive(begin)

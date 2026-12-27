@@ -211,6 +211,26 @@ internal class Receiver(
         if (item != null && stream.samples > 0) request("played", "itemId" to item)
     }
 
+    fun floatingShortcuts(openApp: () -> Boolean): AvatarShortcuts {
+        if (!view.online || recording || view.form != null) return AvatarShortcuts()
+        val generation = view.generation
+        val target = view.grant?.takeIf { it.session == view.displayedSession && submitted == null }
+        val item = view.repeatId?.takeIf { view.listening }
+        fun valid() = view.online && view.generation == generation && !recording && view.form == null
+        return AvatarShortcuts(
+            reply = target?.let { grant ->
+                {
+                    if (valid() && view.grant == grant && submitted == null && openApp()) prepare(grant.session)
+                }
+            },
+            repeat = item?.let { id ->
+                {
+                    if (valid() && view.listening && view.repeatId == id) replay(id, true)
+                }
+            }
+        )
+    }
+
     fun prepare(session: String) {
         if (submitted != null || !view.online) return
         val target = view.grant?.takeIf { it.session == session } ?: return

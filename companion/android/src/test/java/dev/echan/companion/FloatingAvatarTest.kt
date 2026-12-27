@@ -100,6 +100,77 @@ class FloatingAvatarTest {
         assertEquals("s4", service.receiver.state.value.playing)
     }
 
+    private fun touch(window: FloatingView, action: Int, x: Float = 112f, y: Float = 110f) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val event = MotionEvent.obtain(now, now, action, x, y, 0)
+        try { window.dispatchTouchEvent(event) } finally { event.recycle() }
+    }
+
+    @Test fun longPressPinsTheGrantBeforeOtherCaptionsAndDoesNotSendOrUseTheMic() {
+        val state = service.receiver.state
+        val grant = Grant("s4", "d".repeat(32), "Codex")
+        state.value = state.value.copy(grant = grant, sessions = listOf(Conversation("s4", "Codex", "stop")))
+        assertTrue(avatar.show())
+        main.idle()
+        val root = windows().single()
+        touch(root, MotionEvent.ACTION_DOWN)
+        state.value = state.value.copy(caption = Caption("s9", "another reply"))
+        main.idleFor(850, TimeUnit.MILLISECONDS)
+        val form = state.value.form
+        assertEquals(grant, form?.grant)
+        assertEquals("", form?.draft?.value)
+        assertNull(state.value.receipt)
+        assertFalse(avatar.active.value)
+        assertEquals(MainActivity::class.java.name,
+            shadowOf(service.application).nextStartedActivity.component?.className)
+    }
+
+    @Test fun longPressCannotTransferToAReissuedGrantOrSurviveADrag() {
+        val state = service.receiver.state
+        val grant = Grant("s4", "d".repeat(32), "Codex")
+        state.value = state.value.copy(grant = grant, sessions = listOf(Conversation("s4", "Codex", "stop")))
+        assertTrue(avatar.show())
+        main.idle()
+        val root = windows().single()
+        touch(root, MotionEvent.ACTION_DOWN)
+        state.value = state.value.copy(grant = grant.copy(id = "a".repeat(32)))
+        main.idleFor(850, TimeUnit.MILLISECONDS)
+        touch(root, MotionEvent.ACTION_UP)
+        touch(root, MotionEvent.ACTION_DOWN)
+        touch(root, MotionEvent.ACTION_MOVE, 20f)
+        main.idleFor(850, TimeUnit.MILLISECONDS)
+        touch(root, MotionEvent.ACTION_UP, 20f)
+        assertNull(state.value.form)
+        assertNull(shadowOf(service.application).nextStartedActivity)
+        assertTrue(avatar.active.value)
+        touch(root, MotionEvent.ACTION_DOWN)
+        avatar.close()
+        main.idleFor(850, TimeUnit.MILLISECONDS)
+        assertNull(state.value.form)
+    }
+
+    @Test fun doubleTapReplaysOnceAndSingleTapStillRevealsControls() {
+        assertTrue(avatar.show())
+        main.idle()
+        val root = windows().single()
+        var replays = 0
+        root.shortcuts = { AvatarShortcuts(repeat = { replays++ }) }
+        fun tap() {
+            touch(root, MotionEvent.ACTION_DOWN)
+            touch(root, MotionEvent.ACTION_UP)
+        }
+        tap()
+        main.idleFor(70, TimeUnit.MILLISECONDS)
+        tap()
+        main.idleFor(400, TimeUnit.MILLISECONDS)
+        assertEquals(1, replays)
+        assertFalse(button("停止").isShown)
+        tap()
+        main.idleFor(400, TimeUnit.MILLISECONDS)
+        assertTrue(button("停止").isShown)
+        assertEquals(1, replays)
+    }
+
     @Test fun dragMovesHerAndTapRevealsIndependentSpeechAndWindowControls() {
         assertTrue(avatar.show())
         main.idle()

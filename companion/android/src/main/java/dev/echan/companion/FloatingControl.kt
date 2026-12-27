@@ -33,6 +33,10 @@ private enum class WindowChoice { NORMAL, RECORDING }
             Text(if (recording) "録画用の小窓" else "小窓で表示中", color = lavender, fontSize = 18.sp)
             Text("ドラッグで移動、ピンチでサイズ変更", color = dim, fontSize = 12.sp)
             Text("タップで操作と吹き出し設定", color = dim, fontSize = 12.sp)
+            if (!recording) {
+                Text("長押しで返信画面を開く（許可時）", color = dim, fontSize = 12.sp)
+                Text("ダブルタップでもう一度聴く", color = dim, fontSize = 12.sp)
+            }
             Button(onClick = close) { Text("ここに戻す") }
         }
         return

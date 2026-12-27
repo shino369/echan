@@ -17,6 +17,7 @@ internal class Caption(
     val session: String, val text: String, val replay: Boolean = false,
     val selectedAtReceipt: Boolean = false
 )
+internal class AvatarShortcuts(val reply: (() -> Unit)? = null, val repeat: (() -> Unit)? = null)
 internal data class LastSpeech(val session: String, val itemId: String)
 internal data class Form(
     val grant: Grant, val mode: String? = null, val unavailable: Boolean = false,

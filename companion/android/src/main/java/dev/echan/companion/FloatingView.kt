@@ -31,6 +31,69 @@ internal class FloatingView(
 ) : FrameLayout(context) {
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val drag = AvatarDrag(slop)
+    // Resolve at touch down. A second notification must not retarget a held gesture.
+    var shortcuts: () -> AvatarShortcuts = { AvatarShortcuts() }
+    private var pressedAction: AvatarShortcuts? = null
+    private var repeatTap: (() -> Unit)? = null
+    private var pendingTap: (() -> Unit)? = null
+    private var tapX = 0f
+    private var tapY = 0f
+    private val tapDistance = ViewConfiguration.get(context).scaledDoubleTapSlop
+    private val singleTap = Runnable {
+        pendingTap = null
+        performClick()
+    }
+    private val hold = Runnable {
+        val action = pressedAction?.reply ?: return@Runnable
+        cancelTouch()
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        action()
+    }
+
+    private fun cancelTouch() {
+        drag.cancel()
+        removeCallbacks(hold)
+        removeCallbacks(singleTap)
+        pressedAction = null
+        pendingTap = null
+        repeatTap = null
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelTouch()
+        super.onDetachedFromWindow()
+    }
+
+    private fun down(event: MotionEvent) {
+        val second = pendingTap?.takeIf {
+            hypot(event.rawX - tapX, event.rawY - tapY) <= tapDistance
+        }
+        cancelTouch()
+        drag.down(event.rawX, event.rawY, placement.frame)
+        if (controls.visibility == VISIBLE) return
+        tapX = event.rawX
+        tapY = event.rawY
+        repeatTap = second
+        pressedAction = shortcuts()
+        if (pressedAction?.reply != null) postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+    }
+
+    private fun up() {
+        removeCallbacks(hold)
+        val repeat = repeatTap
+        val first = pressedAction?.repeat
+        repeatTap = null
+        pressedAction = null
+        if (!drag.up()) return
+        when {
+            repeat != null -> repeat()
+            first == null -> performClick()
+            else -> {
+                pendingTap = first
+                postDelayed(singleTap, ViewConfiguration.getDoubleTapTimeout().toLong())
+            }
+        }
+    }
     private var span = 0f
     private var anchor: FloatingPlacement.Pinch? = null
     private var compact = false
@@ -166,7 +229,7 @@ internal class FloatingView(
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        drag.cancel()
+        cancelTouch()
         anchor = null
         refit()
     }
@@ -183,14 +246,15 @@ internal class FloatingView(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> drag.down(event.rawX, event.rawY, placement.frame)
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> drag.cancel()
+            MotionEvent.ACTION_DOWN -> down(event)
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> cancelTouch()
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                 drag.move(event.rawX, event.rawY) { x, y ->
+                    removeCallbacks(hold)
                     menu(false)
                     move(placement.move(x, y))
                 }
-                if (event.actionMasked == MotionEvent.ACTION_UP && drag.up()) performClick()
+                if (event.actionMasked == MotionEvent.ACTION_UP) up()
             }
         }
         return true

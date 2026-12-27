@@ -129,13 +129,15 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
         }
     }
 
-    private fun openApp() {
+    private fun openApp(): Boolean {
         close()
-        try {
+        return try {
             service.startActivity(Intent(service, MainActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            true
         } catch (_: RuntimeException) {
             service.receiver.notice("ホーム画面からアプリを開いてください")
+            false
         }
     }
 
@@ -181,11 +183,22 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
         private val bubble = FloatingBubble(context, manager, placement, avoid, scope, recordingDemo)
         // A new window, including after unlock, must not replay the last visible caption.
         private var observed = service.receiver.state.value.caption
-        val root = FloatingView(context, placement, ::move, ::refit, ::openApp, {
+        val root = FloatingView(context, placement, ::move, ::refit, { openApp() }, {
             bubble.hide()
             service.receiver.stop()
         }, ::close, ::toggleBubbles) {
             displayPrefs.edit { putFloat("scale", it) }
+        }.apply {
+            shortcuts = {
+                fun available() = window === this@AvatarWindow && !recordingDemo && allowed() && unlocked()
+                if (!available()) AvatarShortcuts() else {
+                    val captured = service.receiver.floatingShortcuts(::openApp)
+                    AvatarShortcuts(
+                        reply = captured.reply?.let { action -> { if (available()) action() } },
+                        repeat = captured.repeat?.let { action -> { if (available()) action() } }
+                    )
+                }
+            }
         }
         private val renderer = StageRenderer(context, data, service, floating = true, onLoading = root::loading) {
             if (window === this) failed()
