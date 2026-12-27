@@ -756,6 +756,144 @@ describe('companion daemon routing (1d)', () => {
     }
   });
 
+  test.each(['manual', 'automatic'])(
+    'a delayed private event cannot cross a later %s share',
+    async (source) => {
+      let busy = true;
+      const playbackBusy = vi.fn(() => busy);
+      const { daemon, states, remoteOps, setPolicy } = setupCompanion(
+        {
+          selectionMode: 'all-shared',
+          selectedSession: null,
+          autoShareNew: false,
+          sharedSessions: ['agy:a'],
+        },
+        {
+          companion: {
+            orderedPlayback: () => true,
+            playbackBusy,
+            refreshPolicy: async (/** @type {{key:string}|undefined} */ candidate) => {
+              if (source === 'automatic' && candidate?.key === 'codex:b' && enabled)
+                setPolicy({ sharedSessions: ['agy:a', 'codex:b'] });
+              return true;
+            },
+          },
+        }
+      );
+      open.push(daemon);
+      let enabled = false;
+      try {
+        daemon.event(stopEvent('共有中'));
+        await vi.waitFor(() => expect(playbackBusy).toHaveBeenCalled());
+        daemon.event(stopEvent('以前の非公開メッセージ', 'b', 'codex'));
+        await new Promise((resolve) => setImmediate(resolve));
+        enabled = true;
+        if (source === 'manual') setPolicy({ sharedSessions: ['agy:a', 'codex:b'] });
+        else setPolicy({ autoShareNew: true });
+        busy = false;
+        await flush(daemon);
+        expect(remoteOps.filter(([type]) => type === 'end')).toHaveLength(1);
+        expect(states.map((s) => s.sessionKey)).toEqual(['agy:a']);
+        daemon.event(stopEvent('共有後の新着', 'b', 'codex'));
+        await flush(daemon);
+        expect(states.at(-1).sessionKey).toBe('codex:b');
+        expect(remoteOps.filter(([type]) => type === 'end')).toHaveLength(2);
+      } finally {
+        busy = false;
+      }
+    }
+  );
+
+  test('a fresh event with an idle queue follows the first authoritative route refresh', async () => {
+    const { daemon, setPolicy, makeSink, remoteOps } = setupCompanion(
+      { selectionMode: 'all-shared', selectedSession: null },
+      {
+        companion: {
+          refreshPolicy: async () => {
+            setPolicy({ route: 'pc', routeGen: 2 });
+            return true;
+          },
+        },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('PCに戻ってからの返事'));
+    await flush(daemon);
+    expect(makeSink).toHaveBeenCalledTimes(1);
+    expect(remoteOps).toEqual([]);
+  });
+
+  test('the idle timer keeps accepted speech alive until playback is available', async () => {
+    const playbackBusy = vi.fn(() => true);
+    const onIdleExit = vi.fn();
+    const { daemon } = setupCompanion(
+      { selectionMode: 'all-shared', selectedSession: null },
+      {
+        idleMs: 35,
+        onIdleExit,
+        companion: { orderedPlayback: () => true, playbackBusy, refreshPolicy: async () => true },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('一時停止中の返事'));
+    await vi.waitFor(() => expect(playbackBusy).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 65));
+    expect(onIdleExit).not.toHaveBeenCalled();
+    playbackBusy.mockReturnValue(false);
+    await flush(daemon);
+    await vi.waitFor(() => expect(onIdleExit).toHaveBeenCalledTimes(1));
+  });
+
+  test('a busy phone with room in its own queue never holds back a muted inbox item', async () => {
+    const { daemon, remoteOps, states } = setupCompanion(
+      { selectionMode: 'all-shared', selectedSession: null },
+      {
+        companion: {
+          orderedPlayback: () => true,
+          canQueuePlayback: () => true,
+          playbackBusy: (/** @type {string} */ key) => key === 'agy:a',
+          isMuted: (/** @type {string} */ key) => key === 'codex:b',
+          refreshPolicy: async () => true,
+        },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('聞こえる返事'));
+    daemon.event(stopEvent('字幕だけの返事', 'b', 'codex'));
+    await vi.waitFor(() => expect(remoteOps.filter(([type]) => type === 'end')).toHaveLength(2), {
+      timeout: 850,
+    });
+    expect(states.map((s) => s.sessionKey)).toEqual(['agy:a', 'codex:b']);
+  });
+
+  test.each(['pc', 'single'])(
+    'a new mobile selection cannot make a prior %s message audible',
+    async (mode) => {
+      const prior = normalizeCompanionPolicy({
+        enabled: true,
+        route: mode === 'pc' ? 'pc' : 'phone',
+        routeGen: mode === 'pc' ? 1 : 2,
+        selectionMode: 'single',
+        selectedSession: 'agy:a',
+        sharedSessions: ['agy:a', 'codex:b'],
+      });
+      const { daemon, remoteOps, makeSink } = setupCompanion(
+        { route: 'phone', routeGen: 2, selectionMode: 'all-shared' },
+        {
+          companion: {
+            admit: async () => ({ policy: prior, audience: ['phone'] }),
+            refreshPolicy: async () => true,
+          },
+        }
+      );
+      open.push(daemon);
+      daemon.event(stopEvent('選択前の返事', 'b', 'codex'));
+      await flush(daemon);
+      expect(makeSink).not.toHaveBeenCalled();
+      expect(remoteOps).toHaveLength(0);
+    }
+  );
+
   test('mute is rechecked when a reply finishes waiting for the voice engine', async () => {
     let muted = false;
     const waitA = Promise.withResolvers(),

@@ -46,7 +46,7 @@ async function readJson(req) {
 
 /**
  * @typedef {{
- *   getPolicy: (candidate?:import('../../src/daemon/companion.js').ShareCandidate) => { policy: import('../../src/daemon/companion.js').CompanionPolicy, connected: boolean, bufferOffline?: boolean, mutedKeys?:string[], orderedPlayback?:boolean, busyKeys?:string[] },
+ *   getPolicy: (candidate?:import('../../src/daemon/companion.js').ShareCandidate) => { policy: import('../../src/daemon/companion.js').CompanionPolicy, connected: boolean, bufferOffline?: boolean, mutedKeys?:string[], orderedPlayback?:boolean, busyKeys?:string[], queueAvailable?:boolean, audience?:string[] },
  *   onState?: (ev: any) => void | Promise<void>,
  *   onCaption?: (ev: any) => void | Promise<void>,
  *   onSpeechBegin?: (meta: any) => void | Promise<void>,
@@ -184,6 +184,25 @@ export function createCompanionIpcClient({
   /** @type {Set<string>} */
   let mutedKeys = new Set();
   let orderedPlayback = false;
+  let queueAvailable = false;
+  /** @param {import('../../src/daemon/companion.js').ShareCandidate} [candidate] */
+  function readPolicy(candidate) {
+    const read = () =>
+      request({
+        socketPath,
+        method: candidate ? 'POST' : 'GET',
+        ...(candidate && { json: candidate }),
+        path: '/v1/policy',
+        token,
+        timeoutMs: 1000,
+      });
+    // A bridge restart can leave one stale keep-alive pipe. Only
+    // discovery is idempotent. Never retry speech or reply delivery.
+    return read().catch((error) => {
+      if (error?.code === 'EPIPE' || error?.code === 'ECONNRESET') return read();
+      throw error;
+    });
+  }
   /** @type {Set<string>} */
   let busyKeys = new Set();
 
@@ -201,6 +220,16 @@ export function createCompanionIpcClient({
     /** @param {string} key */
     isMuted: (key) => connected && mutedKeys.has(key),
     orderedPlayback: () => connected && orderedPlayback,
+    canQueuePlayback: () => connected && queueAvailable,
+    /** @param {import('../../src/daemon/companion.js').ShareCandidate} candidate */
+    async admit(candidate) {
+      const res = await readPolicy(candidate);
+      if (res.status !== 200 || !res.json?.policy) return null;
+      return {
+        policy: normalizeCompanionPolicy(res.json.policy),
+        ...(Array.isArray(res.json.audience) && { audience: res.json.audience }),
+      };
+    },
     /** @param {string} key */
     playbackBusy: (key) => connected && busyKeys.has(key),
     canBufferOffline: () => bufferOffline,
@@ -213,26 +242,13 @@ export function createCompanionIpcClient({
         return false;
       }
       try {
-        const readPolicy = () =>
-          request({
-            socketPath,
-            method: candidate ? 'POST' : 'GET',
-            ...(candidate && { json: candidate }),
-            path: '/v1/policy',
-            token,
-            timeoutMs: 1000,
-          });
-        // A bridge restart can leave one stale keep-alive pipe. Only
-        // discovery is idempotent. Never retry speech or reply delivery.
-        const res = await readPolicy().catch((error) => {
-          if (error?.code === 'EPIPE' || error?.code === 'ECONNRESET') return readPolicy();
-          throw error;
-        });
+        const res = await readPolicy(candidate);
         if (res.status === 200 && res.json?.policy) {
           policy = normalizeCompanionPolicy(res.json.policy);
           connected = res.json.connected === true;
           mutedKeys = new Set(Array.isArray(res.json.mutedKeys) ? res.json.mutedKeys : []);
           orderedPlayback = res.json.orderedPlayback === true;
+          queueAvailable = res.json.queueAvailable === true;
           busyKeys = new Set(Array.isArray(res.json.busyKeys) ? res.json.busyKeys : []);
           bufferOffline = res.json.bufferOffline === true && !connected;
           return true;
@@ -271,8 +287,8 @@ export function createCompanionIpcClient({
       connected = false;
       void postJson('/v1/hold', { reason, routeGen }).catch(() => {});
     },
-    /** @param {{ sessionId: string, sessionKey?: string | null, routeGen: number, captions: boolean,inboxOnly?:boolean, onDrop: (err: Error) => void }} meta */
-    makeRemoteSink: ({ sessionId, sessionKey, routeGen, captions, inboxOnly, onDrop }) =>
+    /** @param {{ sessionId: string, sessionKey?: string | null, routeGen: number, captions: boolean,inboxOnly?:boolean, audience?:string[], onDrop: (err: Error) => void }} meta */
+    makeRemoteSink: ({ sessionId, sessionKey, routeGen, captions, inboxOnly, audience, onDrop }) =>
       remoteSink({
         sessionId,
         routeGen,
@@ -285,6 +301,7 @@ export function createCompanionIpcClient({
               ...m,
               ...(sessionKey ? { sessionKey } : {}),
               ...(inboxOnly ? { inboxOnly: true } : {}),
+              ...(audience && { audience }),
             }),
           line: (m) => postJson('/v1/speech/line', m),
           audio: async (m) => {

@@ -23,6 +23,7 @@ internal class Receiver(
 
     private var current: Stream? = null
     private var orderedStream: Stream? = null
+    private var reportedHead = 0L
     private var quietCaption: Caption? = null
     private var ignoredStream: Long? = null
     private var waitingForPhone = false
@@ -229,6 +230,14 @@ internal class Receiver(
 
     fun heard(stream: Stream, head: Long) {
         if (stream !== current) return
+        // Let the bridge pace long voices against actual playback. A pause
+        // or dictation freezes this window without blocking the control socket.
+        if (stream === orderedStream && !stream.ended && !view.paused && !recording &&
+            head <= stream.samples && head - reportedHead >= stream.rate) {
+            reportedHead = head
+            send(message("speech.progress", "routeGen" to stream.route,
+                "streamId" to stream.id, "samples" to head))
+        }
         val line = stream.due(head - 1) ?: return
         expression = line.cue
         if (view.captions && line.text != null) {
@@ -388,8 +397,10 @@ internal class Receiver(
                 begin(msg)
                 if (msg.optBoolean("orderedPlayback")) {
                     val accepted = current?.takeIf { it.matches(msg) }
-                    if (accepted != null) orderedStream = accepted
-                    else release(msg.optLong("routeGen", -1), msg.optLong("streamId", -1))
+                    if (accepted != null) {
+                        orderedStream = accepted
+                        reportedHead = 0L
+                    } else release(msg.optLong("routeGen", -1), msg.optLong("streamId", -1))
                 }
             }
             "speech.line" -> stream?.line(msg.speechLine(view.captions))

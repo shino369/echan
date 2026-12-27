@@ -39,6 +39,10 @@ describe('companion protocol codec (2a)', () => {
     const hello = { type: 'hello', codecs: ['pcm_s16le'], orderedPlayback: true };
     expect(parse(hello)).toEqual({ ok: true, message: { v: 1, ...hello } });
     expect(parse({ ...hello, orderedPlayback: 'true' }).ok).toBe(false);
+    const report = { type: 'speech.progress', routeGen: 0, streamId: 1, samples: 8000 };
+    expect(parse(report)).toEqual({ ok: true, message: { v: 1, ...report } });
+    for (const samples of [-1, 1.2, '5', Number.MAX_SAFE_INTEGER + 1, undefined])
+      expect(parse({ ...report, samples }).ok).toBe(false);
     const release = { type: 'speech.release', routeGen: 0, streamId: 0xffffffff };
     expect(parse(release)).toEqual({ ok: true, message: { v: 1, ...release } });
     for (const invalid of [

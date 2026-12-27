@@ -37,6 +37,9 @@ const HERE = fileURLToPath(new URL('.', import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../..');
 const WEB_ROOT = path.resolve(HERE, '../web');
 const MAX_AUTH_JSON_BYTES = 16 * 1024;
+// Bound one ordered peer's backlog independently of the shared inbox.
+// A maximum of 4096 PCM chunks is 32 MiB of audio. Control items count too.
+const MAX_PACER_ITEMS = 4096;
 
 const MIME = new Map(
   Object.entries({
@@ -168,7 +171,12 @@ export async function startCompanionBridge({
   }
 
   /**
+   * @typedef {{streamId:number,routeGen:number,generation:string,sessionId:string,rate:number,itemId?:string}} StreamInfo
    * @typedef {{
+   *   kind:'begin', streamId:number, sessionId:string, info:StreamInfo,
+   * } | {
+   *   kind:'line',streamId:number, message:Record<string,unknown>,
+   * } | {
    *   kind: 'audio',
    *   streamId: number,
    *   generation: string,
@@ -196,7 +204,7 @@ export async function startCompanionBridge({
    *   muted: Set<string>,
    *   names: Map<string,string>,
    *   orderedPlayback: boolean,
-   *   playback: {streamId:number, routeGen:number, sessionId:string, replay:boolean} | null,
+   *   playback: {streamId:number, routeGen:number, sessionId:string, replay:boolean, sent:number,heard:number} | null,
    *   audioQueue: QueuedAudioItem[],
    *   burstRemaining: Map<number, number>,
    *   paceTimer: ReturnType<typeof setTimeout> | null,
@@ -476,24 +484,32 @@ export async function startCompanionBridge({
     }
     for (const peer of peers) {
       if (peer.playback?.sessionId === sessionId) peer.playback = null;
-      const end = peer.audioQueue.find(
-        (item) => item.kind === 'end' && item.sessionId === sessionId
-      );
-      if (!end) continue;
-      clearPeerStream(peer, end.streamId);
-      if (!peer.audioQueue.length) stopPeerPacer(peer);
-      sendControl(
-        peer,
-        {
-          type: 'speech.cancel',
-          sessionId,
-          streamId: end.streamId,
-          generation: end.generation,
-          routeGen: end.routeGen,
-        },
-        { bypassBackpressure: true }
-      );
+      for (const end of [...peer.audioQueue]) {
+        if (end.kind !== 'end' || end.sessionId !== sessionId) continue;
+        clearPeerStream(peer, end.streamId);
+        sendControl(
+          peer,
+          {
+            type: 'speech.cancel',
+            sessionId,
+            streamId: end.streamId,
+            generation: end.generation,
+            routeGen: end.routeGen,
+          },
+          { bypassBackpressure: true }
+        );
+      }
+      pumpPeerAudio(peer);
     }
+  }
+
+  /** @param {PeerConn} peer @param {QueuedAudioItem} item */
+  function enqueueAudio(peer, item) {
+    if (peer.audioQueue.length >= MAX_PACER_ITEMS) {
+      peer.ws.terminate('audio queue full');
+      return;
+    }
+    peer.audioQueue.push(item);
   }
 
   /** @param {PeerConn} peer */
@@ -517,6 +533,29 @@ export async function startCompanionBridge({
     if (peer.paceTimer || peer.ws.readyState !== 1) return;
     while (peer.ws.readyState === 1 && peer.audioQueue.length > 0) {
       const item = peer.audioQueue[0];
+      if (item.kind === 'begin') {
+        if (peer.playback) return;
+        peer.audioQueue.shift();
+        const key = sessionIdToKey.get(item.sessionId);
+        if (
+          !key ||
+          keyToSessionId.get(key) !== item.sessionId ||
+          !policy.sharedSessions.includes(key) ||
+          (policy.selectionMode !== 'all-shared' && policy.selectedSession !== key) ||
+          peer.muted.has(key) ||
+          item.info.routeGen !== policy.routeGen
+        ) {
+          clearPeerStream(peer, item.streamId);
+          continue;
+        }
+        if (!beginPlayback(peer, item.info)) return;
+        continue;
+      }
+      if (item.kind === 'line') {
+        peer.audioQueue.shift();
+        sendControl(peer, policy.captions ? item.message : { ...item.message, text: null });
+        continue;
+      }
       if (item.kind === 'end') {
         peer.audioQueue.shift();
         peer.burstRemaining.delete(item.streamId);
@@ -535,6 +574,11 @@ export async function startCompanionBridge({
         }
         continue;
       }
+      // Credit follows the handset's audio head. A stalled or paused player
+      // cannot overrun its PCM queue, including during long live utterances.
+      const playback = peer.playback;
+      if (playback && playback.sent - playback.heard + item.payloadBytes / 2 > item.rate * 5)
+        return;
       const ok = peer.ws.sendBinary(item.frame);
       if (!ok) {
         clearPeerStream(peer, item.streamId);
@@ -555,6 +599,7 @@ export async function startCompanionBridge({
         continue;
       }
       peer.audioQueue.shift();
+      if (playback) playback.sent += item.payloadBytes / 2;
       const burst = peer.burstRemaining.get(item.streamId) ?? 3;
       if (burst > 1) {
         peer.burstRemaining.set(item.streamId, burst - 1);
@@ -662,6 +707,7 @@ export async function startCompanionBridge({
       )
     )
       peer.ws.terminate('mute state unavailable');
+    pumpPeerAudio(peer);
   }
 
   /** @param {PeerConn} peer */
@@ -753,7 +799,19 @@ export async function startCompanionBridge({
       }
     }
     replies.refresh();
-    for (const peer of peers) sendSnapshot(peer);
+    for (const peer of peers) {
+      for (const item of [...peer.audioQueue]) {
+        if (
+          item.kind === 'begin' &&
+          policy.selectionMode !== 'all-shared' &&
+          policy.selectedSession !== sessionIdToKey.get(item.sessionId)
+        )
+          clearPeerStream(peer, item.streamId);
+        if (item.kind === 'line' && !policy.captions) item.message.text = null;
+      }
+      sendSnapshot(peer);
+      pumpPeerAudio(peer);
+    }
     return policy;
   }
 
@@ -791,11 +849,12 @@ export async function startCompanionBridge({
   }
 
   /** @param {PeerConn} peer
-   * @param {{streamId:number, routeGen:number, generation:string, sessionId:string,rate:number,itemId?:string}} info */
+   * @param {StreamInfo} info */
   function beginPlayback(peer, info) {
     const { streamId, routeGen, sessionId, itemId } = info;
-    const ordered = peer.orderedPlayback && policy.selectionMode === 'all-shared';
-    if (ordered) peer.playback = { streamId, sessionId, routeGen, replay: Boolean(itemId) };
+    const ordered = peer.orderedPlayback;
+    if (ordered)
+      peer.playback = { streamId, sessionId, routeGen, replay: Boolean(itemId), sent: 0, heard: 0 };
     const sent = sendControl(peer, {
       type: 'speech.begin',
       ...info,
@@ -846,7 +905,7 @@ export async function startCompanionBridge({
     let seq = 0;
     const chunks = chunkPcm(/** @type {Buffer} */ (entry.pcm), PCM_CHUNK_BYTES);
     for (const chunk of chunks) {
-      peer.audioQueue.push({
+      enqueueAudio(peer, {
         kind: 'audio',
         streamId,
         generation,
@@ -856,7 +915,7 @@ export async function startCompanionBridge({
         frame: encodeAudioFrame({ routeGen, streamId, seq: seq++, payload: chunk }),
       });
     }
-    peer.audioQueue.push({
+    enqueueAudio(peer, {
       kind: 'end',
       streamId,
       generation,
@@ -916,10 +975,18 @@ export async function startCompanionBridge({
       }
     }
     switch (msg.type) {
-      case 'speech.release':
-        if (peer.playback?.streamId === msg.streamId && peer.playback.routeGen === msg.routeGen)
-          peer.playback = null;
+      case 'speech.progress':
+      case 'speech.release': {
+        const current = peer.playback;
+        if (!current || current.streamId !== msg.streamId || current.routeGen !== msg.routeGen)
+          break;
+        if (msg.type === 'speech.release') clearPeerStream(peer, msg.streamId);
+        else if (msg.samples > current.heard && msg.samples <= current.sent)
+          current.heard = msg.samples;
+        else break;
+        pumpPeerAudio(peer);
         break;
+      }
       case 'hello':
         peer.orderedPlayback = msg.orderedPlayback === true;
         sendControl(peer, {
@@ -1228,6 +1295,12 @@ export async function startCompanionBridge({
         const playing = listeners.filter((p) => p.playback);
         return {
           orderedPlayback: listeners.length > 0,
+          queueAvailable: listeners.every(
+            (p) => p.audioQueue.length < MAX_PACER_ITEMS / 2 && p.burstRemaining.size < 64
+          ),
+          ...(candidate && {
+            audience: [...peers].filter((p) => !p.muted.has(candidate.key)).map((p) => p.id),
+          }),
           busyKeys: playing.length
             ? policy.sharedSessions.filter((key) => playing.some((p) => !p.muted.has(key)))
             : [],
@@ -1351,25 +1424,28 @@ export async function startCompanionBridge({
         });
         if (meta.inboxOnly) return;
         for (const peer of peers) {
-          // A job admitted for a muted listener can begin after unmute,
-          // or a manual replay can win the race with synthesis. Keep the
-          // current voice and deliver the later entry silently in either case.
+          // A late unmute or a replacement socket cannot widen the audience.
           if (
             peer.muted.has(meta.sessionKey) ||
-            (peer.playback && policy.selectionMode === 'all-shared')
+            (meta.audience && !meta.audience.includes(peer.id))
           ) {
             quiet.add(peer.id);
             continue;
           }
-          stopPeerPacer(peer);
-          peer.burstRemaining.set(streamId, 3);
-          beginPlayback(peer, {
+          const info = {
             streamId,
             generation: meta.generation,
             routeGen: meta.routeGen,
             sessionId: meta.sessionId,
             rate: meta.rate,
-          });
+          };
+          if (peer.playback && (policy.selectionMode === 'all-shared' || peer.playback.replay)) {
+            enqueueAudio(peer, { kind: 'begin', streamId, sessionId: meta.sessionId, info });
+          } else {
+            stopPeerPacer(peer);
+            beginPlayback(peer, info);
+          }
+          peer.burstRemaining.set(streamId, 3);
         }
       },
       onSpeechLine: (ev) => {
@@ -1383,19 +1459,23 @@ export async function startCompanionBridge({
           ...(ev.cue !== undefined ? { cue: ev.cue } : {}),
         });
         if (st.inboxKey) return;
-        for (const peer of peers)
-          if (peer.burstRemaining.has(st.streamId))
-            sendControl(peer, {
-              type: 'speech.line',
-              streamId: st.streamId,
-              generation: ev.generation,
-              routeGen: st.routeGen,
-              sessionId: st.sessionId,
-              offset: ev.offset,
-              text: safeText,
-              ...(ev.tag ? { tag: ev.tag } : {}),
-              ...(ev.cue !== undefined ? { cue: ev.cue } : {}),
-            });
+        for (const peer of peers) {
+          if (!peer.burstRemaining.has(st.streamId)) continue;
+          const message = {
+            type: 'speech.line',
+            streamId: st.streamId,
+            generation: ev.generation,
+            routeGen: st.routeGen,
+            sessionId: st.sessionId,
+            offset: ev.offset,
+            text: safeText,
+            ...(ev.tag ? { tag: ev.tag } : {}),
+            ...(ev.cue !== undefined ? { cue: ev.cue } : {}),
+          };
+          if (peer.playback && peer.playback.streamId !== st.streamId)
+            enqueueAudio(peer, { kind: 'line', streamId: st.streamId, message });
+          else sendControl(peer, message);
+        }
       },
       onSpeechAudio: ({ generation, pcm }) => {
         const st = liveStreams.get(generation);
@@ -1418,7 +1498,7 @@ export async function startCompanionBridge({
           });
           for (const peer of peers) {
             if (!peer.burstRemaining.has(st.streamId) || peer.slowDropped.has(generation)) continue;
-            peer.audioQueue.push({
+            enqueueAudio(peer, {
               kind: 'audio',
               streamId: st.streamId,
               generation,
@@ -1467,7 +1547,7 @@ export async function startCompanionBridge({
           }
           if (peer.slowDropped.delete(meta.generation) || !peer.burstRemaining.has(st.streamId))
             continue;
-          peer.audioQueue.push({
+          enqueueAudio(peer, {
             kind: 'end',
             streamId: st.streamId,
             generation: meta.generation,

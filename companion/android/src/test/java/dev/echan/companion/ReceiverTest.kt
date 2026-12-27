@@ -77,6 +77,29 @@ class ReceiverTest {
         assertNull(audio.stream)
     }
 
+    @Test fun orderedVoicesReportOnlyTheConfirmedHeadAndPauseWithTheMicrophone() {
+        r.receive(shared(false))
+        r.arm(true)
+        r.receive(begin.put("orderedPlayback", true))
+        val voice = audio.stream!!
+        for (seq in 0..1) {
+            r.bytes(ByteBuffer.allocate(48012).putInt(2).putInt(7).putInt(seq).array())
+        }
+        r.heard(voice, 100)
+        assertTrue(sent.isEmpty())
+        r.heard(voice, 24000)
+        r.heard(voice, 24001)
+        r.recording(true)
+        r.heard(voice, 48000)
+        assertEquals(24000, sent.single().getInt("samples"))
+        assertEquals("speech.progress", sent.single().text("type"))
+        assertEquals(7, sent.single().getInt("streamId"))
+        r.recording(false)
+        r.heard(voice, 48000)
+        assertEquals(48000, sent.last().getInt("samples"))
+        assertEquals(2, sent.size)
+    }
+
     @Test fun orderedVoiceReleasesOnlyAfterHardwareDrainEvenWithoutAnInboxItem() {
         r.receive(shared(false))
         r.arm(true)

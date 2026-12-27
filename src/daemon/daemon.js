@@ -11,7 +11,7 @@ import { dshRoute } from '../voice/dsh.js';
 import { approvalLine } from './approval.js';
 import { bubbleLines, lineSeconds, showLines, toolHook } from './avatar.js';
 import { createSessionRegistry, decideTarget, DEFAULT_COMPANION_POLICY } from './companion.js';
-import { toHookInput } from './events.js';
+import { sessionKey, sessionLabel, toHookInput } from './events.js';
 import { createRunner } from './runner.js';
 import { teeSink } from './sinks.js';
 import { displayLine, sayLine } from '../voice/say.js';
@@ -37,13 +37,16 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  * @typedef {import('../voice/hook.js').Job} Job
  * @typedef {import('./companion.js').CompanionPolicy} CompanionPolicy
  * @typedef {import('./companion.js').TargetDecision} TargetDecision
- * @typedef {import('./companion.js').PublicSession & { key: string }} SessionEntry
+ * @typedef {import('./companion.js').PublicSession & { key: string, audience?:string[] }} SessionEntry
+ * @typedef {{policy: CompanionPolicy,audience?:string[]}} Admission
  * @typedef {{
  *   getPolicy: () => CompanionPolicy,
  *   isConnected?: () => boolean,
  *   isMuted?: (key:string) => boolean,
  *   orderedPlayback?: () => boolean,
  *   playbackBusy?: (key:string) => boolean,
+ *   canQueuePlayback?: () => boolean,
+ *   admit?: (candidate: import('./companion.js').ShareCandidate) => Promise<Admission|null>,
  *   canBufferOffline?: () => boolean,
  *   refreshPolicy?: (candidate?: import('./companion.js').ShareCandidate) => Promise<boolean>,
  *   makeRemoteSink: (meta: {
@@ -52,6 +55,7 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  *     routeGen: number,
  *     captions: boolean,
  *     inboxOnly?: boolean,
+ *     audience?: string[],
  *     onDrop: (reason: Error) => void,
  *   }) => import('./sinks.js').Sink,
  *   sendState?: (event: {
@@ -353,6 +357,7 @@ export function createDaemon(deps) {
     try {
       remote = deps.companion.makeRemoteSink({
         ...(decision.action === 'inbox' ? { inboxOnly: true } : {}),
+        ...(entry.audience && { audience: entry.audience }),
         sessionId: entry.id,
         sessionKey: entry.key,
         routeGen: decision.routeGen,
@@ -619,7 +624,8 @@ export function createDaemon(deps) {
   function armIdle() {
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
-      if (!runner.busy) deps.onIdleExit();
+      if (queued > 0) armIdle();
+      else if (!runner.busy) deps.onIdleExit();
     }, idleMs);
     idleTimer.unref?.();
   }
@@ -680,25 +686,44 @@ export function createDaemon(deps) {
     return !native && !routed ? waitForRoute(entry, input) : input;
   }
 
-  /** @param {DaemonEvent} input @param {CompanionPolicy} arrival @param {number} generation */
-  async function handle(input, arrival, generation) {
+  /** @param {DaemonEvent} input @param {CompanionPolicy} arrival @param {number} generation
+   * @param {boolean} delayed @param {Admission|null} admission */
+  async function handle(input, arrival, generation, delayed, admission) {
     const active = () => generation === playbackGeneration && automatic();
     const switches = deps.loadSwitches();
     if (switches.control || (!switches.voice && !switches.avatar)) return;
-    const entry = sessions.observe(input, now());
-    await refreshCompanion(entry);
+    const row = sessions.observe(input, now());
+    const entry = row && admission?.audience ? { ...row, audience: admission.audience } : row;
+    // Discovery belongs to admission. Re-observing a queued private message
+    // after automatic sharing was enabled can publish work retroactively.
+    await refreshCompanion(admission ? null : entry);
     if (!active()) return;
     const { policy, decision } = evaluate(input, entry);
-    // A reply queued for a phone must not move to PC speakers or to a
-    // different phone route while an earlier utterance drains.
-    if (
-      arrival.enabled &&
-      (arrival.route === 'phone' || arrival.route === 'both') &&
-      arrival.selectionMode === 'all-shared' &&
-      arrival.routeGen !== policy.routeGen &&
-      policy.route !== 'hold'
-    )
-      return;
+    // A later policy may narrow the original audience but may never widen it.
+    // A cached poll alone is not authoritative for an idle producer.
+    if (delayed || admission) {
+      if (
+        policy.route !== 'hold' &&
+        (arrival.route !== policy.route || arrival.routeGen !== policy.routeGen)
+      )
+        return;
+      if (entry && arrival.enabled) {
+        const previouslyShared = arrival.sharedSessions.includes(entry.key);
+        const discovered =
+          !admission && arrival.autoShareNew && !arrival.excludedSessions.includes(entry.key);
+        if (!previouslyShared && !discovered) {
+          if (policy.route !== 'pc') return;
+          decision.shareState = false;
+          decision.showRemoteAvatar = false;
+        }
+        if (
+          decision.playRemote &&
+          arrival.selectionMode !== 'all-shared' &&
+          arrival.selectedSession !== entry.key
+        )
+          return;
+      }
+    }
     if (input.event === 'stop' && (arrival.route === 'hold' || decision.action === 'inbox')) {
       // Refresh may complete after an engine wait or a change of sharing.
       // Never turn an earlier withheld event into a live or newly shared reply.
@@ -782,8 +807,8 @@ export function createDaemon(deps) {
     // Transfer the writer to playback. Skipped events release it in the queue.
     /** @param {Task} task */
     async function start(task) {
-      // Keep mobile jobs in the bounded hook queue. Synthesis can finish
-      // well before the pacer and the phone's audio track have drained.
+      // Serialize synthesis. The bridge queues output per phone, so a
+      // paused device does not hold up a muted reply or another listener.
       if (decision.playRemote && !buffering) {
         if (runner.busy || orderedPlayback(policy)) await refreshCompanion();
         if (
@@ -798,7 +823,8 @@ export function createDaemon(deps) {
         while (
           orderedPlayback(policy) &&
           decision.sessionKey &&
-          deps.companion?.playbackBusy?.(decision.sessionKey)
+          deps.companion?.playbackBusy?.(decision.sessionKey) &&
+          !deps.companion.canQueuePlayback?.()
         ) {
           if (!active() || !stillCurrent(activeDecision)) return;
           await new Promise((resolve) => setTimeout(resolve, 150));
@@ -1025,6 +1051,14 @@ export function createDaemon(deps) {
       const selected = selectEvent(input, full);
       if (!selected) return { ok: true };
       if (full) return { ok: false, error: 'daemon queue full' };
+      const delayed = queued > 0;
+      const key = sessionKey(input);
+      // Start discovery before a previous engine or playback wait. The
+      // private bridge returns the listeners allowed to hear this event.
+      const admission =
+        key && arrival.enabled && deps.companion?.admit
+          ? deps.companion.admit({ key, label: sessionLabel(input) }).catch(() => null)
+          : null;
       let pending = true;
       async function runEvent() {
         if (!pending) return;
@@ -1033,7 +1067,10 @@ export function createDaemon(deps) {
         const event = await selected;
         if (!event) return;
         try {
-          if (generation === playbackGeneration) await handle(event, arrival, generation);
+          const admitted = admission ? await admission : null;
+          if (generation !== playbackGeneration) return;
+          if (admission && !admitted && delayed && arrival.route !== 'pc') return;
+          await handle(event, admitted?.policy ?? arrival, generation, delayed, admitted);
         } finally {
           void releaseWriter(event.writerId);
         }
