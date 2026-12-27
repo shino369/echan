@@ -98,13 +98,18 @@ const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v)
 export function switches(dir) {
   try {
     const data = JSON.parse(readFileSync(path.join(dir, 'config.json'), 'utf8'));
+    const direct =
+      data?.tts?.language === 'en' ||
+      data?.tts?.language === 'zh' ||
+      (data?.tts?.language === undefined && data?.tts?.english === true);
     if (isObject(data))
       return {
         voice: data.voice === true,
         avatar: data.avatar === true,
         control: data.control === true,
         ...(data.progress === true && data.voice === true && { voiceProgress: true }),
-        ...(data.tts?.style === null || (!data.voice && data.bubble === false)
+        ...(direct && data.voice === true && !data.control && { warm: true }),
+        ...(direct || data.tts?.style === null || (!data.voice && data.bubble === false)
           ? { noWriter: true }
           : {}),
       };
@@ -460,8 +465,21 @@ export async function main({
   if (env.KYOTEN_VOICE_TAGGER === '1') return 'skipped';
   const dir = dataDir({ env });
   const on = switches(dir);
-  // A prompt only reminds the agent what E-chan can do; the daemon never hears of it.
+  // Start loading only the selected conversation voice. Never forward
+  // prompt text, the harness or the session to the background service.
+  const warm = async () => {
+    if (!on.warm) return;
+    try {
+      await deliver(
+        { event: 'warmup', payload: {} },
+        { dir, env, hookDir, timeoutMs: Math.min(timeoutMs, 150), spawn, on }
+      );
+    } catch {
+      /* A warmup failure must not suppress the prompt reminder. */
+    }
+  };
   if (flag(argv, '--event') === 'prompt') {
+    await warm();
     if (!on.avatar) return 'off';
     const harness = flag(argv, '--harness') ?? 'claude';
     const output = promptContext(harness, await readInput(stdin), hookDir, dir, env, on);
@@ -473,6 +491,7 @@ export async function main({
   const payload = await readInput(stdin);
   // kyoten's prompt event: the dispatcher formats the context for each CLI (and picks agy's turn).
   if (isObject(payload) && payload.event === 'prompt' && isObject(payload.raw)) {
+    await warm();
     if (!on.avatar) return 'off';
     const context = reminder(motionSet(hookDir, dir, env), 'pnpm plugin run echan', on);
     write(JSON.stringify({ context }));

@@ -19,10 +19,14 @@ describe('resolveAsset', () => {
     );
   });
 
-  it('serves the bundled renderer font', () => {
+  it('serves the bundled renderer fonts', () => {
     expect(resolveAsset('echan://app/renderer/fonts/YuseiMagic-Regular.ttf', roots)).toEqual({
       file: path.join('/app/src', 'renderer', 'fonts', 'YuseiMagic-Regular.ttf'),
       type: 'font/ttf',
+    });
+    expect(resolveAsset('echan://app/renderer/fonts/LXGWWenKaiTC-Medium.woff2', roots)).toEqual({
+      file: path.join('/app/src', 'renderer', 'fonts', 'LXGWWenKaiTC-Medium.woff2'),
+      type: 'font/woff2',
     });
   });
 

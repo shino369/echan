@@ -73,7 +73,7 @@ node cli/echan.js import <Cubism モデルのフォルダー | path/to/model.mod
 
 Cubism パッケージ（テクスチャ、任意のモーション・表情・物理・ポーズ・ユーザーデータ付き。参照ファイルはモデルフォルダー内に置いてください）はインポート時に PSD2Live の P2LRT 形式へ変換されます。パラメータ、デフォーマ、ブレンドシェイプ、描画順、マスク、グルー、物理、クリップ、表情、ポーズ、当たり判定、テクスチャに対応し、echan に同梱した MIT の PSD2Live ランタイム（`src/tools/cubism/runtime/`）で再生するため、ビューアー HTML は不要です。Cubism 5 の moc3 v6 オフスクリーン描画グループは未対応です。モデルフォルダーに独自の `motions.json` がない場合は、最小限のモーションセット（待機モーションと各表情につき 1 つのキュー）が設定されます。
 
-独自の音声サンプルは `node cli/echan.js voice import <audio>`（またはトレイの **Import → Voice sample…**。Drama-3 はトランスクリプトが必要で、エンジン起動中は自動文字起こし）で取り込み、`node cli/echan.js voice voice <name>` で選択できます。音声ファイルは `models/voices/<name>.voice.gguf` に保存され（`--out <file>` も可）、トレイの **Speaking voice** メニューにも表示されます。`--use` を付けると有効化して起動中のエンジンを再読み込みします。
+日本語の音声サンプルは `node cli/echan.js voice import <audio>`（またはトレイの **Import → Voice sample…**。Drama-3 はトランスクリプトが必要で、エンジン起動中は自動文字起こし）で取り込み、`node cli/echan.js voice voice <name>` で選択できます。音声ファイルは `models/voices/<name>.voice.gguf` に保存され（`--out <file>` も可）、日本語を選択しているときはトレイの **Speaking voice** メニューにも表示されます。`--use` を付けると有効化して起動中のエンジンを再読み込みします。
 
 <a id="voice-and-avatar"></a>
 
@@ -122,7 +122,8 @@ Claude Code または Codex が `PermissionRequest` を送信すると、エー�
 
 - **Voice**・**Speech bubble**・**Progress notes** — 音声、セリフ枠、作業中の進捗通知をオン・オフします。
 - **Summary settings…** — 下に示す要約モデルの設定画面を開きます。
-- **Model**・**Voice model**・**Speaking voice** — アバターモデル、音声モデル、声を切り替えます。声のメニューにはダウンロード済みのモデルと、現在のモデル用に作成された声だけが表示されます。
+- **Model** — アバターを切り替えます。**Voice language** で読み上げ言語を日本語、英語、中国語（普通話）から選べます。
+- **Voice model**・**Speaking voice** — 選択した言語に応じてメニューの内容が変わります。日本語では、ダウンロード済みのモデルと、そのモデルに対応する声を選べます。英語と中国語では、通常の読み上げと[手動で指定した囁き](docs/voice.md#voice-language)にそれぞれ使う固定のモデルと声が表示されます。言語を切り替えても、日本語のモデルと声の設定は保持されます。
 - **Hook reactions**・**Mute**・**Follow cursor**・**Outfit**・**Size** — リアクションや見た目を調整します。**Hide E-chan** でウィンドウを隠せます。
 - **Lock position**・**Always click through**・**Reset position** — ウィンドウの位置と操作を制御します。
 - **Import** — アバターモデルのフォルダー、ビューアー HTML、音声サンプルを追加します。**Open models folder** と **Open data folder** で各フォルダーを開きます。**Quit E-chan** で終了します。
@@ -219,4 +220,4 @@ gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
 
 ## ライセンス
 
-プログラム本体（デスクトップアプリ、CLI、フック、スキル、モーションセット、テスト、ドキュメント）は MIT ライセンスです。エーちゃんのモデル、イラスト、アプリアイコン（`assets/`）、README プレビュー（`docs/preview.webp`）、デモ動画は対象外であり、ZipZipPipe によるオリジナルキャラクターコンセプトに基づき、shino369 が全著作権を留保します（個人・非商用のローカル利用のみ許可）。Google の公式キャラクターではありません。同梱の Yusei Magic フォント（OFL 1.1）およびインポートされる PSD2Live ランタイム（MIT）は、それぞれのライセンスに従います。詳細は [LICENSE](LICENSE) を参照してください。
+プログラム本体（デスクトップアプリ、CLI、フック、スキル、モーションセット、テスト、ドキュメント）は MIT ライセンスです。エーちゃんのモデル、イラスト、アプリアイコン（`assets/`）、README プレビュー（`docs/preview.webp`）、デモ動画は対象外であり、ZipZipPipe によるオリジナルキャラクターコンセプトに基づき、shino369 が全著作権を留保します（個人・非商用のローカル利用のみ許可）。Google の公式キャラクターではありません。同梱の Yusei Magic と LXGW WenKai TC のフォント（OFL 1.1）およびインポートされる PSD2Live ランタイム（MIT）は、それぞれのライセンスに従います。詳細は [LICENSE](LICENSE) を参照してください。

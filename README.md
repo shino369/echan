@@ -112,11 +112,11 @@ Cubism 5 moc3 v6 offscreen render groups are not mapped yet.
 A model without its own `motions.json` there receives a minimal motion set (idle plus one cue per
 expression).
 
-Bring your own voice sample with `node cli/echan.js voice import <audio>` (or **Import → Voice
-sample…** in the tray; Drama-3 needs a transcript unless the engine is running to auto-transcribe)
-and select it with `node cli/echan.js voice voice <name>`. The voice file is saved as
-`models/voices/<name>.voice.gguf` (or `--out <file>`), and the tray's **Speaking voice** menu lists
-it too; `--use` activates it and reloads a running engine.
+In Japanese mode, import a custom voice with `node cli/echan.js voice import <audio>` or
+**Import → Voice sample…** in the tray. Drama-3 needs a transcript unless the running engine
+can transcribe the sample. The file is saved as `models/voices/<name>.voice.gguf` (or use
+`--out <file>`). Select it with `node cli/echan.js voice voice <name>` or **Speaking voice**.
+Adding `--use` during import activates it and reloads a running engine.
 
 ## Voice and avatar
 
@@ -186,8 +186,12 @@ Right-click E-chan or click the tray / menu bar icon to open the avatar menu.
 - **Voice**, **Speech bubble**, and **Progress notes** toggle speech, the dialogue box, and mid-task
   progress notes.
 - **Summary settings…** opens the reply-summary window shown below.
-- **Model**, **Voice model**, and **Speaking voice** switch her avatar model, speech model, and
-  voice. The voice menus list only downloaded models and voices made for the current model.
+- **Model** changes the avatar. **Voice language** selects Japanese, English or Mandarin.
+- **Voice model** and **Speaking voice** follow the selected language. In Japanese,
+  choose a downloaded model and a compatible voice. In English and Mandarin, these
+  menus show the fixed model and voice for speech and for
+  [manual whispers](docs/voice.md#voice-language). Switching languages keeps your Japanese
+  selections.
 - **Hook reactions**, **Mute**, **Follow cursor**, **Outfit**, and **Size** control her reactions
   and look; **Hide E-chan** hides the window.
 - **Lock position**, **Always click through**, and **Reset position** control the window.
@@ -333,5 +337,5 @@ The program (desktop app, CLI, hooks, skill, motion set, tests, and docs) is MIT
 artwork, app icons (`assets/`), README preview (`docs/preview.webp`), and demo videos are
 excluded: all rights reserved by shino369 (personal, non-commercial local use only), based on
 ZipZipPipe's original character concept. Not an official character of Google. The bundled Yusei
-Magic font (OFL 1.1) and imported PSD2Live runtime (MIT) keep their own licenses. See
-[LICENSE](LICENSE).
+Magic and LXGW WenKai TC fonts (OFL 1.1) and imported PSD2Live runtime (MIT) keep their own
+licenses. See [LICENSE](LICENSE).

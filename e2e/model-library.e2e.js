@@ -18,7 +18,7 @@ import path from 'node:path';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
 import { writeMinimalPackage } from '../test/cubism-fixtures.js';
-import { MODEL, launch } from './helpers.js';
+import { MODEL, launch, menuVoiceEnv } from './helpers.js';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -189,7 +189,7 @@ test.beforeAll(async () => {
   addModel('alpha');
   addModel('beta');
   writeFileSync(path.join(home, 'config.json'), JSON.stringify({ model: 'alpha' }));
-  ctx = await launch({ ECHAN_HOME: home, ECHAN_MODEL: '' });
+  ctx = await launch({ ...menuVoiceEnv(home), ECHAN_MODEL: '' });
   ctx.app.process().stderr?.on('data', (chunk) => {
     mainStderr += chunk;
   });

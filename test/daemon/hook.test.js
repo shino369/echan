@@ -608,6 +608,45 @@ describe('prompt reminder', () => {
     return { status, out: out.join('') };
   }
 
+  it.each(['en', 'zh'])(
+    'only sends a content-free warm request on an automatic %s prompt',
+    async (language) => {
+      const dir = fresh();
+      const fake = await fakeDaemon(dir);
+      const run = async (voice = true, control = false) => {
+        writeFileSync(
+          path.join(dir, 'config.json'),
+          JSON.stringify({ avatar: false, voice, control, tts: { language } })
+        );
+        return hook.main({
+          argv: [],
+          env: { USERNAME: process.env.USERNAME, ECHAN_HOME: dir },
+          hookDir: fresh(),
+          stdin: input({ event: 'prompt', harness: 'codex', raw: { prompt: 'private words' } }),
+        });
+      };
+      try {
+        await run(false);
+        await run(true, true);
+        expect(fake.events).toEqual([]);
+        await run();
+        expect(fake.events).toEqual([{ event: 'warmup', payload: {} }]);
+        writeFileSync(
+          path.join(dir, 'config.json'),
+          JSON.stringify({ avatar: true, voice: true, tts: { language } })
+        );
+        expect(
+          (await prompt({ dir, env: { USERNAME: process.env.USERNAME }, hookDir: fresh() })).status
+        ).toBe('context');
+        expect(fake.events).toEqual([
+          { event: 'warmup', payload: {} },
+          { event: 'warmup', payload: {} },
+        ]);
+      } finally {
+        await fake.close();
+      }
+    }
+  );
   it('prints nothing unless the avatar is on, and never calls the daemon', async () => {
     const dir = fresh();
     expect(await prompt({ dir })).toEqual({ status: 'off', out: '' });

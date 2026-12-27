@@ -4,7 +4,6 @@ import http from 'node:http';
 import { MAX_EVENT_BYTES } from '../../hooks/echan/hook.js';
 import { listenPrivate } from '../shared/listen.js';
 import { validAuthToken } from '../shared/paths.js';
-import { redactSecrets } from '../agents/redact.js';
 import { handleStop, progressOf, replyOf, selectProgress, textHash } from '../voice/hook.js';
 import { releaseWriter } from '../voice/writer.js';
 import { dshRoute } from '../voice/dsh.js';
@@ -15,6 +14,8 @@ import { toHookInput } from './events.js';
 import { createRunner } from './runner.js';
 import { teeSink } from './sinks.js';
 import { displayLine, sayLine } from '../voice/say.js';
+import { stopEnglish, warmVoice } from '../voice/english.js';
+import { redactReply, toSpeech } from '../voice/speech.js';
 
 /** @param {unknown} v @returns {v is Record<string, any>} */
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -109,7 +110,7 @@ export function createDaemon(deps) {
   let queue = Promise.resolve();
   let queued = 0;
   // stop() must also invalidate lines queued before a runner exists.
-  let sayGeneration = 0;
+  let playbackGeneration = 0;
   let queuedApprovals = 0;
   /** @type {(() => void) | undefined} */
   let interruptReply;
@@ -146,6 +147,21 @@ export function createDaemon(deps) {
         });
     }
     return wait ? startingEngine : false;
+  }
+
+  /** A preview or manual line can be cancelled while a shared engine is loading.
+   * Leave the startup available to later callers, but free the queue immediately.
+   * @param {import('../voice/config.js').VoiceConfig} config */
+  async function sayEngine(config) {
+    if (config.language !== 'ja' && !config.asr) return true;
+    const interrupted = Promise.withResolvers();
+    const cancel = () => interrupted.resolve(false);
+    waiting.add(cancel);
+    try {
+      return await Promise.race([upOrStart(config.port), interrupted.promise]);
+    } finally {
+      waiting.delete(cancel);
+    }
   }
 
   /**
@@ -395,6 +411,26 @@ export function createDaemon(deps) {
       log(`playback: ${error instanceof Error ? error.message : error}`);
       return false;
     }
+    // Keep automatic text visible if an optional voice is unavailable.
+    // Don't display a second copy when audio has already started.
+    if (
+      !played &&
+      result === false &&
+      toApp &&
+      config.language !== 'ja' &&
+      !job.tags &&
+      (job.progress || job.reply)
+    ) {
+      const visible = () => {
+        const flags = deps.loadSwitches();
+        return ctx.isAlive() && !flags.control && flags.avatar && flags.bubble !== false;
+      };
+      if (visible())
+        await showLines(
+          job.requests.map((text) => ({ text, tag: null })),
+          { send: deps.app.send, isAlive: visible }
+        );
+    }
     return ctx.isAlive() && played && result !== false;
   }
 
@@ -584,9 +620,12 @@ export function createDaemon(deps) {
 
   /** @param {import('./events.js').DaemonEvent} input */
   async function handle(input) {
+    const generation = playbackGeneration;
+    const active = () => generation === playbackGeneration && automatic();
     const switches = deps.loadSwitches();
     if (switches.control || (!switches.voice && !switches.avatar)) return;
     await refreshCompanion();
+    if (!active()) return;
     const { policy, entry, decision } = evaluate(input);
     const activeDecision = deps.companion ? decision : undefined;
     if (policy.enabled) {
@@ -602,7 +641,7 @@ export function createDaemon(deps) {
       const harness = input.harness ?? 'claude';
       void runner.start({
         kind: 'approval',
-        line: approvalLine(input.raw, harness),
+        line: approvalLine(input.raw, harness, deps.loadVoiceConfig().language),
         harness,
         switches,
         decision: activeDecision,
@@ -612,23 +651,23 @@ export function createDaemon(deps) {
     }
     const wantLocalApp = switches.avatar && decision.showLocalAvatar;
     const toApp = wantLocalApp ? await deps.app.ensure() : false;
-    if ((wantLocalApp && !automatic()) || !stillCurrent(activeDecision)) return;
+    if (!active() || !stillCurrent(activeDecision)) return;
     const hook = toApp ? toolHook(input) : null;
     if (hook) void deps.app.send({ hook });
     emitState(input, decision, entry);
+    const early = input.event === 'pre_tool';
     const remoteCaptionReady = remoteActive && (switches.voice || switches.avatar);
-    if (
-      input.event === 'pre_tool' ||
-      queuedApprovals ||
-      (!switches.voice && !toApp && !remoteCaptionReady)
-    )
-      return;
+    if (queuedApprovals || (!switches.voice && !toApp && !remoteCaptionReady)) return;
+    // The completed Codex commentary is often available before a slow
+    // tool starts. The normal post-tool hook covers late arrivals.
+    if (early && (!input.progressNote || !switches.voice || switches.progress === false)) return;
     const config = deps.loadVoiceConfig();
     const bubbleOn = switches.bubble !== false;
     const progressOn =
       typeof switches.progress === 'boolean'
         ? switches.progress
         : Boolean(config.progress?.enabled);
+    if (early && (!progressOn || config.language === 'ja')) return;
     const effectiveConfig = {
       ...config,
       spoken: {
@@ -644,13 +683,13 @@ export function createDaemon(deps) {
     // Transfer the writer to playback. Skipped events release it in the queue.
     /** @param {Task} task */
     function start(task) {
-      if (!automatic() || !stillCurrent(activeDecision)) return;
+      if (!active() || !stillCurrent(activeDecision)) return;
       const id = input.writerId;
       input.writerId = undefined;
       void runner.start(task).finally(() => releaseWriter(id));
     }
 
-    if (input.event === 'post_tool') {
+    if (early || input.event === 'post_tool') {
       const session = `${input.harness}:${input.session ?? ''}`;
       const readState = () => ({ lastId: lastNoteBySession.get(session), lastAt: lastProgressAt });
       /** @param {{ lastId: string, lastAt: number }} next */
@@ -664,7 +703,7 @@ export function createDaemon(deps) {
         }
       };
       if (!switches.voice && (!bubbleOn || (!toApp && !remoteCaptionReady))) {
-        if (progressOn) log(`${input.harness} post_tool: output off`);
+        if (progressOn) log(`${input.harness} ${input.event}: output off`);
         return;
       }
       const picked = selectProgress(input, effectiveConfig, {
@@ -672,13 +711,14 @@ export function createDaemon(deps) {
         readState,
       });
       if (!picked.ok) {
-        log(`${input.harness} post_tool: ${picked.reason}`);
+        log(`${input.harness} ${input.event}: ${picked.reason}`);
         return;
       }
       let progressReason = /** @type {'voice-off' | 'engine-down'} */ ('voice-off');
       if (switches.voice) {
-        const up = await replyEngine(effectiveConfig.port);
-        if (queuedApprovals || !automatic() || !stillCurrent(activeDecision)) return;
+        // English and Mandarin progress do not need the local speech engine.
+        const up = config.language !== 'ja' || (await replyEngine(effectiveConfig.port));
+        if (queuedApprovals || !active() || !stillCurrent(activeDecision)) return;
         if (up) {
           writeState({ lastId: picked.key, lastAt: picked.now });
           start({
@@ -697,11 +737,11 @@ export function createDaemon(deps) {
             entry,
             fallback: { reply: picked.redacted, clean: picked.clean, progress: true },
           });
-          log(`${input.harness} post_tool: speaking`);
+          log(`${input.harness} ${input.event}: speaking`);
           return;
         }
         progressReason = 'engine-down';
-        log(`${input.harness} post_tool: engine down`);
+        log(`${input.harness} ${input.event}: engine down`);
       }
       if (!bubbleOn || (!toApp && !remoteCaptionReady)) return;
       writeState({ lastId: picked.key, lastAt: picked.now });
@@ -717,14 +757,12 @@ export function createDaemon(deps) {
         entry,
         reason: progressReason,
       });
-      log(`${input.harness} post_tool: dialogue box`);
+      log(`${input.harness} ${input.event}: dialogue box`);
       return;
     }
 
     let reason = 'voice off';
     if (switches.voice) {
-      const replyText = replyOf(input);
-      const redactedReply = replyText ? redactSecrets(replyText) : '';
       const result = await handleStop(input, effectiveConfig, {
         up: replyEngine,
         start: (job) =>
@@ -735,12 +773,10 @@ export function createDaemon(deps) {
             toApp,
             decision: activeDecision,
             entry,
-            ...(replyText
-              ? { fallback: { reply: redactedReply, clean: redactedReply === replyText } }
-              : {}),
+            ...(job.reply ? { fallback: { reply: job.reply, clean: job.clean === true } } : {}),
           }),
       });
-      if (queuedApprovals || !stillCurrent(activeDecision)) return;
+      if (queuedApprovals || !active() || !stillCurrent(activeDecision)) return;
       log(`${input.harness} ${input.event}: ${result.spoken ? 'speaking' : result.reason}`);
       if (result.spoken) return;
       reason = result.reason ?? '';
@@ -754,7 +790,7 @@ export function createDaemon(deps) {
       return;
     const reply = replyOf(input);
     if (!reply) return;
-    const redacted = redactSecrets(reply);
+    const redacted = redactReply(reply, config.language !== 'ja');
     start({
       kind: 'bubble',
       reply: redacted,
@@ -784,9 +820,22 @@ export function createDaemon(deps) {
      * @param {unknown} body
      */
     event(body) {
+      if (isObject(body) && body.event === 'warmup') {
+        try {
+          const flags = deps.loadSwitches();
+          if (flags.voice && !flags.control && !runner.busy) {
+            armIdle();
+            void warmVoice(deps.loadVoiceConfig()).catch(() => log('voice warmup unavailable'));
+          }
+        } catch {
+          log('voice warmup unavailable');
+        }
+        return { ok: true };
+      }
       const input = toHookInput(body);
       if (!input) return { ok: false, error: 'not a hook event' };
-      if (!automatic()) {
+      const flags = deps.loadSwitches();
+      if (flags.control) {
         log(`${input.harness} ${input.event}: control mode`);
         void releaseWriter(input.writerId);
         return { ok: true };
@@ -814,10 +863,23 @@ export function createDaemon(deps) {
         interruptReply?.();
       }
       // Codex can append a final reply or start another turn as soon as this event is acknowledged.
-      if (input.harness === 'codex' && input.event === 'post_tool') {
-        input.progressNote = progressOf(input);
+      if (input.harness === 'codex') {
+        if (input.event === 'post_tool') input.progressNote = progressOf(input);
+        if (input.event === 'pre_tool') {
+          // Snapshot before the tool can advance the transcript. A null
+          // snapshot must never be replaced by a later note in the queue.
+          input.progressNote = null;
+          if (flags.voice && flags.progress !== false) {
+            try {
+              if (deps.loadVoiceConfig().language !== 'ja') input.progressNote = progressOf(input);
+            } catch {
+              log('codex pre_tool: progress unavailable');
+            }
+          }
+        }
       }
       armIdle();
+      const generation = playbackGeneration;
       queued++;
       queue = queue
         .then(async () => {
@@ -825,7 +887,7 @@ export function createDaemon(deps) {
           if (!event) return;
           if (event.event === 'approval') queuedApprovals--;
           try {
-            await handle(event);
+            if (generation === playbackGeneration) await handle(event);
           } finally {
             void releaseWriter(event.writerId);
           }
@@ -841,14 +903,22 @@ export function createDaemon(deps) {
      * (no tagger, no summary). Needs `control` and `voice` on. Resolves when the line is accepted
      * (or refused); `done` settles with whether the line finished.
      * @param {unknown} body
+     * @param {boolean} [preview] Voice test for a selected non-Japanese language.
      * @returns {Promise<{ ok: true, done: Promise<{ spoken: boolean }> } | { ok: false, error: string, fix?: string }>}
      */
-    say(body) {
+    say(body, preview = false) {
       if (!isObject(body) || typeof body.text !== 'string' || !body.text.trim()) {
         return Promise.resolve({
           ok: false,
           error: 'say takes { text: "[囁き]…" }',
           fix: 'echan say "[囁き]こんにちは"',
+        });
+      }
+      if (preview && body.cue !== undefined) {
+        return Promise.resolve({
+          ok: false,
+          error: 'Voice preview does not accept a cue',
+          fix: 'use say in control mode',
         });
       }
       if (body.cue !== undefined && body.cue !== null && typeof body.cue !== 'string') {
@@ -859,7 +929,7 @@ export function createDaemon(deps) {
         });
       }
       const switches = deps.loadSwitches();
-      if (!switches.control) {
+      if (!preview && !switches.control) {
         return Promise.resolve({
           ok: false,
           error: 'control mode is off',
@@ -881,8 +951,18 @@ export function createDaemon(deps) {
         });
       }
       if (queued >= MAX_QUEUE) return Promise.resolve({ ok: false, error: 'daemon queue full' });
-      const parsed = sayLine(body.text, config);
+      /** @type {ReturnType<typeof sayLine>} */
+      const parsed = preview
+        ? { ok: true, requests: toSpeech(body.text, config), tag: null }
+        : sayLine(body.text, config);
       if (!parsed.ok) return Promise.resolve(parsed);
+      if (preview && (config.language === 'ja' || !parsed.requests.length)) {
+        return Promise.resolve({
+          ok: false,
+          error: 'Voice preview unavailable',
+          fix: 'select en or zh and provide a spoken line',
+        });
+      }
       const cue = /** @type {string | null | undefined} */ (body.cue);
       const job = {
         requests: parsed.requests,
@@ -890,11 +970,11 @@ export function createDaemon(deps) {
         harness: 'say',
         ...(cue !== undefined && { cue }),
       };
-      const generation = sayGeneration;
+      const generation = playbackGeneration;
       const activeSwitches = () => {
-        if (generation !== sayGeneration) return null;
+        if (generation !== playbackGeneration) return null;
         const current = deps.loadSwitches();
-        return current.control && current.voice ? current : null;
+        return (preview || current.control) && current.voice ? current : null;
       };
       armIdle();
       queued++;
@@ -905,7 +985,7 @@ export function createDaemon(deps) {
           .then(async () => {
             const cancelled = () => answer({ ok: false, error: 'say cancelled' });
             if (!activeSwitches()) return cancelled();
-            const up = await upOrStart(config.port);
+            const up = await sayEngine(config);
             const enabled = activeSwitches();
             if (!enabled) return cancelled();
             if (!up) {
@@ -935,7 +1015,9 @@ export function createDaemon(deps) {
     syncCompanionPolicy,
     sessions: () => sessions.list(),
     stop() {
-      sayGeneration++;
+      stopEnglish();
+      playbackGeneration++;
+      interruptReply?.();
       for (const cancel of waiting) cancel();
       runner.cancel();
       return { ok: true };
@@ -944,7 +1026,9 @@ export function createDaemon(deps) {
       return { ok: true, pid: process.pid, speaking: runner.busy, switches: deps.loadSwitches() };
     },
     close() {
-      sayGeneration++;
+      stopEnglish();
+      playbackGeneration++;
+      interruptReply?.();
       clearTimeout(idleTimer);
       clearInterval(companionPollTimer);
       for (const cancel of waiting) cancel();
@@ -978,7 +1062,8 @@ async function readJson(req) {
 
 /**
  * HTTP over the daemon's private socket: POST /v1/event, POST /v1/say (full-control speech),
- * GET /v1/status, POST /v1/stop (stop speaking), POST /v1/exit.
+ * POST /v1/voice-test (selected English or Mandarin voice), GET /v1/status,
+ * POST /v1/stop (stop speaking), POST /v1/exit.
  * @param {{ socketPath: string, daemon: ReturnType<typeof createDaemon>, onExit: () => void, token?: string }} options
  */
 export async function startDaemonServer({ socketPath, daemon, onExit, token }) {
@@ -995,13 +1080,13 @@ export async function startDaemonServer({ socketPath, daemon, onExit, token }) {
       const answer = daemon.event(body);
       return sendJson(res, answer.ok ? 200 : 400, answer);
     }
-    if (route === 'POST /v1/say') {
+    if (route === 'POST /v1/say' || route === 'POST /v1/voice-test') {
       const body = await readJson(req);
       if (body === undefined)
         return sendJson(res, 400, { ok: false, error: 'invalid or too large' });
       let answer;
       try {
-        answer = await daemon.say(body);
+        answer = await daemon.say(body, route === 'POST /v1/voice-test');
       } catch (error) {
         return sendJson(res, 500, {
           ok: false,

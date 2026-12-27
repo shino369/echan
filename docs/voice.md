@@ -1,4 +1,4 @@
-# echan voice — speaking replies in Japanese
+# echan voice — speaking replies
 
 The voice half of echan. It speaks the coding agent's final Japanese reply aloud using local
 [Drama-3-Japanese](https://huggingface.co/Aratako/Drama-3-Japanese) (`Q4_K` GGUF) or
@@ -14,6 +14,181 @@ supported agent CLIs, the hooks, and the voice/avatar switches are in the [READM
 and the daemon in [design.md](design.md); this page covers the engine, the models, the voices, and
 `<data>/config.json` (`tts` object and top-level `progress` flag).
 
+## Voice language
+
+Japanese is the default. Choose **Voice language** in the tray or run the CLI
+to persist one `tts.language` for replies, progress, previews and `say`.
+The choice applies to mixed text too. There is no language detection or
+translation. Use text in the language you select.
+
+```sh
+node cli/echan.js voice language       # show current selection
+node cli/echan.js voice language en    # English, after setup below
+node cli/echan.js voice language zh    # Mandarin, after setup below
+node cli/echan.js voice language ja    # return to Japanese
+```
+
+Switching stops playback and cancels pending manual lines and previews, including those waiting
+for the engine to start. It keeps the voice switch, Japanese model and voice settings. Prepare optional models separately. English and Mandarin read
+cleaned text up to the reply or progress limit. Local expression rules run
+without the Japanese writer or tagger. Both voices receive standard digits
+and percent signs for full-width numbers. For large counts, Kitten can
+use thousands separators while Vox reads the ungrouped digits. The bubble
+keeps the original text. Keep speech.cpp running for Qwen3-ASR
+verification of final and manual lines. `voice test` uses the daemon and needs
+voice on. `voice status` shows the active language, speaker and ASR settings.
+If the selected engine fails before playing any audio, the avatar can still
+show the cleaned automatic reply when the bubble is enabled.
+
+When automatic voice is on, the updated prompt hook sends an empty warm-up
+signal so Kitten or Vox can start loading while the agent works. It sends
+no prompt text. Refresh the installed hook if you use a copied Kyoten plugin.
+Only one optional voice model runs at a time. It exits on stop, model switch
+or after a minute idle. With progress enabled, Kitten and Vox stay warm
+for up to five idle minutes.
+
+Codex can begin speaking the latest progress note when a tool starts.
+The post-tool hook handles late notes. English progress can use up to
+300 characters by default, split into takes of up to 140 characters.
+Japanese and Mandarin keep the 140-character progress budget. Set
+`tts.progress.maxChars` to override the total for the selected language.
+Both hooks respect the same cooldown,
+deduplication and busy checks. English and Mandarin progress skip ASR
+and the speech.cpp probe, keeping duration checks. Final replies can
+interrupt progress. The first sentence of a longer automatic reply may
+play while the rest is generated. Long English sentences can also start
+at a comma before a connecting word such as "and" or "so".
+
+### Experimental Mandarin
+
+Mandarin uses VoxCPM2 with the bundled Sugar and Air references. Traditional and
+Simplified text are both accepted. OpenCC converts Traditional characters
+for synthesis and transcript checks only. The bubble keeps the original script.
+Each automatic reply or progress note uses one local direction for all takes
+and retries. Sugar keeps a common voice description across celebration, concern,
+thoughtful progress, surprise and reassurance. A first take within
+`tts.firstChunkChars` (35 by default) stays together. Longer openings can
+still start with the first sentence. Setting `tts.style` to
+`null` keeps the default Sugar delivery. Vox retries near-silent audio
+when verification is enabled. Pronunciation can vary for names and technical
+terms. The checker accepts common spoken forms of Arabic numerals,
+percentages and temperatures.
+
+1. Set up Japanese speech as described below. Install a llama.cpp build with
+   VoxCPM2 support in `llama-server` (tested with b13494). Set `ECHAN_VOX_SERVER`
+   to the executable or use `~/.local/share/llama.cpp/b<build>/` or PATH.
+2. Place `VoxCPM2-BF16.gguf` and `mmproj-VoxCPM2-BF16.gguf` from
+   [VoxCPM2 GGUF](https://huggingface.co/ggml-org/VoxCPM2-GGUF) in
+   `~/Models/VoxCPM2/` or set `ECHAN_VOX_DIR` to that directory.
+   Set overrides in the daemon environment before startup.
+3. With voice on, run `node cli/echan.js voice language zh` and
+   `node cli/echan.js voice test "你回來啦？我剛泡了兩杯熱茶。"`.
+   In control mode, `node cli/echan.js say --wait "[whisper] 閉上眼睛，好好休息。"`
+   selects Air for that line. `[whispers]` and `[囁き]` work too. Other lines
+   use Sugar. Air can retain a little voicing and background noise.
+
+The worker starts a local server on a random loopback port with a temporary
+API key. The text and reference stay on the machine.
+
+### Experimental English
+
+English uses **KittenTTS 2** with the Sweet Soft reference (`ref34`)
+and seed 13 for the first take. For automatic replies and progress, local
+rules choose an expression for each spoken segment. For example, "We did it!"
+gets `[excited]`, "Let me check" gets `[contemplative]` and "Take a break" gets
+`[tender]`. No tagger service is called. Kitten receives the tag, while
+the bubble and ASR check use the original words.
+
+Tagged first takes use Kitten's expressive preset. Retries and routine
+statements use the stable preset. Setting `tts.style` to `null` disables automatic
+expression. Manual `say` lines, previews and approval prompts stay untagged
+by these rules.
+
+Final replies and manual speech still use ASR when enabled. For verification,
+E-chan compares common spoken forms of numbers, measurements, percentages
+and names such as Tailscale. The bubble keeps the original spelling.
+
+On the tested CUDA stack (KittenML 0.9.9, PyTorch 2.11.0, Transformers
+5.27.1), automatic first takes can replay the decoder with CUDA graphs.
+The worker reuses a single CUDA stream and graph memory pool across sequential
+requests. Each generation captures its own graph to keep the decoder cache
+separate. After returning each take, the CUDA worker releases unused cached
+blocks when reserved memory exceeds live allocations by more than 1 GiB.
+The model weights stay resident while the worker is warm. The static cache
+can change individual samples even with the same seed.
+Set `ECHAN_KITTEN_CUDA_GRAPH=0` before starting the daemon to opt out.
+Other versions, manual lines and retries use the ordinary Kitten decoder.
+A failed capture or invalid output also falls back to that decoder. This does not affect Japanese, Mandarin or Drama whispers.
+
+To check GPU memory after setup, set `ECHAN_KITTEN_TEST_CACHE` to the local
+Kitten model cache and run `python -I -B test/voice/kitten_test.py` in the
+Kitten environment. The optional CUDA test runs offline on the versions
+above and checks reserved memory across 20 identical generations.
+It limits the test process's PyTorch allocator to 6 GiB and skips when
+there is insufficient headroom for a 2 GiB safety margin or when CUDA
+graphs are disabled.
+
+#### Setup
+
+First set up Japanese speech below. Run `node cli/echan.js voice english` to see
+the interpreter and cache paths. Use a dedicated Python 3.12 environment.
+On Windows with an RTX 5090, the tested setup in PowerShell is
+
+```powershell
+$kitten = Join-Path $env:APPDATA 'echan\kitten'
+uv venv --python 3.12 "$kitten\venv"
+uv pip install --python "$kitten\venv\Scripts\python.exe" --index-url https://download.pytorch.org/whl/cu130 torch==2.11.0 torchaudio==2.11.0
+uv pip install --python "$kitten\venv\Scripts\python.exe" kittenml==0.9.9 transformers==5.27.1
+```
+
+With a custom data folder, put `kitten/venv` under `ECHAN_HOME`. Alternatively,
+set `ECHAN_KITTEN_PYTHON` to an existing interpreter and `ECHAN_KITTEN_CACHE`
+to its model cache. The CLI and daemon must inherit the same environment.
+Restart the daemon after changing those paths. Model files are local to this
+machine. See the [KittenTTS 2 model and license](https://huggingface.co/KittenML/kitten-tts-2)
+before use. Powered by KittenML.
+
+```sh
+node cli/echan.js voice english on
+node cli/echan.js voice on
+node cli/echan.js voice test "Hey, Shino! How's your morning going?"
+node cli/echan.js voice english off
+```
+
+`voice english on` downloads missing weights without loading another model before
+selecting English. It leaves the master voice switch unchanged.
+Subsequent Kitten synthesis runs offline. `voice english off` returns
+English to Japanese and leaves Mandarin selected if already active.
+Legacy `tts.english: true` selects English until you set `tts.language`.
+
+#### English whispers
+
+Explicit `[whisper]`, `[whispers]` or `[囁き]` at the start of an English
+`say` line selects the Night Train voice and multilingual **Drama 3**.
+The other E-chan tags (including `[gentle]` for `[優しく]`) select avatar cues
+with the normal Kitten voice. Use one leading tag. The Kitten clone alone
+does not produce a reliable whisper.
+
+For whispers only, install speech.cpp with worker protocol 4 (tested with
+0.20.0) and download [Drama 3 Q4_K](https://huggingface.co/sakasegawa/drama-3-GGUF)
+to `~/Models/drama-3/Drama-35B-A3B-v3-Q4_K.gguf` or set
+`ECHAN_ENGLISH_DRAMA` to its absolute path. Built with Fish Audio.
+Allow memory for the 20.79 GB model **in addition** to the main engine.
+Use a small Japanese model such as Irodori v5 PDD2 alongside it.
+
+```sh
+# With both voice and English on
+node cli/echan.js control on
+node cli/echan.js say --wait "[whisper] You can rest your head on my shoulder."
+node cli/echan.js control off
+```
+
+The bundled reference files are synthetic E-chan clips. Normal speech uses
+`src/voice/voices/echan-en-ref34.wav` and the matching transcript in
+`kitten.py`. The whisper uses `src/voice/voices/english/echan-en-whisper.voice.gguf` and honors the
+configured speech device. Neither
+overwrites the imported voice library or the Japanese speaker selection.
+
 ---
 
 ## 1. Architecture & Design Logic
@@ -24,7 +199,7 @@ and the daemon in [design.md](design.md); this page covers the engine, the model
 flowchart TD
     A["Stop hook (final reply)"] --> B["hooks/echan/hook.js (~60 ms, fail-open) -> daemon"]
     A2["PostToolUse / PostInvocation (optional progress: true)"] --> B2["Dedup step/uuid + cooldown + skip-while-playing"]
-    B2 -- "New progress note" --> E2["toSpeech() <= 140ch (+ raw note when jev: false)"] --> F
+    B2 -- "New progress note" --> E2["toSpeech() within progress budget (+ raw note when jev: false)"] --> F
     A3["PermissionRequest (Claude Code / Codex) or DSH approval/request"] --> E3["approvalLine(): fixed line by tool kind and harness"]
     E3 --> A4["Untagged speech or the complete line in the dialogue box"]
     B --> C{"Engine up & >= 20% Japanese?"}
@@ -319,9 +494,10 @@ The voice file is saved as `<data>/models/voices/<name>.voice.gguf` (macOS
 `~/Library/Application Support/echan/models/voices/`, Windows `%APPDATA%\echan\models\voices\`),
 next to the imported avatar folders under `<data>/models/avatars/`; `--out <file>` writes somewhere
 else. The tray's **Import → Voice sample…** item opens the file dialog and runs the same import
-with `--use` (the engine auto-transcribes when it is running; otherwise use the CLI with
-`--transcript`). The tray's **Speaking voice** menu and `echan voice voice` (no name) list the
-files there, and `echan voice voice <name>` picks one. Voice names are 1–80 folder-safe
+with `--use`. It imports a Japanese voice, so the item reads **Japanese voice sample…**
+when English or Mandarin is selected. A running engine transcribes the sample automatically.
+Otherwise, use the CLI with `--transcript`. In Japanese mode the tray's **Speaking voice** menu
+and `echan voice voice` (no name) list the files there. Use `echan voice voice <name>` to pick one. Voice names are 1–80 folder-safe
 characters, including Japanese. The built-in names `echan` and `echan-calm` are reserved; a
 recording whose name matches one gets `-custom` appended. If a name already exists in the library,
 rename the recording or pass a different `--name`. Own voice files dropped into `voices/` or
@@ -404,6 +580,8 @@ resolve under `src/voice/`.
 
 | Key                                          | Default                                                                                                  | Meaning                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `language`                                   | `"ja"`                                                                                                   | Select Japanese (`"ja"`), English (`"en"`) or Mandarin (`"zh"`) for automatic and manual speech.                                                                                                                                                                                                                                                                                  |
+| `english`                                    | unset                                                                                                    | Legacy flag. Only `true` with no `language` setting selects English. Setting a language removes this flag.                                                                                                                                                                                                                                                                        |
 | `speech`                                     | `~/.local/bin/speech` (POSIX) / `~/AppData/Local/Programs/speech.cpp/current/speech.exe` (Windows)       | Path to `speech` binary                                                                                                                                                                                                                                                                                                                                                           |
 | `engine`                                     | `"auto"`                                                                                                 | `"auto"` (detects `"irodori"` from `model`, else `"drama"`), `"drama"`, or `"irodori"`                                                                                                                                                                                                                                                                                            |
 | `device`                                     | `null`                                                                                                   | Optional `speech serve --device` value (`"auto"`, `"gpu"`, `"cpu"`, or a `speech devices` name); `null` omits the flag                                                                                                                                                                                                                                                            |
@@ -430,7 +608,7 @@ resolve under `src/voice/`.
 | `spoken.writer`                              | `"agent"`                                                                                                | Summarizer backend: `"agent"` (follows harness), `"agy"` (Antigravity CLI `stream-json`), or `"local"` (`llama-server`)                                                                                                                                                                                                                                                           |
 | `spoken.byHarness`                           | `{}`                                                                                                     | Summary model or headless writer by source CLI (see below)                                                                                                                                                                                                                                                                                                                        |
 | `spoken.minChars` / `maxChars` / `timeoutMs` | `200` / `200` / `20000`                                                                                  | Long-reply threshold, target length, and writer timeout                                                                                                                                                                                                                                                                                                                           |
-| `progress` (top-level) / `tts.progress`      | `false` / `{ cooldownMs: 4000, skipWhilePlaying: true, maxChars: 140 }`                                  | Top-level `"progress": true` enables opt-in mid-task progress notes (`PostToolUse` / `PostInvocation`) for voice and/or speech bubble; `tts.progress` tunes cooldown, `skipWhilePlaying`, and `maxChars`                                                                                                                                                                          |
+| `progress` (top-level) / `tts.progress`      | `false` / `{ cooldownMs: 4000, skipWhilePlaying: true, maxChars: 140 }` (English uses 300)               | Top-level `"progress": true` enables opt-in mid-task progress notes (`PostToolUse` / `PostInvocation`) for voice and/or speech bubble; `tts.progress` tunes cooldown, `skipWhilePlaying`, and `maxChars`                                                                                                                                                                          |
 | `style.tagger`                               | `"jev"`                                                                                                  | `"jev"`, `"agent"`, `"agy"`, `"local"`, or `"rules"` (`style: null` disables tags)                                                                                                                                                                                                                                                                                                |
 | `style.speaker` / `tags` / `rules`           | See `config.js`                                                                                          | Persona description, allowed Drama `[tags]` with `covers`/`not` criteria, and regex fallback rules                                                                                                                                                                                                                                                                                |
 | `style.firstWaitMs` / `timeoutMs`            | `1000` / `10000`                                                                                         | Wait budget before request 1 falls back to rules; overall tagger timeout                                                                                                                                                                                                                                                                                                          |
@@ -678,9 +856,18 @@ fewest.
 
 ## 7. Daily Usage
 
-The tray (menu bar) icon has Voice on/off, **Voice model** (only presets already downloaded), and
-**Speaking voice** (the built-in voices plus your own `.voice.gguf` files in `src/voice/voices/`
-and `<data>/models/voices/` made for the current model's codec). The same from a terminal:
+Use **Voice language** in the tray or the avatar menu. **Voice model** and **Speaking voice**
+follow the selected language. In English and Mandarin they show the fixed speech and manual
+whisper routes. Changing the language keeps your Japanese selections.
+
+| Language | Speech                   | Manual whisper        |
+| -------- | ------------------------ | --------------------- |
+| English  | KittenTTS 2 · Sweet Soft | Drama 3 · Night Train |
+| Mandarin | VoxCPM2 · Sugar          | VoxCPM2 · Air         |
+
+In Japanese, **Voice model** lists downloaded presets. **Speaking voice** offers the built-in
+voices and compatible `.voice.gguf` files in `src/voice/voices/` and `<data>/models/voices/`.
+The same controls are available from a terminal.
 
 ```bash
 node cli/echan.js voice on                                     # switch on and start speech serve

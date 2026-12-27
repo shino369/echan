@@ -17,6 +17,7 @@ const TYPES = {
   '.wasm': 'application/wasm',
   '.p2lrt': 'application/octet-stream',
   '.ttf': 'font/ttf',
+  '.woff2': 'font/woff2',
 };
 
 /**

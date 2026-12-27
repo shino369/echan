@@ -32,7 +32,7 @@ contextBridge.exposeInMainWorld('echanHost', {
   onAudio: (callback) => {
     ipcRenderer.on('audio', (_event, msg) => callback(msg));
   },
-  /** @param {(area: { x: number, y: number, width: number, height: number }) => void} callback */
+  /** @param {(area: { x: number, y: number, width: number, height: number, language: 'ja' | 'en' | 'zh' }) => void} callback */
   onBubbleArea: (callback) => {
     ipcRenderer.on('bubble:area', (_event, area) => callback(area));
   },

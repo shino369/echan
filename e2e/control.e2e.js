@@ -139,6 +139,11 @@ test('shows a text line in the dialogue box and hides it when switched off', asy
   });
   expect(look.family).toMatch(/^"Yusei Magic"/);
   expect(look.loaded).toBe(true);
+  expect(
+    await ctx.page.evaluate(
+      () => [...document.fonts].find((font) => font.family.includes('LXGW'))?.status
+    )
+  ).toBe('unloaded');
   const alpha = Number(look.background.match(/rgba?\([^)]*[,/]\s*([\d.]+)\)/)?.[1] ?? 1);
   expect(alpha).toBeGreaterThan(0.6);
   expect(alpha).toBeLessThan(0.9);

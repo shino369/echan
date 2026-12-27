@@ -1,12 +1,12 @@
 // The whole path an agent's hook takes: hook → daemon → (fake engine) → the app.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { request } from '../src/shared/client.js';
-import { launch } from './helpers.js';
+import { launch, menuVoiceEnv } from './helpers.js';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -34,7 +34,20 @@ function tone() {
 }
 
 test.beforeAll(async () => {
-  ctx = await launch();
+  ctx = await launch(menuVoiceEnv());
+  await ctx.app.evaluate(({ Tray }) => {
+    const original = Tray.prototype.setContextMenu;
+    Tray.prototype.setContextMenu = function (menu) {
+      const result = original.call(this, menu);
+      /** @type {any} */ (globalThis).__appliedVoices = menu?.items
+        .filter((i) => ['Voice model', 'Speaking voice'].includes(i.label))
+        .map((i) => [
+          i.label,
+          i.submenu?.items.map((s) => [s.label, s.type, s.enabled, s.checked]),
+        ]);
+      return result;
+    };
+  });
   await request({
     socketPath: ctx.sock,
     token: ctx.token,
@@ -86,6 +99,7 @@ test.afterAll(async () => {
   }).catch(() => {});
   await new Promise((r) => engine?.close(() => r(undefined)));
   await ctx?.app.close();
+  if (ctx) rmSync(ctx.home, { recursive: true, force: true, maxRetries: 3 });
 });
 
 /** @param {{ voice: boolean, avatar: boolean, bubble?: boolean, progress?: boolean, control?: boolean }} switches @param {Record<string, unknown>} [tts] */
@@ -170,6 +184,192 @@ test('avatar only: tool calls move her, and the reply goes to the dialogue box',
   await hook(stop('できたよ。テストも全部通ったよ。', 'a'));
   await expect.poll(bubbleText, { timeout: 5000 }).toBe('できたよ。');
   await expect.poll(bubbleText, { timeout: 5000 }).toBe('テストも全部通ったよ。');
+  expect(asked).toEqual([]);
+});
+
+/** Native entries actually applied to the tray, including asynchronous refreshes. */
+const voiceMenus = () => ctx.app.evaluate(() => /** @type {any} */ (globalThis).__appliedVoices);
+
+const fixedMenus = {
+  en: [
+    [
+      'Voice model',
+      [
+        ['KittenTTS 2 (speech)', 'normal', false, false],
+        ['Drama 3 (whisper)', 'normal', false, false],
+      ],
+    ],
+    [
+      'Speaking voice',
+      [
+        ['Sweet Soft (speech)', 'normal', false, false],
+        ['Night Train (whisper)', 'normal', false, false],
+      ],
+    ],
+  ],
+  zh: [
+    ['Voice model', [['VoxCPM2 (speech and whisper)', 'normal', false, false]]],
+    [
+      'Speaking voice',
+      [
+        ['Sugar (speech)', 'normal', false, false],
+        ['Air (whisper)', 'normal', false, false],
+      ],
+    ],
+  ],
+};
+
+test('menu follows external language changes and legacy English settings without restarting', async () => {
+  const switches = { voice: false, avatar: true };
+  for (const settings of [{ english: true }, { language: 'zh' }]) {
+    setSwitches(switches, settings);
+    await expect.poll(voiceMenus).toEqual(settings.english ? fixedMenus.en : fixedMenus.zh);
+    await expect(ctx.page.locator('#bubble')).toHaveAttribute(
+      'lang',
+      settings.english ? 'en' : 'zh-TW'
+    );
+  }
+  setSwitches(switches);
+});
+
+test('a menu reread can restore Japanese models before the file watcher runs', async () => {
+  const saved = { voice: false, avatar: true };
+  setSwitches(saved, { language: 'zh' });
+  await expect.poll(voiceMenus).toEqual(fixedMenus.zh);
+  const names = await ctx.app.evaluate(
+    async (_electron, { file, saved }) => {
+      const g = /** @type {any} */ (globalThis);
+      g.__echanUseCatalog({
+        models: [{ name: 'irodori-tts-v5', type: 'f16', files: [{ type: 'f16', fetched: true }] }],
+      });
+      // Complete the switch and menu reads in the same turn, before fs.watch can deliver it.
+      process
+        .getBuiltinModule('node:fs')
+        .writeFileSync(file, JSON.stringify({ ...saved, tts: { language: 'ja' } }));
+      g.__echanTray();
+      await Promise.resolve();
+      return g
+        .__echanTray()
+        .find((/** @type {any} */ s) => s.label === 'Voice model')
+        ?.submenu.map((/** @type {any} */ s) => s.label);
+    },
+    { file: path.join(ctx.home, 'config.json'), saved }
+  );
+  expect(names).toContain('irodori-tts-v5');
+});
+
+test('a Japanese menu left open during an external switch cannot change the saved voice', async () => {
+  const flags = { voice: false, avatar: true };
+  const saved = { voice: 'echan', model: 'irodori-tts-v5' };
+  setSwitches(flags, saved);
+  const initial = await ctx.app.evaluate(() => {
+    const g = /** @type {any} */ (globalThis);
+    const menu = g.__echanTray();
+    g.__oldVoice = menu
+      .find((/** @type {any} */ i) => i.label === 'Speaking voice')
+      .submenu.find((/** @type {any} */ i) => i.label === 'echan-calm');
+    return menu.find((/** @type {any} */ i) => i.label === 'Import').submenu.at(-1).label;
+  });
+  expect(initial).toBe('Voice sample…');
+  setSwitches(flags, { ...saved, language: 'en' });
+  const menuState = await ctx.app.evaluate(() => {
+    const g = /** @type {any} */ (globalThis);
+    g.__oldVoice.click();
+    delete g.__oldVoice;
+    const menu = g.__echanTray();
+    return {
+      enabled: menu.find((/** @type {any} */ i) => i.label === 'Voice language').enabled,
+      importLabel: menu.find((/** @type {any} */ i) => i.label === 'Import').submenu.at(-1).label,
+    };
+  });
+  expect(menuState).toEqual({ enabled: true, importLabel: 'Japanese voice sample…' });
+  expect(JSON.parse(readFileSync(path.join(ctx.home, 'config.json'), 'utf8')).tts).toMatchObject({
+    ...saved,
+    language: 'en',
+  });
+});
+
+test('tray language selection persists and the daemon displays Traditional Mandarin verbatim', async () => {
+  const savedJapanese = {
+    model: 'irodori-tts-v5',
+    voice: 'echan-calm',
+    voiceFile: 'voices/echan-calm-irodori.voice.gguf',
+  };
+  setSwitches({ voice: false, avatar: true }, { jev: false, ...savedJapanese });
+  const languages = () =>
+    ctx.app.evaluate(() =>
+      /** @type {any} */ (globalThis)
+        .__echanTray()
+        .find((/** @type {any} */ item) => item.label === 'Voice language')
+        .submenu.map((/** @type {any} */ s) => [s.label, s.checked])
+    );
+  expect(await languages()).toEqual([
+    ['日本語', true],
+    ['English', false],
+    ['中文（普通話）', false],
+  ]);
+  for (const [index, code] of [
+    [1, 'en'],
+    [2, 'zh'],
+    [0, 'ja'],
+  ]) {
+    await ctx.app.evaluate(
+      (_electron, i) =>
+        /** @type {any} */ (globalThis)
+          .__echanTray()
+          .find((/** @type {any} */ item) => item.label === 'Voice language')
+          .submenu[i].click(),
+      Number(index)
+    );
+    await expect
+      .poll(() => JSON.parse(readFileSync(path.join(ctx.home, 'config.json'), 'utf8')).tts.language)
+      .toBe(code);
+    await expect.poll(async () => (await languages())[Number(index)][1]).toBe(true);
+    await expect(ctx.page.locator('#bubble')).toHaveAttribute(
+      'lang',
+      code === 'zh' ? 'zh-TW' : String(code)
+    );
+    await expect
+      .poll(() =>
+        ctx.app.evaluate(
+          () =>
+            /** @type {any} */ (globalThis)
+              .__echanTray()
+              .find((/** @type {any} */ item) => item.label === 'Voice language').enabled
+        )
+      )
+      .toBe(true);
+    expect(JSON.parse(readFileSync(path.join(ctx.home, 'config.json'), 'utf8')).tts).toMatchObject(
+      savedJapanese
+    );
+    if (code === 'en' || code === 'zh') await expect.poll(voiceMenus).toEqual(fixedMenus[code]);
+    else {
+      await expect.poll(voiceMenus).toEqual([
+        ['Voice model', expect.arrayContaining([['irodori-tts-v5', 'radio', true, true]])],
+        ['Speaking voice', expect.arrayContaining([['echan-calm', 'radio', true, true]])],
+      ]);
+    }
+    if (code === 'zh') {
+      // Switching back must fetch a new catalog and skip invalid rows.
+      await ctx.app.evaluate(() => {
+        /** @type {any} */ (globalThis).__echanUseCatalog({
+          models: [
+            null,
+            { name: 'irodori-tts-v5', type: 'f16', files: [{ type: 'f16', fetched: true }] },
+          ],
+        });
+      });
+      await hook(stop('軟體更新已經完成了。', 'zh'));
+      await expect.poll(bubbleText).toBe('軟體更新已經完成了。');
+    }
+  }
+});
+
+test('English opt-in sends a redacted English reply to the avatar without a Japanese rewrite', async () => {
+  setSwitches({ voice: false, avatar: true }, { english: true, jev: false });
+  await hook(stop('Hey, Shino! Let me see. **API_KEY:** hiddenvalue', 'english'));
+  await expect.poll(bubbleText, { timeout: 5000 }).toContain('Hey, Shino! Let me see.');
+  expect(await bubbleText()).not.toContain('hiddenvalue');
   expect(asked).toEqual([]);
 });
 

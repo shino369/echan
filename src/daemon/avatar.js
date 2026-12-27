@@ -41,13 +41,9 @@ export function toolHook(input) {
  */
 export async function bubbleLines(reply, config, deps) {
   const clean = deps.clean === true;
-  const requests = toSpeech(
-    reply,
-    { maxChars: config.maxChars, chunkChars: config.chunkChars },
-    { clean }
-  );
+  const requests = toSpeech(reply, config, { clean });
   if (requests.length === 0) return [];
-  const style = config.style;
+  const style = config.language !== 'ja' ? null : config.style;
   if (!deps.progress && style && requests.join('').length > BUBBLE_CHARS) {
     const [first] = (deps.parts ?? spokenParts)(
       reply,

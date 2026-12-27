@@ -1,3 +1,5 @@
+import { claimGeneration, isCurrentGeneration } from '../../src/voice/proc.js';
+import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
@@ -379,6 +381,30 @@ describe('voice.js off (CLI)', () => {
     });
   }
 
+  test('a stopped Japanese preview cannot reclaim playback after the engine check', async () => {
+    const { server, port } = await fakeEngine();
+    const home = fresh(),
+      voiceDir = fresh(),
+      state = path.join(voiceDir, 'state');
+    writeFileSync(
+      path.join(home, 'config.json'),
+      JSON.stringify({ tts: { port, jev: false, style: null } })
+    );
+    server.prependOnceListener('request', () => claimGeneration(state, { token: 'stopped' }));
+    try {
+      const child = spawn(process.execPath, [VOICE, 'test', 'お帰り。'], {
+        env: { ...process.env, ECHAN_HOME: home, ECHAN_VOICE_DIR: voiceDir },
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      const [code] = await once(child, 'close');
+      expect(isCurrentGeneration(state, 'stopped')).toBe(true);
+      expect(code).toBe(0);
+    } finally {
+      server.close();
+      server.closeAllConnections();
+    }
+  });
   test('should exit 0 once the engine stops answering', async () => {
     const { server, port } = await fakeEngine();
     const done = startOff(port, 3000);
@@ -606,6 +632,21 @@ describe('startLocalTagger', () => {
 });
 
 describe('statusLines', () => {
+  test.each(['zh', 'en'])(
+    'reports the selected %s runtime and local expression rules without the Japanese tagger',
+    (lang) => {
+      const voice = loadConfig('stub', { read: () => JSON.stringify({ tts: { language: lang } }) });
+      const lines = statusLines(voice, { up: true, key: null, voiceFile: false }).join('\n');
+      expect(lines).toContain('language: ' + lang);
+      expect(lines).toContain('tagger: local');
+      expect(lines).toContain(lang === 'en' ? 'KittenTTS 2' : 'VoxCPM2');
+      expect(lines).not.toMatch(/jev|irodori|missing \(run voice.js make/i);
+      expect(
+        statusLines({ ...voice, style: null }, { up: true, key: null, voiceFile: false }).join('\n')
+      ).toContain('tagger: off');
+    }
+  );
+
   test('should say which tagger runs and whether a key was found, never the key', () => {
     const lines = statusLines(config, {
       up: true,

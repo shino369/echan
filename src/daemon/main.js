@@ -135,7 +135,7 @@ async function main() {
     const config = loadConfig(configFile, { voiceDir: VOICE_DIR });
     const harness = input.harness ?? 'claude';
     const style = config.style;
-    if (style) {
+    if (style && config.language === 'ja') {
       const scoped = {
         ...config,
         spoken: {

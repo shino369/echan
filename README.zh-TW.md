@@ -73,7 +73,7 @@ node cli/echan.js import <Cubism 模型資料夾 | path/to/model.model3.json>
 
 Cubism 套件（含貼圖與選用的動作、表情、物理、姿勢、使用者資料；參照檔案需位於模型資料夾內）會在匯入時轉換為 PSD2Live 的 P2LRT 格式，支援參數、變形器、混合形狀、繪製順序、遮罩、膠合、物理、片段、表情、姿勢、點擊區域與貼圖，並由 echan 內附的 MIT PSD2Live 執行階段（`src/tools/cubism/runtime/`）播放，因此不需要預覽器 HTML。Cubism 5 的 moc3 v6 離屏繪製群組尚未對應。若該資料夾中沒有模型專屬的 `motions.json`，系統會自動套用最小動作組（待機動作加上每個表情各一組動作提示）。
 
-你也可以透過 `node cli/echan.js voice import <audio>`（或系統匣的 **Import → Voice sample…**；Drama-3 需要逐字稿，引擎執行中時會自動轉錄）匯入自訂語音樣本，並以 `node cli/echan.js voice voice <name>` 選用。語音檔案會儲存為 `models/voices/<name>.voice.gguf`（也可用 `--out <file>` 指定），並會一併列在系統匣的 **Speaking voice** 選單中；加上 `--use` 會啟用該語音並重新載入執行中的引擎。
+你也可以透過 `node cli/echan.js voice import <audio>`（或系統匣的 **Import → Voice sample…**；Drama-3 需要逐字稿，引擎執行中時會自動轉錄）匯入自訂日語語音樣本，並以 `node cli/echan.js voice voice <name>` 選用。語音檔案會儲存為 `models/voices/<name>.voice.gguf`（也可用 `--out <file>` 指定）。選用日語時，匯入的聲音也會列在系統匣的 **Speaking voice** 選單中。加上 `--use` 會啟用該語音並重新載入執行中的引擎。
 
 <a id="voice-and-avatar"></a>
 
@@ -122,7 +122,8 @@ Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon�
 
 - **Voice**、**Speech bubble**、**Progress notes** — 切換語音、對話框，以及工作中顯示的進度通知。
 - **Summary settings…** — 開啟下方所示的摘要模型設定視窗。
-- **Model**、**Voice model**、**Speaking voice** — 切換角色模型、語音模型與聲音。聲音選單只會列出已下載的模型，以及為目前模型建立的聲音。
+- **Model** — 切換角色。**Voice language** 可將朗讀語言設為日語、英語或中文（普通話）。
+- **Voice model**、**Speaking voice** — 選單內容會隨所選語言變更。選用日語時，可選擇已下載的模型和該模型支援的聲音。選用英語或華語時，選單會顯示一般朗讀和[手動指定的耳語](docs/voice.md#voice-language)各自使用的固定模型和聲音。切換語言後，系統仍會保留日語的模型和聲音設定。
 - **Hook reactions**、**Mute**、**Follow cursor**、**Outfit**、**Size** — 調整反應與外觀；**Hide E-chan** 可隱藏視窗。
 - **Lock position**、**Always click through**、**Reset position** — 控制視窗位置與操作方式。
 - **Import** — 匯入角色模型資料夾、預覽器 HTML 或語音樣本；**Open models folder** 與 **Open data folder** 會開啟對應的資料夾。**Quit E-chan** 則結束程式。
@@ -219,4 +220,4 @@ gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
 
 ## 授權條款
 
-本程式（桌面應用程式、CLI、hook、技能、動作組、測試與文件）採用 MIT 授權條款。E-chan 模型、美術插畫、應用程式圖示（`assets/`）、README 預覽圖（`docs/preview.webp`）與示範影片不包含在內：其所有權利皆由 shino369 保留（僅供個人非商業本機使用），角色原型取材自 ZipZipPipe 的原創角色構想，並非 Google 官方角色。隨附的 Yusei Magic 字型（OFL 1.1）與匯入的 PSD2Live 執行階段（MIT）各自保留其原有授權條款。詳見 [LICENSE](LICENSE)。
+本程式（桌面應用程式、CLI、hook、技能、動作組、測試與文件）採用 MIT 授權條款。E-chan 模型、美術插畫、應用程式圖示（`assets/`）、README 預覽圖（`docs/preview.webp`）與示範影片不包含在內：其所有權利皆由 shino369 保留（僅供個人非商業本機使用），角色原型取材自 ZipZipPipe 的原創角色構想，並非 Google 官方角色。隨附的 Yusei Magic 和 LXGW WenKai TC 字型（OFL 1.1）與匯入的 PSD2Live 執行階段（MIT）各自保留其原有授權條款。詳見 [LICENSE](LICENSE)。

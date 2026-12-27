@@ -246,7 +246,23 @@ export const IRODORI_DEFAULTS = {
   }),
 };
 
+export const VOICE_LANGUAGES = { ja: '日本語', en: 'English', zh: '中文（普通話）' };
+/** @typedef {keyof typeof VOICE_LANGUAGES} VoiceLanguage */
+
+// Names shared by voice status and both native menus. Whisper routes
+// are selected by a manual cue, never by the Japanese preset controls.
+export const FIXED_VOICES = {
+  en: {
+    model: 'KittenTTS 2',
+    voice: 'Sweet Soft',
+    whisperModel: 'Drama 3',
+    whisperVoice: 'Night Train',
+  },
+  zh: { model: 'VoxCPM2', voice: 'Sugar', whisperModel: 'VoxCPM2', whisperVoice: 'Air' },
+};
+
 export const DEFAULTS = {
+  language: /** @type {VoiceLanguage} */ ('ja'),
   speech: SPEECH_DEFAULT.posix,
   /** TTS engine family: `'auto'` detects `'irodori'` from the model name, otherwise `'drama'`. */
   engine: /** @type {'auto' | 'drama' | 'irodori'} */ ('auto'),
@@ -504,6 +520,12 @@ export function loadConfig(configFile, options = {}) {
     voiceFile: defaultVoiceFile,
     ...user,
     model: rawModel,
+    language:
+      user.language === 'en' || user.language === 'zh'
+        ? user.language
+        : user.language === undefined && raw.tts?.english === true
+          ? 'en'
+          : DEFAULTS.language,
     engine,
     irodori,
     style,
@@ -512,6 +534,10 @@ export function loadConfig(configFile, options = {}) {
     spoken,
     progress,
   };
+  // Allow room for the explanation after a short English opener. This
+  // budget spans multiple takes, so the first one can still play early.
+  if (config.language === 'en' && typeof tuning.maxChars !== 'number')
+    config.progress.maxChars = 300;
   if (/** @type {unknown} */ (config.asr) === false) config.asr = null;
   if (config.jev === false && config.style && (config.style.tagger ?? 'jev') === 'jev') {
     config.style = { ...config.style, tagger: 'agent' };

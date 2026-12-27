@@ -9,14 +9,15 @@ export const REDACTED = '[REDACTED]';
 /** LLM token-count/limit field names that contain "token" but are not secrets when numeric. */
 const TOKEN_COUNT_KEY =
   /(?:^|_)(?:max|min|total|input|output|prompt|completion|cached|cache|context|thinking|reasoning)_tokens$|^tokens?_(?:count|limit|budget|used|usage)$/i;
-const NUMERIC_VALUE = /^\d+(?:[._]\d+)*$/;
+// Closing punctuation and common attached Japanese endings are outside the count.
+const NUMERIC_VALUE = /^\d+(?:[._]\d+)*(?:です|でした)?[\p{Pe}\p{Pf}.!?;:。！？]*$/u;
 
 /**
  * @param {string} name
  * @param {string} value
  * @returns {boolean}
  */
-function isNumericTokenCount(name, value) {
+export function isNumericTokenCount(name, value) {
   if (!TOKEN_COUNT_KEY.test(name)) return false;
   const unquoted = /^(["']).*\1$/s.test(value) ? value.slice(1, -1) : value;
   return NUMERIC_VALUE.test(unquoted);
@@ -28,7 +29,8 @@ function isNumericTokenCount(name, value) {
  * (`$(gh auth token)`), a `<placeholder>`, or an already redacted value.
  * Case-sensitive, so `$ecret` and `$Secret1` still count as values.
  */
-const REFERENCE_VALUE = /^(?:\$\{|\$\(|\$[A-Z_][A-Z0-9_]*\b|<[^>]*>$|\[REDACTED)/;
+const REFERENCE_VALUE =
+  /^(?:\$\{|\$\(|\$[A-Z_][A-Z0-9_]*\b|<[^>]*>$|\[REDACTED\][.!?;:，。：；！？,}\])）】]*$)/;
 // A code span can hold multiple words, so only exempt a complete reference.
 const CODE_REFERENCE = /^(?:\$\{\w+\}|\$\([\w ./-]+\)|\$[A-Z_][A-Z0-9_]*|<[^>]*>|\[REDACTED\])$/;
 
@@ -47,7 +49,23 @@ function isReference(value, code) {
 const BASE_NAME =
   /\b(?=[A-Za-z0-9_]*?(?:TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|ACCESS_KEY))[A-Za-z0-9_]+/;
 const EXTRA_NAME =
-  /\b(?=[A-Za-z0-9_-]*?(?:api-key|access-key)|(?:[A-Za-z0-9_-]+[_-])?(?:otp|pin)(?=["']?\s*[=:]))[A-Za-z0-9_-]+/;
+  /(?<![\w-])(?=[A-Za-z0-9_-]*?(?:api-key|access-key)|(?:[A-Za-z0-9_-]*[_-])?(?:otp|pin)(?=["'「」『』“”‘’]?\s*[:=：＝]))[A-Za-z0-9_-]+/;
+
+/** @param {string} text */
+function labelShape(text) {
+  return /^["'「」『』“”‘’]?([\w-]+)["'「」『』“”‘’]?\s*[:=：＝]$/.exec(text)?.[1];
+}
+
+/** Test the identifier once, without backtracking over every hyphen.
+ * @param {string} text */
+export function isSecretLabel(text) {
+  const name = labelShape(text);
+  if (!name) return false;
+  if (/api-key|access-key|(?:^|[_-])(?:otp|pin)$/i.test(name)) return true;
+  return /token|secret|password|api_key|apikey|access_key/i.test(
+    name.slice(name.lastIndexOf('-') + 1)
+  );
+}
 
 /**
  * A backtick before the value opens a code span. Inside a bare value it closes
@@ -55,17 +73,23 @@ const EXTRA_NAME =
  * @param {RegExp} name Pattern matching the assignment name.
  */
 function assignmentPattern(name) {
-  const separator = /(["']?\s*[=:]\s*)/;
-  const quoted = /"[^"]*"|'[^']*'|<[^>\n]*>/;
+  const separator = /(["'「」『』“”‘’]?\s*[:=：＝]\s*)/;
+  const quoted = /"[^"]*"|'[^']*'|「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|<[^>\n]*>/;
   // Match the entire opening run, then the same delimiter or the end of the line.
   const span = /(?<ticks>`+)(?!`)([^\r\n]*?)(?:(?<!`)\k<ticks>(?!`)|(?=[\r\n]|$))/;
   // A trailing '=' or '==' can be padding on part of a comma-containing value.
-  const nextField = `["']?(?:${BASE_NAME.source}|${EXTRA_NAME.source})["']?\\s*[:=]`;
+  const field = `["'「」『』“”‘’]?(?:${BASE_NAME.source}|${EXTRA_NAME.source})["'「」『』“”‘’]?`;
+  const nextField = `${field}\\s*[:=：＝]`;
+  // A joined value such as token=abc== remains a single value. With
+  // whitespace around the inner separator, match the nested field itself.
+  const nested = `${field}(?:\\s+[:=：＝]|[:=：＝]\\s)\\s*\\S`;
   const prose = /[\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|$/u;
-  const atom = /[^\s`、。，,]/;
+  // A native closing scope belongs to the dialogue, not the value.
+  const atom = /(?!<\/(?:soft|whisper|slow|fast|forceful|emphasis|stress)>)[^\s`、。，,]/;
   const bare = `(?:${atom.source}|,(?!${prose.source}|${nextField}))+`;
   return new RegExp(
-    `(${name.source})${separator.source}(${quoted.source}|${span.source}|${bare})`,
+    // Leave nested labels (e.g. "secret: PIN = ...") for their own value rule.
+    `(${name.source})${separator.source}(?!${nested})(${quoted.source}|${span.source}|${bare})`,
     'giu'
   );
 }
@@ -97,7 +121,7 @@ const SECRET_RULES = [
   },
   {
     hint: /basic/i,
-    pattern: /\b(Authorization\s*:\s*Basic\s+)[A-Za-z0-9+/=]+/gi,
+    pattern: /\b(Authorization\s*[:：]\s*Basic\s+)[A-Za-z0-9+/=]+/gi,
     replace: (_match, prefix) => `${prefix}${REDACTED}`,
   },
   {

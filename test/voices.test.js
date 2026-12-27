@@ -1,6 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fetchedModels, readCatalog, voiceChoices, voiceCodec } from '../src/main/voices.js';
 import { fresh } from './support.js';
 
@@ -47,6 +47,18 @@ describe('fetchedModels', () => {
     expect(names.has('irodori-tts')).toBe(false);
   });
 
+  it('skips malformed model and file entries without losing valid Japanese choices', () => {
+    const models = [
+      null,
+      {},
+      { name: 'bad', files: {} },
+      { name: 'bad', files: [null, { type: 'f16', fetched: 'false' }] },
+      ...catalog.models,
+    ];
+    expect(fetchedModels({ models })).toEqual(fetchedModels(catalog));
+    expect(fetchedModels({ models: [null] }).size).toBe(0);
+  });
+
   it('is empty without a catalog', () => {
     expect(fetchedModels(null).size).toBe(0);
     expect(fetchedModels({ models: 'odd' }).size).toBe(0);
@@ -61,6 +73,27 @@ describe('voiceChoices', () => {
     irodori: { steps: 40 },
     voice: 'echan-calm',
   };
+
+  it.each([
+    ['en', ['KittenTTS 2', 'Drama 3'], ['Sweet Soft', 'Night Train']],
+    ['zh', ['VoxCPM2'], ['Sugar', 'Air']],
+  ])(
+    'uses fixed %s speech and whisper choices even with Japanese models installed',
+    (language, models, voices) => {
+      const scan = vi.fn(() => ['anan.voice.gguf']);
+      const choices = voiceChoices({
+        config: { ...config, language: /** @type {'en'|'zh'} */ (language) },
+        catalog,
+        voiceDir: '/v',
+        exists: () => true,
+        voiceFiles: scan,
+        userVoiceFiles: scan,
+      });
+      expect(choices.models.map((m) => m.name)).toEqual(models);
+      expect(choices.voices.map((v) => v.name)).toEqual(voices);
+      expect(scan).not.toHaveBeenCalled();
+    }
+  );
 
   it('lists installed model presets and voices with a file for the engine', () => {
     const exists = (/** @type {string} */ f) =>

@@ -69,3 +69,11 @@ Yusei Magic font
 src/renderer/fonts/YuseiMagic-Regular.ttf is Yusei Magic by The Yusei Magic
 Project Authors, used for the dialogue box under the SIL Open Font License 1.1
 (src/renderer/fonts/OFL.txt). The MIT License above does not cover it.
+
+LXGW WenKai TC font
+src/renderer/fonts/LXGWWenKaiTC-Medium.woff2 is the full Medium face from
+https://github.com/lxgw/LxgwWenKaiTC/releases/tag/v1.530, compressed with
+FontTools WOFF2 (--no-glyf-transform) for the Mandarin dialogue box.
+Copyright 2022-2026 The LXGW WenKai Project Authors.
+It is distributed under the SIL Open Font License 1.1
+(src/renderer/fonts/LXGWWenKaiTC-OFL.txt), outside the MIT License above.

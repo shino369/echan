@@ -1,3 +1,4 @@
+import * as workers from '../../src/voice/english.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +19,59 @@ import { request } from '../../src/shared/client.js';
 import { fresh } from '../support.js';
 
 const config = loadConfig(path.join(fresh(), 'config.json'));
+
+it('English preview uses the daemon worker, respects voice and cannot unlock manual speech', async () => {
+  const flags = { voice: true, avatar: false, control: false };
+  /** @type {typeof config} */ const voice = { ...config, language: 'en' };
+  const { daemon, spoken } = setup({ loadSwitches: () => flags, loadVoiceConfig: () => voice });
+  try {
+    const text = 'Hey Shino!';
+    expect(await daemon.say({ text })).toMatchObject({ ok: false });
+    expect(await daemon.say({ text: '123' }, true)).toMatchObject({ ok: false });
+    expect(await daemon.say({ text, cue: 'wink' }, true)).toMatchObject({ ok: false });
+    const result = await daemon.say({ text }, true);
+    expect(result.ok).toBe(true);
+    if (result.ok) await result.done;
+    expect(spoken).toHaveLength(1);
+    flags.voice = false;
+    expect(await daemon.say({ text }, true)).toMatchObject({ ok: false });
+    flags.voice = true;
+    voice.language = 'ja';
+    expect(await daemon.say({ text }, true)).toMatchObject({ ok: false });
+  } finally {
+    daemon.close();
+  }
+});
+
+it('keeps native manual lines on the Japanese route even if they contain Latin words', async () => {
+  for (const [model, text] of [
+    ['irodori-tts-v5-pdd2', '[soft inhale]OK!'],
+    ['drama-3-ja', '[吐息]OK!'],
+    ['irodori-tts-v5-pdd2', '[囁き][soft inhale]3、2、1、OK！'],
+  ]) {
+    const voice = loadConfig('stub', {
+      read: () => JSON.stringify({ tts: { model, language: 'ja', english: true } }),
+    });
+    const speak = vi.fn(async () => {});
+    const { daemon } = setup({
+      loadSwitches: () => ({ voice: true, avatar: false, control: true }),
+      loadVoiceConfig: () => voice,
+      speak,
+    });
+    try {
+      const result = await daemon.say({ text });
+      expect(result.ok).toBe(true);
+      if (result.ok) await result.done;
+      expect(speak).toHaveBeenCalledWith(
+        expect.objectContaining({ requests: [expect.stringContaining('OK')] }),
+        expect.objectContaining({ language: 'ja' }),
+        expect.anything()
+      );
+    } finally {
+      daemon.close();
+    }
+  }
+});
 
 /** @param {string} reply @param {string} [session] */
 const stop = (reply, session = 's') => ({
@@ -871,6 +925,41 @@ describe('createDaemon', () => {
     expect(sinks[1].finish).toHaveBeenCalledOnce();
   });
 
+  it.each(['stop', 'progress'])(
+    'drops pending %s on a language switch while the engine is starting',
+    async (kind) => {
+      const ready = Promise.withResolvers();
+      const entered = Promise.withResolvers();
+      const voice = {
+        ...config,
+        language: /** @type {'ja'|'zh'} */ (kind === 'progress' ? 'ja' : 'zh'),
+        progress: { ...config.progress, enabled: true },
+      };
+      let started = false;
+      const { daemon, spoken } = setup({
+        loadVoiceConfig: () => voice,
+        engineUp: async () => started,
+        startEngine: async () => {
+          entered.resolve(undefined);
+          await ready.promise;
+          started = true;
+          return true;
+        },
+      });
+      open.push(daemon);
+      const event = kind === 'stop' ? stop('測試完成。') : codexProgress('switch', '測試完成。');
+      daemon.event(event);
+      await entered.promise;
+      daemon.event(stop('先前的訊息。'));
+      daemon.stop();
+      ready.resolve(undefined);
+      await flush(daemon);
+      expect(spoken).toEqual([]);
+      daemon.event(event);
+      await flush(daemon);
+      expect(spoken).toEqual(['測試完成。']);
+    }
+  );
   it('stops speaking on request and reports its status', async () => {
     /** @type {() => void} */
     let release = () => {};
@@ -887,6 +976,163 @@ describe('createDaemon', () => {
     release();
   });
 
+  it('keeps Codex pre and post snapshots in order while the same transcript advances', async () => {
+    const { daemon, spoken } = setup({
+      loadVoiceConfig: () => ({
+        ...config,
+        language: 'en',
+        progress: { ...config.progress, enabled: true, cooldownMs: 0, skipWhilePlaying: false },
+      }),
+    });
+    open.push(daemon);
+    const event = codexProgress('advancing', 'Checking the weather.');
+    const pre = { ...event, event: 'pre_tool' };
+    daemon.event(pre);
+    daemon.event(event);
+    const next = JSON.parse(fs.readFileSync(event.payload.transcript_path, 'utf8'));
+    next.payload.item.id = 'msg-2';
+    next.payload.item.content[0].text = 'Checking the forecast.';
+    fs.appendFileSync(event.payload.transcript_path, JSON.stringify(next) + '\n');
+    daemon.event(pre);
+    daemon.event(event);
+    await flush(daemon);
+    expect(spoken).toEqual(['Checking the weather.', 'Checking the forecast.']);
+  });
+  it('skips pre-tool progress if the voice config is temporarily unreadable', async () => {
+    let broken = true;
+    const { daemon, spoken } = setup({
+      loadVoiceConfig: () => {
+        if (broken) throw Error('bad model');
+        return {
+          ...config,
+          language: 'en',
+          progress: { ...config.progress, enabled: true, cooldownMs: 0 },
+        };
+      },
+    });
+    open.push(daemon);
+    const event = codexProgress('recovery', 'Checking the forecast.');
+    expect(daemon.event({ ...event, event: 'pre_tool' })).toEqual({ ok: true });
+    await flush(daemon);
+    expect(spoken).toEqual([]);
+    broken = false;
+    daemon.event(event);
+    await flush(daemon);
+    expect(spoken).toEqual(['Checking the forecast.']);
+  });
+  it('starts Mandarin progress before the tool, skipping speech.cpp and preserving Traditional text', async () => {
+    const engineUp = vi.fn(async () => false);
+    const { daemon, spoken } = setup({
+      engineUp,
+      loadVoiceConfig: () => ({
+        ...config,
+        language: 'zh',
+        progress: { ...config.progress, enabled: true, cooldownMs: 0 },
+      }),
+      loadSwitches: () => ({ voice: true, avatar: true, progress: true }),
+    });
+    open.push(daemon);
+    const event = codexProgress('mandarin', '正在檢查軟體更新。');
+    daemon.event({ ...event, event: 'pre_tool' });
+    await flush(daemon);
+    expect(spoken).toEqual(['正在檢查軟體更新。']);
+    daemon.event(event);
+    await flush(daemon);
+    expect(spoken).toHaveLength(1);
+    expect(engineUp).not.toHaveBeenCalled();
+  });
+  it.each(['en', 'zh'])(
+    'keeps a redacted bubble if the %s voice cannot start',
+    async (language) => {
+      const { daemon, deps } = setup({
+        loadVoiceConfig: () => ({ ...config, language: /** @type {'en'|'zh'} */ (language) }),
+        loadSwitches: () => ({ voice: true, avatar: true, bubble: true }),
+        speak: async () => false,
+      });
+      open.push(daemon);
+      daemon.event(stop('Update completed. **API_KEY：** testvalue'));
+      await flush(daemon);
+      expect(deps.app.send).toHaveBeenCalledWith(
+        expect.objectContaining({ text: expect.stringContaining('Update completed.') })
+      );
+      expect(JSON.stringify(deps.app.send.mock.calls)).not.toContain('testvalue');
+    }
+  );
+  it('only warms the selected voice while automatic speech is on and idle', async () => {
+    const warm = vi.spyOn(workers, 'warmVoice').mockResolvedValue(undefined);
+    const flags = { voice: false, avatar: true, control: false };
+    const { daemon, spoken, deps } = setup({
+      loadSwitches: () => flags,
+      loadVoiceConfig: () => ({ ...config, language: 'en' }),
+    });
+    open.push(daemon);
+    const signal = { event: 'warmup', payload: {} };
+    try {
+      daemon.event(signal);
+      flags.voice = true;
+      flags.control = true;
+      daemon.event(signal);
+      expect(warm).not.toHaveBeenCalled();
+      flags.control = false;
+      expect(daemon.event(signal)).toEqual({ ok: true });
+      expect(warm).toHaveBeenCalledWith(expect.objectContaining({ language: 'en' }));
+      warm.mockRejectedValue(new Error('bad model'));
+      expect(daemon.event(signal)).toEqual({ ok: true });
+      await flush(daemon);
+      expect(spoken).toEqual([]);
+      expect(deps.app.send).not.toHaveBeenCalled();
+    } finally {
+      warm.mockRestore();
+    }
+  });
+  it('starts English Codex progress before the tool, deduplicates after, and needs no speech.cpp probe', async () => {
+    const engineUp = vi.fn(async () => false);
+    const { daemon, spoken, deps } = setup({
+      engineUp,
+      loadVoiceConfig: () => ({
+        ...config,
+        language: 'en',
+        progress: { ...config.progress, enabled: true, cooldownMs: 0 },
+      }),
+      loadSwitches: () => ({ voice: true, avatar: true, progress: true }),
+    });
+    open.push(daemon);
+    const event = codexProgress('start', 'Checking the forecast. **password:** testvalue');
+    daemon.event({ ...event, event: 'pre_tool' });
+    await flush(daemon);
+    expect(spoken).toHaveLength(1);
+    expect(spoken[0]).toContain('Checking the forecast.');
+    expect(spoken[0]).not.toContain('testvalue');
+    expect(deps.speak.mock.calls[0][0].progress).toBe(true);
+    daemon.event(event);
+    await flush(daemon);
+    expect(spoken).toHaveLength(1);
+    expect(engineUp).not.toHaveBeenCalled();
+    expect(deps.log).toHaveBeenCalledWith('codex pre_tool: speaking');
+  });
+  it('keeps English progress opt-in and falls back to post-tool for late commentary', async () => {
+    const flags = { voice: true, avatar: false, progress: false };
+    const { daemon, spoken } = setup({
+      loadVoiceConfig: () => ({ ...config, language: 'en' }),
+      loadSwitches: () => flags,
+    });
+    open.push(daemon);
+    const event = codexProgress('late', 'The tests are running.');
+    daemon.event({ ...event, event: 'pre_tool' });
+    await flush(daemon);
+    expect(spoken).toEqual([]);
+    flags.progress = true;
+    daemon.event({
+      ...event,
+      event: 'pre_tool',
+      payload: { ...event.payload, turn_id: 'different' },
+    });
+    await flush(daemon);
+    expect(spoken).toEqual([]);
+    daemon.event(event);
+    await flush(daemon);
+    expect(spoken).toEqual(['The tests are running.']);
+  });
   it('captures Codex commentary before a queued turn finishes', async () => {
     const { daemon, spoken } = setup({
       loadVoiceConfig: () => ({ ...config, progress: { ...config.progress, enabled: true } }),
@@ -1070,6 +1316,64 @@ describe('createDaemon', () => {
     expect(answer.ok && (await answer.done)).toEqual({ spoken: true });
     expect(makeSink).toHaveBeenCalledWith(config, true);
   });
+
+  it.each(['stop', 'close'])(
+    'unblocks a pending preview on %s without waiting for engine startup',
+    async (action) => {
+      const ready = Promise.withResolvers();
+      const entered = Promise.withResolvers();
+      let asr = config.asr;
+      const { daemon, spoken } = setup({
+        loadVoiceConfig: () => ({ ...config, language: 'zh', asr }),
+        engineUp: async () => false,
+        startEngine: async () => {
+          entered.resolve(undefined);
+          await ready.promise;
+          return false;
+        },
+      });
+      open.push(daemon);
+      const pending = daemon.say({ text: '先前的測試。' }, true);
+      await entered.promise;
+      try {
+        if (action === 'stop') daemon.stop();
+        else daemon.close();
+        const cancelled = vi.fn();
+        pending.then(cancelled);
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(cancelled).toHaveBeenCalledWith({ ok: false, error: 'say cancelled' });
+        if (action === 'stop') {
+          asr = null;
+          const next = await daemon.say({ text: '新的測試。' }, true);
+          expect(next.ok && (await next.done)).toEqual({ spoken: true });
+          expect(spoken).toEqual(['新的測試。']);
+        }
+      } finally {
+        ready.resolve(undefined);
+        await pending;
+      }
+    }
+  );
+
+  it.each(['en', 'zh'])(
+    'skips the Japanese engine for %s manual speech without ASR',
+    async (language) => {
+      const engineUp = vi.fn(async () => false);
+      const { daemon } = setup({
+        loadSwitches: manual,
+        engineUp,
+        loadVoiceConfig: () => ({
+          ...config,
+          language: /** @type {'en'|'zh'} */ (language),
+          asr: null,
+        }),
+      });
+      open.push(daemon);
+      const reply = await daemon.say({ text: 'Ready.' });
+      expect(reply.ok && (await reply.done)).toEqual({ spoken: true });
+      expect(engineUp).not.toHaveBeenCalled();
+    }
+  );
 
   it.each(['stop', 'close', 'control', 'voice'])(
     'cancels pending say on %s during startup',

@@ -25,6 +25,14 @@ body {
   font-display: swap;
 }
 
+/* LXGW WenKai TC Medium (SIL OFL 1.1, fonts/LXGWWenKaiTC-OFL.txt). */
+@font-face {
+  font-family: 'LXGW WenKai TC';
+  src: url('fonts/LXGWWenKaiTC-Medium.woff2') format('woff2');
+  font-weight: 500;
+  font-display: swap;
+}
+
 /* Just above her ahoge, never over her (a gap for nods). It grows up and to the left by default;
    the renderer moves it horizontally and shrinks its text to stay on screen, keeping its tail
    pointed down at the middle of her head (about x = 60 % of the window). */
@@ -54,6 +62,13 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
   z-index: 1;
+}
+
+#bubble:lang(zh) {
+  font-family:
+    'LXGW WenKai TC', 'PingFang TC', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Yusei Magic',
+    system-ui, sans-serif;
+  font-weight: 500;
 }
 
 /* A small heart on the bottom-left corner (the top has no room for it in a full box). */

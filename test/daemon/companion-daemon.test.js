@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createDaemon } from '../../src/daemon/daemon.js';
@@ -161,6 +162,64 @@ describe('companion daemon routing (1d)', () => {
   /** @type {ReturnType<typeof createDaemon>[]} */
   const open = [];
   afterEach(() => open.splice(0).forEach((d) => d.close()));
+
+  test.each([
+    ['en', 'Checking the latest response.'],
+    ['zh', '正在檢查軟體更新。'],
+  ])(
+    'keeps early %s commentary private to the selected phone without a second post-tool reading',
+    async (language, text) => {
+      const engineUp = vi.fn(async () => false);
+      const { daemon, states, remoteOps, makeSink } = setupCompanion(
+        { selectedSession: 'codex:b' },
+        {
+          engineUp,
+          loadVoiceConfig: () => ({
+            ...voiceConfig,
+            language,
+            progress: { ...voiceConfig.progress, enabled: true, cooldownMs: 0 },
+          }),
+          loadSwitches: () => ({ voice: true, avatar: false, progress: true }),
+        }
+      );
+      open.push(daemon);
+      const transcript_path = path.join(fresh(), 'rollout.jsonl');
+      const turn_id = 'turn-mobile';
+      fs.writeFileSync(
+        transcript_path,
+        JSON.stringify({
+          type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            turn_id,
+            item: {
+              type: 'AgentMessage',
+              phase: 'commentary',
+              id: 'one',
+              content: [{ type: 'Text', text }],
+            },
+          },
+        }) + '\n'
+      );
+      const payload = { session_id: 'b', turn_id, transcript_path };
+      daemon.event({
+        harness: 'codex',
+        event: 'pre_tool',
+        payload: { ...payload, session_id: 'unshared' },
+      });
+      daemon.event({ harness: 'codex', event: 'pre_tool', payload });
+      await flush(daemon);
+      expect(states.map((s) => s.sessionKey)).toEqual(['codex:b']);
+      expect(remoteOps.filter(([op]) => op === 'line').map(([, line]) => line.text)).toEqual([
+        text,
+      ]);
+      daemon.event({ harness: 'codex', event: 'post_tool', payload });
+      await flush(daemon);
+      expect(remoteOps.filter(([op]) => op === 'begin')).toHaveLength(1);
+      expect(engineUp).not.toHaveBeenCalled();
+      expect(makeSink).not.toHaveBeenCalled();
+    }
+  );
 
   test('T02: keeps session A uninterrupted when unselected session B sends approval or stop, and drops id-less events', async () => {
     /** @type {() => void} */

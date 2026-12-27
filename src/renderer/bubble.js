@@ -155,19 +155,34 @@ export function createBubble(el) {
     spoken = false;
   }
 
+  // Font loading can finish after typing starts, the line changes, or the bubble closes.
+  function reflow() {
+    if (!enabled || el.hidden || chars.length === 0) return;
+    layout(chars.join(''));
+    el.textContent = chars.slice(0, shown).join('');
+    position();
+  }
+
   return {
     /** @param {boolean} on */
     setEnabled(on) {
       enabled = on;
       if (!on) hide();
     },
-    /** Updates the on-screen part of the window so a visible line moves with the window. @param {Area | null} area */
+    /** @param {(Area & { language?: import('../voice/config.js').VoiceLanguage }) | null} area */
     setArea(area) {
       visible = area;
-      if (!enabled || el.hidden || chars.length === 0) return;
-      layout(chars.join(''));
-      el.textContent = chars.slice(0, shown).join('');
-      position();
+      const lang = area?.language === 'zh' ? 'zh-TW' : area?.language;
+      if (lang && lang !== el.lang) {
+        // The first switch back from Mandarin can load Yusei for the first time.
+        // Remeasure in both directions without holding up typing or playback.
+        if (lang === 'zh-TW' || el.lang === 'zh-TW') {
+          const font = lang === 'zh-TW' ? '500 16px "LXGW WenKai TC"' : '16px "Yusei Magic"';
+          void document.fonts.load(font).then(reflow, reflow);
+        }
+        el.lang = lang;
+      }
+      reflow();
     },
     /**
      * Types [text] out (at most 60 ms a character, done within a third of [seconds] and 1.5 s),

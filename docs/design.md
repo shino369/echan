@@ -167,7 +167,9 @@ daemon reads (`raw` slimmed), plus the harness and event the installer put on it
   to voice alone. When available, the avatar receives the `approval` cue (`surprised`). If voice
   is off, the engine is starting, or synthesis ends without audio, the enabled dialogue box shows
   the full line. The daemon shares one engine startup and never replays a displayed notice.
-- The `prompt` event never reaches the daemon. While the avatar is on, the hook answers it with a
+- For automatic English and Mandarin speech, the prompt hook sends the daemon a
+  `warmup` event with an empty payload. Prompt text and session metadata stay out of it.
+  While the avatar is on, the hook also answers the prompt with a
   one-line reminder of the voice and control switches, the `asmr` skill, how to start and end
   a scripted reading, and her cue names, state options and commands. The motion set supplies only
   plain one-word names, each list capped, since a downloaded model's `motions.json` must not be

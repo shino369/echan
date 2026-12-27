@@ -69,7 +69,7 @@ import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
 import { openSummarySettings } from './summary-window.js';
 import { readCatalog, voiceChoices } from './voices.js';
-import { loadConfig } from '../voice/config.js';
+import { loadConfig, VOICE_LANGUAGES } from '../voice/config.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SRC_DIR = path.join(HERE, '..');
@@ -254,16 +254,18 @@ async function answer(kind, payload) {
 /** Only the avatar window may talk to main. @param {Electron.IpcMainEvent | Electron.IpcMainInvokeEvent} event */
 const fromAvatar = (event) => win !== null && event.sender === win.webContents;
 
-/** The last visible window area sent to the renderer, so moves only send it when it changes. */
+/** @type {import('../voice/config.js').VoiceLanguage} */
+let bubbleLanguage = 'ja';
+/** The last bubble layout sent to the renderer. Moving on the same screen rarely changes it. */
 let sentBubbleArea = '';
 function sendBubbleArea() {
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
   const bounds = win.getBounds();
   const area = visibleArea(bounds, screen.getDisplayMatching(bounds).workArea);
-  const key = `${area.x},${area.y},${area.width},${area.height}`;
+  const key = `${area.x},${area.y},${area.width},${area.height},${bubbleLanguage}`;
   if (key === sentBubbleArea) return;
   sentBubbleArea = key;
-  win.webContents.send('bubble:area', area);
+  win.webContents.send('bubble:area', { ...area, language: bubbleLanguage });
 }
 
 ipcMain.on('avatar:reply', (event, msg) => {
@@ -528,6 +530,15 @@ function menuTemplate() {
     },
     { label: 'Summary settings…', click: () => openSummarySettings(HIDDEN) },
     ...modelSubmenu(),
+    ...voiceSubmenu(
+      'Voice language',
+      'language',
+      Object.entries(VOICE_LANGUAGES).map(([name, label]) => ({
+        name,
+        label,
+        active: name === voices.language,
+      }))
+    ),
     ...voiceSubmenu('Voice model', 'model', voices.models),
     ...voiceSubmenu('Speaking voice', 'voice', voices.voices),
     ...companionMenuItems({
@@ -619,7 +630,10 @@ function menuTemplate() {
       submenu: [
         { label: 'Avatar model folder…', click: () => startImportPicker('model-folder') },
         { label: 'Avatar viewer HTML…', click: () => startImportPicker('viewer-html') },
-        { label: 'Voice sample…', click: () => startImportPicker('voice') },
+        {
+          label: voices.language === 'ja' ? 'Voice sample…' : 'Japanese voice sample…',
+          click: () => startImportPicker('voice'),
+        },
       ],
     },
     {
@@ -648,11 +662,12 @@ function menuTemplate() {
   ];
 }
 
-/** @type {ReturnType<typeof voiceChoices>} */
-let voiceMenu = { models: [], voices: [] };
+/** @type {ReturnType<typeof voiceChoices> & {language: import('../voice/config.js').VoiceLanguage}} */
+let voiceMenu = { language: 'ja', models: [], voices: [] };
 /** Last `speech models --json` catalog; voice files are re-read on every menu build. */
 /** @type {unknown} */
 let voiceCatalog = null;
+let queryVoiceCatalog = readCatalog;
 let voiceBusy = false;
 let modelBusy = false;
 let activeAudio = 0;
@@ -953,37 +968,49 @@ async function switchModelFromMenu(name) {
   }
 }
 
+// A tray popup also rereads the config if the file watcher missed a CLI change.
+function readMenuConfig() {
+  const config = loadConfig(settingsPath(), { voiceDir: VOICE_DIR });
+  if (bubbleLanguage !== config.language) {
+    bubbleLanguage = config.language;
+    sendBubbleArea();
+  }
+  return config;
+}
+
 /**
  * Voice choices for the menu from the current config, cached model catalog, and the voice folders
  * as they are now (so a voice copied into models/voices shows without a restart).
  */
 function currentVoices() {
   try {
-    const config = loadConfig(settingsPath(), { voiceDir: VOICE_DIR });
-    return voiceChoices({
-      config,
-      catalog: voiceCatalog,
-      voiceDir: VOICE_DIR,
-      exists: existsSync,
-      userVoicesDir: userVoicesDir(),
-    });
+    const previous = bubbleLanguage;
+    const config = readMenuConfig();
+    // If a menu read caught a missed external switch, the language has
+    // already changed in readMenuConfig, so rebuilding cannot loop.
+    if (previous !== 'ja' && config.language === 'ja' && voiceCatalog === null)
+      void refreshVoices();
+    voiceMenu = {
+      language: config.language,
+      ...voiceChoices({
+        config,
+        catalog: voiceCatalog,
+        voiceDir: VOICE_DIR,
+        exists: existsSync,
+        userVoicesDir: userVoicesDir(),
+      }),
+    };
   } catch {
-    return voiceMenu;
+    // Keep the last complete selection if the config cannot be read.
   }
+  return voiceMenu;
 }
 
 /** Rereads the voice config and which models are on this machine, then rebuilds the menu. */
 async function refreshVoices() {
   try {
-    const config = loadConfig(settingsPath(), { voiceDir: VOICE_DIR });
-    voiceCatalog = await readCatalog(config.speech);
-    voiceMenu = voiceChoices({
-      config,
-      catalog: voiceCatalog,
-      voiceDir: VOICE_DIR,
-      exists: existsSync,
-      userVoicesDir: userVoicesDir(),
-    });
+    const config = readMenuConfig();
+    if (config.language === 'ja') voiceCatalog = await queryVoiceCatalog(config.speech);
   } catch (error) {
     console.error('voice menu:', /** @type {Error} */ (error).message);
   }
@@ -991,9 +1018,9 @@ async function refreshVoices() {
 }
 
 /**
- * A radio submenu that switches with `echan voice <command> <name>`; none when nothing to pick.
- * @param {string} label @param {'model' | 'voice'} command
- * @param {{ name: string, active: boolean }[]} choices
+ * Japanese presets and languages use radio buttons. Fixed routes are informational.
+ * @param {string} label @param {'model' | 'voice'|'language'} command
+ * @param {{ name: string, active: boolean, label?:string, readOnly?:boolean, summary?:string }[]} choices
  * @returns {Electron.MenuItemConstructorOptions[]}
  */
 function voiceSubmenu(label, command, choices) {
@@ -1002,12 +1029,22 @@ function voiceSubmenu(label, command, choices) {
     {
       label,
       enabled: !voiceBusy && !importBusy,
-      submenu: choices.map((c) => ({
-        label: c.name,
-        type: 'radio',
-        checked: c.active,
-        click: () => c.active || runVoice([command, c.name]),
-      })),
+      submenu: choices.map((c) =>
+        c.readOnly
+          ? { label: c.name + ' (' + c.summary + ')', enabled: false }
+          : {
+              label: c.label ?? c.name,
+              type: 'radio',
+              checked: c.active,
+              click: () => {
+                // A CLI switch can leave an old native popup open.
+                const language = currentVoices().language;
+                if (command === 'language' ? language === c.name : language !== 'ja' || c.active)
+                  return;
+                runVoice([command, c.name]);
+              },
+            }
+      ),
     },
   ];
 }
@@ -1114,6 +1151,11 @@ function buildMenu() {
 if (E2E) {
   Object.assign(globalThis, {
     __echanTray: menuTemplate,
+    // Test the next catalog refresh independently of installed models.
+    __echanUseCatalog: (/** @type {unknown} */ catalog) => {
+      voiceCatalog = null;
+      queryVoiceCatalog = async () => catalog;
+    },
     __echanTrayBuilds: () => trayBuilds,
     __echanTrayIcon: () => ({
       empty: trayIcon.isEmpty(),

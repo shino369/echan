@@ -1,8 +1,23 @@
-import { existsSync, mkdtempSync, realpathSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _electron as electron } from '@playwright/test';
 import { daemonSocketPath, modelDir, readAuthToken, socketPath } from '../src/shared/paths.js';
+
+import { VOICE_PRESETS } from '../src/voice/config.js';
+
+// ECHAN_HOME isolates preferences, but the engine lock and playback
+// generation live under ECHAN_VOICE_DIR. Keep menu commands off the real state.
+export function menuVoiceEnv(home = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-menu-')))) {
+  const dir = path.join(home, 'voice');
+  mkdirSync(path.join(dir, 'voices'), { recursive: true });
+  for (const preset of Object.values(VOICE_PRESETS)) {
+    for (const file of [preset.drama, preset.irodori]) {
+      copyFileSync(path.resolve('src/voice', file), path.join(dir, file));
+    }
+  }
+  return { ECHAN_HOME: home, ECHAN_VOICE_DIR: dir };
+}
 
 /** The imported model the e2e suite runs against (the user's rig is not in the repository). */
 export const MODEL =

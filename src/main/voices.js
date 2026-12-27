@@ -1,17 +1,16 @@
-// The tray's Voice model and Voice submenus: model presets whose weights are already on this
-// machine (so a click never starts a large download) and voices with a file for the current
-// engine's codec.
+// The tray and avatar show fixed speech and whisper routes for English
+// and Mandarin. Japanese offers installed models and codec-compatible voices.
 import { execFile } from 'node:child_process';
 import { closeSync, openSync, readdirSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { normPath } from '../shared/paths.js';
-import { MODEL_PRESETS, OWN_VOICE_NAME, VOICE_PRESETS } from '../voice/config.js';
+import { FIXED_VOICES, MODEL_PRESETS, OWN_VOICE_NAME, VOICE_PRESETS } from '../voice/config.js';
 
 /**
- * @typedef {{ name: string, summary: string, active: boolean }} Choice
- * @typedef {{ model: string, engine: string, voice?: string, voiceFile?: string,
+ * @typedef {{ name: string, summary: string, active: boolean, readOnly?: boolean }} Choice
+ * @typedef {{ language?: import('../voice/config.js').VoiceLanguage, model: string, engine: string, voice?: string, voiceFile?: string,
  *   irodori?: { steps?: number | null } }}
  *   ActiveConfig
  */
@@ -50,8 +49,9 @@ export function fetchedModels(catalog) {
   const models = /** @type {{ models?: unknown }} */ (catalog ?? {}).models;
   if (!Array.isArray(models)) return names;
   for (const m of models) {
-    for (const f of m.files ?? []) {
-      if (!f.fetched) continue;
+    if (typeof m?.name !== 'string' || !Array.isArray(m.files)) continue;
+    for (const f of m.files) {
+      if (f?.fetched !== true || typeof f.type !== 'string') continue;
       names.add(`${m.name}:${f.type}`);
       if (f.type === m.type) names.add(m.name);
     }
@@ -109,6 +109,16 @@ const listVoiceFiles = (dir) => {
   }
 };
 
+/** @param {string} normal @param {string} whisper @returns {Choice[]} */
+function fixedChoices(normal, whisper) {
+  if (normal === whisper)
+    return [{ name: normal, summary: 'speech and whisper', active: true, readOnly: true }];
+  return [
+    { name: normal, summary: 'speech', active: true, readOnly: true },
+    { name: whisper, summary: 'whisper', active: false, readOnly: true },
+  ];
+}
+
 /**
  * @param {{ config: ActiveConfig, catalog: unknown, voiceDir: string,
  *   exists: (file: string) => boolean, voiceFiles?: () => string[],
@@ -126,6 +136,10 @@ export function voiceChoices({
   userVoiceFiles = () => (userVoicesDir ? listVoiceFiles(userVoicesDir) : []),
   codecOf = voiceCodec,
 }) {
+  if (config.language === 'en' || config.language === 'zh') {
+    const { model, voice, whisperModel, whisperVoice } = FIXED_VOICES[config.language];
+    return { models: fixedChoices(model, whisperModel), voices: fixedChoices(voice, whisperVoice) };
+  }
   const fetched = fetchedModels(catalog);
   const steps = config.irodori?.steps ?? null;
   let activeFound = false;

@@ -22,6 +22,7 @@ import { normPath, settingsPath, statePath, userVoicesDir } from '../shared/path
 import {
   CODEC_DECODERS,
   DEFAULTS,
+  FIXED_VOICES,
   MODEL_PRESETS,
   OWN_VOICE_NAME,
   VOICE_PRESETS,
@@ -34,6 +35,8 @@ import {
 import { claimGeneration, stopRecorded } from './proc.js';
 import { toSpeech } from './speech.js';
 import { readJevKey, resolveTagger } from './tag.js';
+import { voxCommand } from './vox.js';
+import { kittenPaths, workerCommand } from './english.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // ECHAN_VOICE_DIR points at another voice folder (its config.json, voices, and pid records), the
@@ -318,6 +321,17 @@ export async function stopEngineAndWait(config, stateDir, deps = {}) {
  * @returns {string[]}
  */
 export function statusLines(config, facts) {
+  if (config.language === 'en' || config.language === 'zh') {
+    const english = config.language === 'en';
+    return [
+      'language: ' + config.language,
+      english ? ENGLISH_ON : MANDARIN_ON,
+      'tagger: ' + (config.style ? 'local (automatic expression)' : 'off (style is null)'),
+      'speech.cpp: ' + (facts.up ? 'up' : 'down') + ' (port ' + config.port + ')',
+      'ASR: ' +
+        (config.verifyTakes && config.asr ? config.asr + ' (final and manual speech)' : 'off'),
+    ];
+  }
   let tagger = 'off (style is null)';
   if (config.style) {
     const used = resolveTagger(config.style, facts.key);
@@ -356,11 +370,14 @@ export function statusLines(config, facts) {
   ];
 }
 
+const { en, zh } = FIXED_VOICES;
+const ENGLISH_ON = `English: on (${en.model}, ${en.voice} ref34, seed 13; [whisper] uses ${en.whisperModel})`;
+const MANDARIN_ON = `Mandarin: on (${zh.model}, ${zh.voice}; [whisper] uses ${zh.whisperVoice})`;
 export const CANDIDATES = 6;
 
 /** `echan voice help`; docs/cli.md is generated from it (pnpm docs:cli). */
 export const VOICE_USAGE =
-  'usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]';
+  'usage: echan voice on [--model M] [--device D] [--steps N] [--codec-decoder D] | off | status | stop | model [M] [--device D] [--steps N] [--codec-decoder D] | voice [name] | language [ja|en|zh] | english [on|off] | asr [qwen|cohere|off] | test [--harness H] "<text>" | make [--pick N] | import <audio> [options] | install [--version X.Y.Z] [--no-modify-path]';
 
 /**
  * 16-bit mono PCM as a WAVE file.
@@ -1402,12 +1419,13 @@ async function changeModel(prev, opts, configFile, command) {
  * Write a job file and run say.js in the foreground.
  *
  * @param {string[]} requests
+ * @param {string} generation cancel this preview if a stop arrives during startup
  * @param {string} reply the text as given, for the spoken version of a long one
  * @param {string} [harness]
  */
-function sayNow(requests, reply, harness = 'claude') {
+function sayNow(requests, generation, reply, harness = 'claude') {
   const job = path.join(os.tmpdir(), `kyoten-voice-${crypto.randomUUID()}.json`);
-  fs.writeFileSync(job, JSON.stringify({ requests, reply, harness }), {
+  fs.writeFileSync(job, JSON.stringify({ requests, generation, reply, harness }), {
     mode: 0o600,
   });
   return (
@@ -1499,6 +1517,36 @@ async function main() {
     stateFile: statePath(),
   });
   let config = loadConfig(configFile, { voiceDir: DIR });
+  if (command === 'english') {
+    const [mode] = rest;
+    if (rest.length && (rest.length !== 1 || (mode !== 'on' && mode !== 'off'))) {
+      throw new Error('usage: echan voice english [on|off]');
+    }
+    const { python, cache } = kittenPaths();
+    if (mode === 'on') {
+      // Finish the optional model download outside the per-take timeout.
+      const [bin, ...args] = workerCommand(config.speech, false);
+      const ready = spawnSync(bin, [...args, '--prepare'], {
+        windowsHide: true,
+        stdio: ['ignore', 'ignore', 'inherit'],
+        timeout: 600000,
+      });
+      if (ready.status !== 0)
+        throw new Error(
+          'KittenTTS 2 setup failed (' +
+            python +
+            ').\nFix: install the optional English runtime as described in docs/voice.md.'
+        );
+    }
+    if (mode)
+      updateTtsConfig(configFile, (tts) => {
+        delete tts.english;
+        return { ...tts, language: mode === 'on' ? 'en' : tts.language === 'zh' ? 'zh' : 'ja' };
+      });
+    console.log((mode ? mode === 'on' : config.language === 'en') ? ENGLISH_ON : 'English: off');
+    console.log('Python: ' + python + '\nCache: ' + cache);
+    return 0;
+  }
   if (command === 'model') {
     const opts = parseModelOptions(rest, { allowPositionalModel: true });
     if (
@@ -1592,12 +1640,32 @@ async function main() {
   }
   if (command === 'status') {
     const key =
-      config.style?.tagger === 'jev' || config.style?.tagger === undefined ? readJevKey() : null;
+      config.language === 'ja' &&
+      (config.style?.tagger === 'jev' || config.style?.tagger === undefined)
+        ? readJevKey()
+        : null;
     const lines = statusLines(config, {
       up: await engineUp(config.port),
       key,
       voiceFile: fs.existsSync(config.voiceFile),
     });
+    if (config.language === 'en') {
+      const { python, cache } = kittenPaths();
+      if ((path.isAbsolute(python) && !fs.existsSync(python)) || !fs.existsSync(cache)) {
+        lines.push(
+          "Setup needed: check Kitten Python and cache with 'voice english'. See docs/voice.md."
+        );
+      }
+    } else if (config.language === 'zh') {
+      const [server, , model, , projector] = voxCommand();
+      if (
+        (path.isAbsolute(server) && !fs.existsSync(server)) ||
+        !fs.existsSync(model) ||
+        !fs.existsSync(projector)
+      ) {
+        lines.push('Setup needed: check ECHAN_VOX_SERVER and ECHAN_VOX_DIR. See docs/voice.md.');
+      }
+    }
     console.log(lines.join('\n'));
     return 0;
   }
@@ -1611,11 +1679,16 @@ async function main() {
     const text = textArgs.join(' ');
     const requests = toSpeech(text, config);
     if (requests.length === 0) {
-      console.error('nothing to speak (empty, or under 20% Japanese)');
+      console.error(
+        config.language !== 'ja'
+          ? 'nothing to speak'
+          : 'nothing to speak (empty, or under 20% Japanese)'
+      );
       return 1;
     }
+    const generation = claimGeneration(STATE_DIR);
     if (!(await requireEngine(config))) return 1;
-    return sayNow(requests, text, harness);
+    return sayNow(requests, generation, text, harness);
   }
   if (command === 'import') {
     const parsed = parseImportArgs(rest);
