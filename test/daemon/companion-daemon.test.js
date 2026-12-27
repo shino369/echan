@@ -221,6 +221,658 @@ describe('companion daemon routing (1d)', () => {
     }
   );
 
+  test.each(['pc', 'phone', 'both'])(
+    'T09: changing a pending offline destination to %s cancels synthesis without local fallback',
+    async (route) => {
+      const start = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const { daemon, setPolicy, setConnected, makeSink, app, remoteOps } = setupCompanion(
+        { route: 'hold' },
+        {
+          companion: { canBufferOffline: () => true },
+          engineUp: async () => {
+            start.resolve(true);
+            await release.promise;
+            return true;
+          },
+        }
+      );
+      open.push(daemon);
+      setConnected(false);
+      daemon.event(stopEvent('確認します'));
+      await start.promise;
+      setPolicy({ route: /** @type {'pc'|'phone'|'both'} */ (route) });
+      release.resolve(true);
+      await flush(daemon);
+      expect(remoteOps).toHaveLength(0);
+      expect(makeSink).not.toHaveBeenCalled();
+      expect(app.send).not.toHaveBeenCalled();
+    }
+  );
+  test.each(['phone', 'both'])(
+    'T09: a stale %s delivery is not converted to an inbox job or a local output',
+    async (from) => {
+      const start = Promise.withResolvers(),
+        release = Promise.withResolvers();
+      const { daemon, setPolicy, makeSink, remoteOps } = setupCompanion(
+        { route: /** @type {'phone'|'both'} */ (from) },
+        {
+          engineUp: async () => {
+            start.resolve(true);
+            await release.promise;
+            return true;
+          },
+        }
+      );
+      open.push(daemon);
+      daemon.event(stopEvent('テスト'));
+      await start.promise;
+      setPolicy({ route: from === 'phone' ? 'both' : 'phone' });
+      release.resolve(true);
+      await flush(daemon);
+      expect(remoteOps).toHaveLength(0);
+      expect(makeSink).not.toHaveBeenCalled();
+    }
+  );
+  const offlineDeps = {
+    canBufferOffline: () => true,
+    refreshPolicy: async () => true,
+    isConnected: () => false,
+  };
+  test('T09: three offline jobs finish in order when submitted during synthesis', async () => {
+    const began = Promise.withResolvers(),
+      release = Promise.withResolvers();
+    /** @type {string[]} */
+    const finished = [];
+    const { daemon, makeSink, transport } = setupCompanion(
+      { route: 'hold' },
+      {
+        companion: offlineDeps,
+        speak: async (/** @type {any} */ job, /** @type {any} */ _cfg, /** @type {any} */ ctx) => {
+          began.resolve(true);
+          await release.promise;
+          if (!ctx.isAlive()) return false;
+          finished.push(job.requests.join(''));
+          ctx.play(Buffer.alloc(8), 24000);
+          return true;
+        },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('一番目'));
+    await began.promise;
+    daemon.event(stopEvent('二番目'));
+    daemon.event(stopEvent('三番目'));
+    await new Promise((ok) => setTimeout(ok, 12));
+    release.resolve(true);
+    await flush(daemon);
+    expect(finished).toEqual(['一番目', '二番目', '三番目']);
+    expect(transport.end).toHaveBeenCalledTimes(3);
+    expect(makeSink).not.toHaveBeenCalled();
+  });
+  test('T09: an unshared approval during policy refresh cannot preempt an offline stop', async () => {
+    const { daemon, makeSink, transport } = setupCompanion(
+      { route: 'hold' },
+      { companion: offlineDeps }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('保管する'));
+    daemon.event(approvalEvent('unshared'));
+    await flush(daemon);
+    expect(transport.end).toHaveBeenCalledOnce();
+    expect(makeSink).not.toHaveBeenCalled();
+  });
+  test.each(['hold', 'phone'])(
+    'T09: a stop predating a share cannot be sent to the later %s destination',
+    async (route) => {
+      const started = Promise.withResolvers(),
+        release = Promise.withResolvers();
+      let connected = false;
+      const { daemon, setPolicy, transport, makeSink } = setupCompanion(
+        { route: 'hold', sharedSessions: ['agy:a'] },
+        {
+          companion: { ...offlineDeps, isConnected: () => connected },
+          engineUp: async () => {
+            started.resolve(true);
+            await release.promise;
+            return true;
+          },
+        }
+      );
+      open.push(daemon);
+      daemon.event(stopEvent('最初の返事'));
+      await started.promise;
+      daemon.event(stopEvent('共有されていなかった返事', 'b', 'codex'));
+      connected = route === 'phone';
+      setPolicy({
+        route: /** @type {'hold'|'phone'} */ (route),
+        routeGen: 2,
+        sharedSessions: ['codex:b'],
+        selectedSession: 'codex:b',
+      });
+      release.resolve(true);
+      await flush(daemon);
+      expect(transport.begin).not.toHaveBeenCalled();
+      expect(makeSink).not.toHaveBeenCalled();
+    }
+  );
+  test.each(['stop', 'disable', 'both'])(
+    'T09: the engine cannot revive a reply after %s',
+    async (change) => {
+      const started = Promise.withResolvers(),
+        release = Promise.withResolvers();
+      const settings = { voice: true, avatar: true, bubble: true };
+      const { daemon, transport, makeSink } = setupCompanion(
+        { route: 'hold' },
+        {
+          companion: offlineDeps,
+          loadSwitches: () => ({ ...settings }),
+          engineUp: async () => {
+            started.resolve(true);
+            await release.promise;
+            return true;
+          },
+        }
+      );
+      open.push(daemon);
+      daemon.event(stopEvent('取り消す'));
+      await started.promise;
+      if (change !== 'stop') settings.voice = settings.avatar = false;
+      if (change !== 'disable') daemon.stop();
+      release.resolve(true);
+      await flush(daemon);
+      expect(transport.begin).not.toHaveBeenCalled();
+      expect(makeSink).not.toHaveBeenCalled();
+    }
+  );
+  test.each([true, false])(
+    'T09: a rate change cannot commit a partial offline entry even when the engine returns %s',
+    async (result) => {
+      const { daemon, transport, captions, makeSink } = setupCompanion(
+        { route: 'hold' },
+        {
+          companion: offlineDeps,
+          speak: async (
+            /** @type {any} */ _job,
+            /** @type {any} */ _config,
+            /** @type {any} */ ctx
+          ) => {
+            ctx.play(Buffer.alloc(20), 24000);
+            await new Promise((r) => setTimeout(r, 4));
+            ctx.play(Buffer.alloc(20), 48000);
+            await new Promise((r) => setTimeout(r, 4));
+            return result;
+          },
+        }
+      );
+      open.push(daemon);
+      daemon.event(stopEvent('前半と後半'));
+      await flush(daemon);
+      expect(transport.end).not.toHaveBeenCalled();
+      expect(transport.cancel).toHaveBeenCalledOnce();
+      expect(captions).toHaveLength(1);
+      expect(makeSink).not.toHaveBeenCalled();
+    }
+  );
+  test('T09: a failed second audio chunk produces one caption and no playable prefix', async () => {
+    const { daemon, transport, makeSink, captions } = setupCompanion(
+      { route: 'hold' },
+      {
+        companion: offlineDeps,
+        speak: async (/** @type {any} */ _job, /** @type {any} */ _cfg, /** @type {any} */ ctx) => {
+          ctx.play(Buffer.alloc(10), 24000);
+          await new Promise((ok) => setTimeout(ok, 5));
+          return false;
+        },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('前半と後半'));
+    await flush(daemon);
+    expect(transport.end).not.toHaveBeenCalled();
+    expect(transport.cancel).toHaveBeenCalledOnce();
+    expect(captions).toHaveLength(1);
+    expect(captions[0]).toMatchObject({ inboxOnly: true, reason: 'tts-failed' });
+    expect(makeSink).not.toHaveBeenCalled();
+  });
+  test('T09: buffers the selected completed reply only for an interrupted phone route', async () => {
+    const { daemon, companion, setConnected, makeSink, app, remoteOps } = setupCompanion(
+      { route: 'hold', avatarTarget: 'both' },
+      { companion: { canBufferOffline: () => true } }
+    );
+    open.push(daemon);
+    setConnected(false);
+    daemon.event(approvalEvent('a', 'agy'));
+    daemon.event(stopEvent('not selected', 'b', 'codex'));
+    daemon.event(stopEvent('private', 'unshared'));
+    await flush(daemon);
+    expect(remoteOps).toEqual([]);
+    daemon.event(stopEvent('聞き逃した返事'));
+    await flush(daemon);
+    expect(companion.makeRemoteSink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionKey: 'agy:a',
+        inboxOnly: true,
+      })
+    );
+    expect(remoteOps.some(([kind]) => kind === 'audio')).toBe(true);
+    expect(makeSink).not.toHaveBeenCalled();
+    expect(app.ensure).not.toHaveBeenCalled();
+    expect(app.send).not.toHaveBeenCalled();
+  });
+  test('T09: a disabled voice uses only a stored caption and user-selected Hold stays silent', async () => {
+    let permitted = true;
+    const { daemon, setConnected, captions, remoteOps, makeSink } = setupCompanion(
+      { route: 'hold' },
+      {
+        companion: { canBufferOffline: () => permitted },
+        loadSwitches: () => ({ voice: false, avatar: true, bubble: true }),
+      }
+    );
+    open.push(daemon);
+    setConnected(false);
+    daemon.event(stopEvent('テスト'));
+    await flush(daemon);
+    expect(captions).toHaveLength(1);
+    expect(captions[0]).toMatchObject({ inboxOnly: true, sessionKey: 'agy:a' });
+    permitted = false;
+    daemon.event(stopEvent('保留中'));
+    await flush(daemon);
+    expect(captions).toHaveLength(1);
+    expect(remoteOps).toEqual([]);
+    expect(makeSink).not.toHaveBeenCalled();
+  });
+
+  test('discovers a new session before routing its first hook, without sharing paths or text', async () => {
+    const refreshPolicy = vi.fn(async (candidate) => {
+      if (candidate?.key === 'codex:b') setPolicy({ sharedSessions: ['codex:b'] });
+      return true;
+    });
+    const { daemon, states, setPolicy, remoteOps } = setupCompanion(
+      { selectionMode: 'all-shared', selectedSession: null, sharedSessions: [] },
+      { companion: { refreshPolicy } }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('テスト', 'b', 'codex'));
+    await flush(daemon);
+    expect(refreshPolicy).toHaveBeenCalledWith({ key: 'codex:b', label: 'b-proj · codex' });
+    expect(states[0].sessionKey).toBe('codex:b');
+    expect(remoteOps.some(([type]) => type === 'begin')).toBe(true);
+    daemon.event(stopEvent('非公開', 'c', 'agy'));
+    await flush(daemon);
+    expect(states).toHaveLength(1);
+  });
+
+  test('sends the Codex hook turn only over the local bridge connection', async () => {
+    const { daemon, states } = setupCompanion();
+    open.push(daemon);
+    const ev = stopEvent('テスト', 'b', 'codex');
+    daemon.event({ ...ev, payload: { ...ev.payload, turn_id: 'turn-a' } });
+    await flush(daemon);
+    expect(states[0]).toMatchObject({ sessionKey: 'codex:b', codexTurn: 'turn-a' });
+    expect(states[0].daemonId).toMatch(/^[a-f\d-]{36}$/);
+    expect(daemon.status().daemonId).toBe(states[0].daemonId);
+    const fresh = setupCompanion();
+    open.push(fresh.daemon);
+    fresh.daemon.event({ ...ev, payload: { ...ev.payload, turn_id: 'turn-a' } });
+    await flush(fresh.daemon);
+    expect(fresh.states[0].daemonId).not.toBe(states[0].daemonId);
+    daemon.event({ ...ev, payload: { ...ev.payload, turn_id: 'turn-b', agent_id: 'child' } });
+    await flush(daemon);
+    expect(states.at(-1).codexTurn).toBeUndefined();
+  });
+
+  test.each(['phone', 'both'])(
+    'a muted approval and stop on %s never cancel a different session',
+    async (route) => {
+      const started = Promise.withResolvers(),
+        release = Promise.withResolvers();
+      const speak = vi.fn(async (job, _cfg, { play, onLine, isAlive }) => {
+        onLine(job.requests[0]);
+        play(Buffer.alloc(16), 24000);
+        started.resolve(true);
+        await release.promise;
+        return isAlive();
+      });
+      const { daemon, remoteOps, makeSink } = setupCompanion(
+        {
+          route: /** @type {'phone'|'both'} */ (route),
+          selectionMode: 'all-shared',
+          selectedSession: null,
+        },
+        {
+          speak,
+          companion: {
+            refreshPolicy: async () => true,
+            isMuted: (/** @type {string} */ key) => key === 'codex:b',
+          },
+        }
+      );
+      open.push(daemon);
+      daemon.event(stopEvent('話し中'));
+      await started.promise;
+      daemon.event(approvalEvent());
+      daemon.event(stopEvent('ミュート中', 'b', 'codex'));
+      await new Promise((r) => setTimeout(r, 20));
+      release.resolve(true);
+      await flush(daemon);
+      expect(remoteOps.filter(([op]) => op === 'cancel')).toEqual([]);
+      expect(remoteOps.filter(([op]) => op === 'begin').map(([, m]) => m.sessionId)).toEqual([
+        's1',
+        's2',
+        's2',
+      ]);
+      expect(remoteOps.filter(([op]) => op === 'end')).toHaveLength(3);
+      expect(makeSink).toHaveBeenCalledTimes(route === 'both' ? 3 : 0);
+    }
+  );
+
+  test.each([
+    ['phone', 'PostToolUse'],
+    ['pc', 'PostToolUse'],
+    ['pc', 'Stop'],
+  ])(
+    'a device mute only defers interruptible speech on mobile routes (%s, %s)',
+    async (route, kind) => {
+      const started = Promise.withResolvers(),
+        finish = Promise.withResolvers();
+      const speak = vi.fn(async (job, _config, { onLine, play, isAlive }) => {
+        onLine(job.requests[0]);
+        play(Buffer.alloc(16), 24000);
+        started.resolve(true);
+        await finish.promise;
+        return isAlive();
+      });
+      const { daemon, remoteOps, localSinks } = setupCompanion(
+        {
+          route: /** @type {'pc'|'phone'} */ (route),
+          sharedSessions: ['agy:a', 'dsh:b'],
+          selectionMode: 'all-shared',
+          selectedSession: null,
+          avatarTarget: 'phone',
+        },
+        {
+          speak,
+          companion: {
+            refreshPolicy: async () => true,
+            isMuted: (/** @type {string} */ key) => key === 'dsh:b',
+          },
+          loadSwitches: () => ({ voice: true, avatar: true, bubble: true, progress: true }),
+          loadVoiceConfig: () => ({
+            ...voiceConfig,
+            progress: { ...voiceConfig.progress, enabled: true, skipWhilePlaying: false },
+          }),
+        }
+      );
+      open.push(daemon);
+      daemon.event(stopEvent('確認中だよ。'));
+      await started.promise;
+      daemon.event({
+        harness: 'dsh',
+        payload: {
+          hook_event_name: kind,
+          dsh_native: true,
+          session_id: 'b',
+          last_assistant_message: '進捗だよ。',
+        },
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      const dispatched = speak.mock.calls.length;
+      finish.resolve(true);
+      await flush(daemon);
+      expect(dispatched).toBe(route === 'phone' ? 1 : 2);
+      expect(speak).toHaveBeenCalledTimes(2);
+      if (route === 'phone') expect(remoteOps.some(([op]) => op === 'cancel')).toBe(false);
+      else expect(localSinks[0].stop).toHaveBeenCalled();
+    }
+  );
+
+  test('mute is rechecked when a reply finishes waiting for the voice engine', async () => {
+    let muted = false;
+    const waitA = Promise.withResolvers(),
+      started = Promise.withResolvers();
+    const waitB = Promise.withResolvers(),
+      entered = Promise.withResolvers();
+    const engineUp = vi
+      .fn(async () => true)
+      .mockResolvedValueOnce(true)
+      .mockImplementationOnce(async () => {
+        entered.resolve(true);
+        await waitB.promise;
+        return true;
+      });
+    const speak = vi.fn(async (job, _config, { onLine, play, isAlive }) => {
+      onLine(job.requests[0]);
+      play(Buffer.alloc(16), 24000);
+      started.resolve(true);
+      await waitA.promise;
+      return isAlive();
+    });
+    const { daemon, remoteOps } = setupCompanion(
+      { selectionMode: 'all-shared', selectedSession: null },
+      {
+        engineUp,
+        speak,
+        companion: {
+          refreshPolicy: async () => true,
+          isMuted: (/** @type {string} */ key) => muted && key === 'codex:b',
+        },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('まだ読んでいるよ。'));
+    await started.promise;
+    daemon.event(stopEvent('エンジンの起動待ち。', 'b', 'codex'));
+    await entered.promise;
+    muted = true;
+    waitB.resolve(true);
+    await new Promise((r) => setImmediate(r));
+    waitA.resolve(true);
+    await flush(daemon);
+    expect(remoteOps.filter(([op]) => op === 'cancel')).toEqual([]);
+    expect(remoteOps.filter(([op]) => op === 'end').map(([, m]) => m.sessionId)).toEqual([
+      's1',
+      's2',
+    ]);
+  });
+
+  test('an old cancelled job cannot clear the identity of the current muted voice', async () => {
+    const gate = [Promise.withResolvers(), Promise.withResolvers()];
+    const start = [Promise.withResolvers(), Promise.withResolvers()];
+    let index = 0,
+      muted = false;
+    const speak = vi.fn(async (job, _config, { onLine, play, isAlive }) => {
+      const id = index++;
+      onLine(job.requests[0]);
+      play(Buffer.alloc(16), 24000);
+      start[id]?.resolve(true);
+      await gate[id]?.promise;
+      return isAlive();
+    });
+    const { daemon, remoteOps } = setupCompanion(
+      {
+        selectionMode: 'all-shared',
+        selectedSession: null,
+        sharedSessions: ['agy:a', 'codex:b', 'agy:c'],
+      },
+      {
+        speak,
+        companion: {
+          refreshPolicy: async () => true,
+          isMuted: (/** @type {string} */ key) => muted && key === 'codex:b',
+        },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('古い読み上げ。'));
+    await start[0].promise;
+    daemon.event(stopEvent('途中でミュート。', 'b', 'codex'));
+    await start[1].promise;
+    muted = true;
+    gate[0].resolve(true);
+    await new Promise((r) => setImmediate(r));
+    daemon.event(stopEvent('三件目。', 'c'));
+    await new Promise((r) => setImmediate(r));
+    gate[1].resolve(true);
+    await flush(daemon);
+    expect(remoteOps.filter(([op]) => op === 'cancel').map(([, m]) => m.sessionId)).toEqual(['s1']);
+    expect(remoteOps.filter(([op]) => op === 'end').map(([, m]) => m.sessionId)).toEqual([
+      's2',
+      's3',
+    ]);
+  });
+
+  test('a priority approval skips the waiting engine without losing a queued muted reply', async () => {
+    const starting = Promise.withResolvers(),
+      finish = Promise.withResolvers();
+    const { daemon, states, remoteOps } = setupCompanion(
+      {
+        selectionMode: 'all-shared',
+        selectedSession: null,
+        sharedSessions: ['agy:a', 'codex:b', 'agy:c'],
+      },
+      {
+        engineUp: async () => {
+          starting.resolve(true);
+          await finish.promise;
+          return true;
+        },
+        companion: {
+          refreshPolicy: async () => true,
+          isMuted: (/** @type {string} */ key) => key === 'codex:b',
+        },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('起動中。'));
+    await starting.promise;
+    daemon.event(stopEvent('受信箱に残す。', 'b', 'codex'));
+    daemon.event(approvalEvent('c', 'agy'));
+    await new Promise((r) => setImmediate(r));
+    const early = states.some((s) => s.kind === 'approval' && s.sessionKey === 'agy:c');
+    finish.resolve(true);
+    await flush(daemon);
+    const b = states.find((s) => s.sessionKey === 'codex:b');
+    expect(early).toBe(true);
+    expect(b).toBeDefined();
+    expect(remoteOps.some(([op, m]) => op === 'end' && m.sessionId === b.sessionId)).toBe(true);
+    expect(states.filter((s) => s.kind === 'approval')).toHaveLength(1);
+  });
+
+  test.each(['new', 'early', 'both-offline'])(
+    'a selected approval still has priority (%s)',
+    async (mode) => {
+      const first = Promise.withResolvers(),
+        finish = Promise.withResolvers(),
+        policy = Promise.withResolvers();
+      let once = true;
+      const refreshPolicy = vi.fn(async (candidate) => {
+        if (mode === 'new' && candidate?.key === 'codex:b')
+          setPolicy({ sharedSessions: ['agy:a', 'codex:b'] });
+        if (mode === 'early' && once) {
+          once = false;
+          first.resolve(true);
+          await policy.promise;
+        }
+        return true;
+      });
+      const { daemon, states, setPolicy, setConnected } = setupCompanion(
+        {
+          selectionMode: 'all-shared',
+          selectedSession: null,
+          sharedSessions: mode === 'new' ? ['agy:a'] : ['agy:a', 'codex:b'],
+          autoShareNew: mode === 'new',
+          route: mode === 'both-offline' ? 'both' : 'phone',
+          avatarTarget: 'both',
+        },
+        {
+          engineUp: async () => {
+            first.resolve(true);
+            await finish.promise;
+            return true;
+          },
+          app: { ensure: async () => true },
+          companion: { refreshPolicy, isMuted: () => false },
+        }
+      );
+      open.push(daemon);
+      if (mode === 'both-offline') setConnected(false);
+      daemon.event(stopEvent('音声の準備。'));
+      await first.promise;
+      daemon.event(approvalEvent());
+      policy.resolve(true);
+      await new Promise((r) => setImmediate(r));
+      const early = states.some((s) => s.kind === 'approval');
+      finish.resolve(true);
+      await flush(daemon);
+      expect(early).toBe(true);
+      expect(states.filter((s) => s.kind === 'approval')).toHaveLength(1);
+    }
+  );
+
+  test('an eligible unmuted approval can still interrupt a cold remote engine wait', async () => {
+    const starting = Promise.withResolvers(),
+      finish = Promise.withResolvers();
+    const { daemon, states } = setupCompanion(
+      { selectionMode: 'all-shared', selectedSession: null },
+      {
+        engineUp: async () => {
+          starting.resolve(true);
+          await finish.promise;
+          return true;
+        },
+        companion: { refreshPolicy: async () => true, isMuted: () => false },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('準備中。'));
+    await starting.promise;
+    daemon.event(approvalEvent());
+    await new Promise((r) => setImmediate(r));
+    const early = states.some((s) => s.kind === 'approval');
+    finish.resolve(true);
+    await flush(daemon);
+    expect(early).toBe(true);
+  });
+
+  test('a muted approval cannot suppress a pending engine start, and stop clears waiting speech', async () => {
+    const start = Promise.withResolvers(),
+      engine = Promise.withResolvers(),
+      speaking = Promise.withResolvers(),
+      finish = Promise.withResolvers();
+    const { daemon, remoteOps } = setupCompanion(
+      { selectionMode: 'all-shared', selectedSession: null },
+      {
+        companion: {
+          refreshPolicy: async () => true,
+          isMuted: (/** @type {string} */ key) => key === 'codex:b',
+        },
+        engineUp: async () => {
+          start.resolve(true);
+          await engine.promise;
+          return true;
+        },
+        speak: vi.fn(async (_job, _cfg, { play, isAlive }) => {
+          play(Buffer.alloc(16), 24000);
+          speaking.resolve(true);
+          await finish.promise;
+          return isAlive();
+        }),
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('先に話す'));
+    await start.promise;
+    daemon.event(approvalEvent());
+    engine.resolve(true);
+    await speaking.promise;
+    await new Promise((r) => setTimeout(r, 10));
+    daemon.stop();
+    finish.resolve(true);
+    await flush(daemon);
+    expect(remoteOps.filter(([op]) => op === 'begin').map(([, m]) => m.sessionId)).toEqual(['s1']);
+  });
+
   test('T02: keeps session A uninterrupted when unselected session B sends approval or stop, and drops id-less events', async () => {
     /** @type {() => void} */
     let finishA = () => {};
@@ -659,6 +1311,45 @@ describe('companion daemon routing (1d)', () => {
       tag: '[優しく]',
     });
     expect('cue' in (textCall?.[0] ?? {})).toBe(false);
+  });
+
+  test('uses the prepared speech job for captions even if the reply changes before synthesis', async () => {
+    const event = stopEvent('前の返答だよ。');
+    const { daemon, captions } = setupCompanion(
+      {},
+      {
+        engineUp: async () => {
+          // A transcript can advance while the speech engine starts up.
+          event.payload.last_assistant_message = '最新の返答だよ。';
+          return true;
+        },
+        speak: vi.fn(async () => false),
+      }
+    );
+    open.push(daemon);
+    daemon.event(event);
+    await flush(daemon);
+    expect(captions[0]).toMatchObject({
+      reason: 'tts-failed',
+      lines: [{ text: '最新の返答だよ。', tag: '[優しく]' }],
+    });
+  });
+
+  test.each([
+    ['最新の返答だよ。', '最新の返答だよ。', true],
+    ['最新の返答だよ。 Bearer dummy', '最新の返答だよ。 Bearer [REDACTED]', false],
+  ])('forwards prepared caption text and clean status for %s', async (input, expected, clean) => {
+    const bubble = vi.fn(async (/** @type {string} */ text) => [{ text, tag: '[優しく]' }]);
+    const { daemon, captions } = setupCompanion({}, { bubble, speak: vi.fn(async () => false) });
+    open.push(daemon);
+    daemon.event(stopEvent(input));
+    await flush(daemon);
+    expect(bubble).toHaveBeenCalledWith(
+      expected,
+      expect.anything(),
+      expect.objectContaining({ clean })
+    );
+    expect(captions[0].lines[0].text).toBe(expected);
   });
 
   test('r1-5: TTS synthesis failure during speak falls back to remote tts-failed caption', async () => {

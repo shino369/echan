@@ -87,7 +87,19 @@ export function loadCompanionPolicy(
       Number.isSafeInteger(record.routeGen) &&
       record.routeGen >= 0);
   const validCaptions = record.captions === undefined || typeof record.captions === 'boolean';
-  if (!validEnabled || !validRoute || !validDesired || !validGen || !validCaptions) {
+  const validSharing =
+    (record.autoShareNew === undefined || typeof record.autoShareNew === 'boolean') &&
+    (record.excludedSessions === undefined ||
+      (Array.isArray(record.excludedSessions) &&
+        record.excludedSessions.every((key) => typeof key === 'string' && key.trim())));
+  if (
+    !validEnabled ||
+    !validRoute ||
+    !validDesired ||
+    !validGen ||
+    !validCaptions ||
+    !validSharing
+  ) {
     return {
       ok: false,
       present: true,

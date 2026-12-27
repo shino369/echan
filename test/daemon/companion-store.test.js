@@ -195,6 +195,16 @@ describe('companion-store (1e)', () => {
     for (const [name, content] of [
       ['bad-route.json', JSON.stringify({ enabled: true, route: 'phon' })],
       ['empty-obj.json', JSON.stringify({})],
+      ['bad-auto.json', JSON.stringify({ enabled: true, route: 'phone', autoShareNew: 'true' })],
+      [
+        'bad-excluded.json',
+        JSON.stringify({
+          enabled: true,
+          route: 'phone',
+          autoShareNew: true,
+          excludedSessions: [null],
+        }),
+      ],
       ['bad-enabled.json', JSON.stringify({ enabled: 'true', route: 'phone' })],
       ['bad-captions.json', JSON.stringify({ enabled: true, route: 'phone', captions: 'false' })],
     ]) {

@@ -10,7 +10,7 @@ export const SELECTION_MODES = /** @type {const} */ (['single', 'all-shared']);
  * @typedef {(typeof COMPANION_ROUTES)[number]} CompanionRoute
  * @typedef {(typeof AVATAR_TARGETS)[number]} AvatarTarget
  * @typedef {(typeof SELECTION_MODES)[number]} SelectionMode
- * @typedef {'local' | 'remote-audio' | 'both-audio' | 'hold' | 'state-only' | 'drop'} DeliveryAction
+ * @typedef {'local' | 'remote-audio' | 'both-audio' | 'hold' | 'inbox' | 'state-only' | 'drop'} DeliveryAction
  * @typedef {{
  *   enabled: boolean,
  *   route: CompanionRoute,
@@ -19,6 +19,8 @@ export const SELECTION_MODES = /** @type {const} */ (['single', 'all-shared']);
  *   avatarTarget: AvatarTarget,
  *   selectionMode: SelectionMode,
  *   sharedSessions: string[],
+ *   autoShareNew: boolean,
+ *   excludedSessions: string[],
  *   selectedSession: string | null,
  *   captions: boolean,
  * }} CompanionPolicy
@@ -39,6 +41,7 @@ export const SELECTION_MODES = /** @type {const} */ (['single', 'all-shared']);
  *   label: string,
  *   lastSeenAt: number,
  * }} PublicSession
+ * @typedef {{key: string, label: string}} ShareCandidate
  */
 
 /** @type {Readonly<CompanionPolicy>} */
@@ -50,12 +53,48 @@ export const DEFAULT_COMPANION_POLICY = Object.freeze({
   avatarTarget: 'pc',
   selectionMode: 'single',
   sharedSessions: [],
+  autoShareNew: false,
+  excludedSessions: [],
   selectedSession: null,
   captions: true,
 });
 
 /** @param {unknown} v @returns {v is Record<string, any>} */
 const isObject = (v) => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** @param {unknown} entries @returns {string[]} */
+function sessionKeys(entries) {
+  return Array.isArray(entries)
+    ? [
+        ...new Set(
+          entries.flatMap((item) => (typeof item === 'string' && item.trim() ? [item.trim()] : []))
+        ),
+      ]
+    : [];
+}
+
+/**
+ * Preserve explicit exclusions across later events and bridge restarts, including
+ * when the CLI replaces the list while the bridge is stopped.
+ * @param {CompanionPolicy} previous
+ * @param {string[]} sharedSessions
+ * @param {Iterable<string>} [alreadySeen]
+ */
+export function changeShares(previous, sharedSessions, alreadySeen = []) {
+  const shared = new Set(sessionKeys(sharedSessions));
+  const excluded = new Set([
+    ...previous.excludedSessions,
+    ...previous.sharedSessions,
+    ...alreadySeen,
+  ]);
+  for (const key of shared) excluded.delete(key);
+  const selected = previous.selectedSession;
+  return {
+    sharedSessions: [...shared],
+    excludedSessions: [...excluded],
+    selectedSession: selected && shared.has(selected) ? selected : null,
+  };
+}
 
 /**
  * Validates and normalizes an untrusted or partial companion policy object.
@@ -78,15 +117,7 @@ export function normalizeCompanionPolicy(raw) {
     typeof raw.routeGen === 'number' && Number.isSafeInteger(raw.routeGen) && raw.routeGen >= 0
       ? raw.routeGen
       : DEFAULT_COMPANION_POLICY.routeGen;
-  /** @type {string[]} */
-  const sharedSessions = [];
-  if (Array.isArray(raw.sharedSessions)) {
-    for (const item of raw.sharedSessions) {
-      if (typeof item === 'string' && item.trim() && !sharedSessions.includes(item.trim())) {
-        sharedSessions.push(item.trim());
-      }
-    }
-  }
+  const sharedSessions = sessionKeys(raw.sharedSessions);
   const selectedSession =
     typeof raw.selectedSession === 'string' && raw.selectedSession.trim()
       ? raw.selectedSession.trim()
@@ -99,6 +130,8 @@ export function normalizeCompanionPolicy(raw) {
     avatarTarget,
     selectionMode,
     sharedSessions,
+    autoShareNew: raw.autoShareNew === true,
+    excludedSessions: sessionKeys(raw.excludedSessions),
     selectedSession,
     captions: typeof raw.captions === 'boolean' ? raw.captions : DEFAULT_COMPANION_POLICY.captions,
   };
@@ -177,7 +210,7 @@ export function createSessionRegistry({ max = 64 } = {}) {
  *   local audio when `route` is `phone` or `hold`.
  * @param {{ harness?: string | null, session?: string | null, event?: string }} input
  * @param {CompanionPolicy | null | undefined} policy
- * @param {{ phoneConnected?: boolean }} [opts]
+ * @param {{ phoneConnected?: boolean, bufferOffline?: boolean }} [opts]
  * @returns {TargetDecision}
  */
 export function decideTarget(input, policy, opts = {}) {
@@ -236,6 +269,27 @@ export function decideTarget(input, policy, opts = {}) {
       showLocalAvatar: false,
       showRemoteAvatar: false,
       captions: false,
+    };
+  }
+  // Only the live bridge can authorize retention after a paired phone
+  // disconnects. A persisted Hold on its own never starts synthesis.
+  if (
+    policy.route === 'hold' &&
+    policy.desiredRoute === 'phone' &&
+    input.event === 'stop' &&
+    opts.phoneConnected === false &&
+    opts.bufferOffline
+  ) {
+    return {
+      action: 'inbox',
+      sessionKey: key,
+      routeGen: policy.routeGen,
+      shareState: true,
+      playLocal: false,
+      playRemote: true,
+      showLocalAvatar: false,
+      showRemoteAvatar: false,
+      captions: policy.captions,
     };
   }
   if (policy.route === 'hold' || (policy.route === 'phone' && opts.phoneConnected === false)) {

@@ -64,7 +64,10 @@
           <span id="cue">待機中</span>
           <span id="state-text">未接続</span>
         </div>
-        <div id="caption" aria-live="polite">返答を待っているよ</div>
+        <div class="caption-line">
+          <div id="caption" aria-live="polite">返答を待っているよ</div>
+          <button class="chip reply" id="reply-btn" hidden>返信</button>
+        </div>
         <div class="controls">
           <button id="pause-btn" disabled>一時停止</button>
           <button id="stop-btn" disabled>停止</button>
@@ -99,6 +102,27 @@
       </section>
     </aside>
 
+    <dialog id="reply-sheet" aria-labelledby="reply-target">
+      <div class="row">
+        <span class="reply-label">返信先</span>
+        <button id="reply-close" aria-label="返信を閉じる">閉じる</button>
+      </div>
+      <h2 id="reply-target"></h2>
+      <textarea
+        id="reply-text"
+        rows="3"
+        maxlength="2000"
+        placeholder="メッセージを入力"
+        aria-label="返信内容"
+        autocomplete="off"
+        autofocus
+      ></textarea>
+      <p id="reply-note" role="status"></p>
+      <div class="controls">
+        <button id="reply-refresh" hidden>宛先を再確認</button>
+        <button id="reply-send" class="primary" disabled>送信</button>
+      </div>
+    </dialog>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

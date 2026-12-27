@@ -13,7 +13,9 @@ import { companionPath, companionSocketPath, dataDir, readAuthToken } from '../s
  *   present: boolean,
  *   url: string | null,
  *   connected: boolean,
- *   peers: Array<{ id: string, name: string }>,
+ *   peers: Array<{ id: string, name: string, replies?:{sessionId:string,expiresAt:number} }>,
+ *   candidates?: import('../daemon/companion.js').ShareCandidate[],
+ *   replyTargets?: Array<{key:string,sessionId:string,label:string}>,
  *   policy: import('../daemon/companion.js').CompanionPolicy,
  *   pairing: null | {
  *     confirmCode: string,
@@ -29,9 +31,12 @@ import { companionPath, companionSocketPath, dataDir, readAuthToken } from '../s
  *   | { kind: 'stop' }
  *   | { kind: 'route', route: 'pc' | 'phone' | 'both' | 'hold' }
  *   | { kind: 'captions', enabled: boolean }
+ *   | { kind: 'sharing', enabled: boolean, key?: string }
  *   | { kind: 'pair' }
  *   | { kind: 'approve', claimId?: string }
  *   | { kind: 'revoke', id: string, name?: string }
+ *   | {kind:'allow-replies'|'allow-desktop-replies',deviceId:string,name:string,key:string,label:string}
+ *   | {kind:'disable-replies'}
  *   | { kind: 'refresh' }
  * } CompanionTrayAction
  */
@@ -81,6 +86,8 @@ export async function readCompanionStatus({ env = process.env, request = clientR
         url: typeof res.json.url === 'string' ? res.json.url : null,
         connected: res.json.connected === true,
         peers: Array.isArray(res.json.peers) ? res.json.peers : [],
+        candidates: Array.isArray(res.json.candidates) ? res.json.candidates : [],
+        replyTargets: Array.isArray(res.json.replyTargets) ? res.json.replyTargets : [],
         policy: normalizeCompanionPolicy(res.json.policy),
         pairing: res.json.pairing ?? null,
         devices: Array.isArray(res.json.devices) ? res.json.devices : [],
@@ -120,6 +127,40 @@ function statusLabel(status) {
     return `Status: Connected (${names}) · ${route}`;
   }
   return `Status: Running (waiting for phone) · ${route}`;
+}
+
+/**
+ * @param {CompanionTrayStatus} status
+ * @param {(action: CompanionTrayAction) => void} onAction
+ * @returns {Electron.MenuItemConstructorOptions[]}
+ */
+function sharingMenu(status, onAction) {
+  const { autoShareNew, sharedSessions } = status.policy;
+  const sessions = new Map(status.candidates?.map(({ key, label }) => [key, label]));
+  // Older, explicitly shared sessions can still be turned off after a restart.
+  for (const key of sharedSessions) if (!sessions.has(key)) sessions.set(key, key.split(':')[0]);
+  /** @type {Electron.MenuItemConstructorOptions[]} */
+  const rows = [
+    {
+      type: 'checkbox',
+      label: 'Auto-share new sessions',
+      checked: autoShareNew,
+      click: () => onAction({ kind: 'sharing', enabled: !autoShareNew }),
+    },
+    { type: 'separator' },
+  ];
+  if (!sessions.size) rows.push({ label: 'Waiting for session activity…', enabled: false });
+  for (const [key, label] of sessions) {
+    const checked = sharedSessions.includes(key);
+    const suffix = key.slice(key.indexOf(':') + 1).slice(-8);
+    rows.push({
+      type: 'checkbox',
+      label: (label + ' · ' + suffix).replaceAll('&', '&&').replace(/\s+/g, ' '),
+      checked,
+      click: () => onAction({ kind: 'sharing', key, enabled: !checked }),
+    });
+  }
+  return rows;
 }
 
 /**
@@ -178,6 +219,11 @@ export function companionMenuItems({ status, busy, onAction }) {
       })),
     },
     {
+      label: 'Shared sessions',
+      enabled: !busy && status.running,
+      submenu: sharingMenu(status, onAction),
+    },
+    {
       label: 'Send captions',
       type: 'checkbox',
       checked: status.policy.captions,
@@ -211,6 +257,35 @@ export function companionMenuItems({ status, busy, onAction }) {
           click: () => onAction({ kind: 'revoke', id: d.id, name: d.name }),
         })),
       });
+    }
+    const granted = status.peers.find((p) => p.replies);
+    if (granted)
+      sub.push({
+        label: `Disable replies · ${granted.id} · ${granted.replies?.sessionId}`,
+        enabled: !busy,
+        click: () => onAction({ kind: 'disable-replies' }),
+      });
+    if (status.replyTargets?.length && status.peers.length) {
+      const targets = status.replyTargets;
+      for (const desktop of [false, true])
+        sub.push({
+          label: desktop ? 'Codex Desktop replies' : 'Codex CLI replies',
+          enabled: !busy,
+          submenu: status.peers.flatMap(({ id, name }) =>
+            targets.map(({ key, label, sessionId }) => ({
+              label: `${sessionId} · ${label} · ${key.slice(-8)} → ${name} (${id})…`,
+              enabled: !busy,
+              click: () =>
+                onAction({
+                  kind: desktop ? 'allow-desktop-replies' : 'allow-replies',
+                  deviceId: id,
+                  name,
+                  key,
+                  label,
+                }),
+            }))
+          ),
+        });
     }
   }
 
@@ -257,6 +332,11 @@ export async function runCompanionTrayAction(
     case 'route':
       argv = action.route === 'pc' ? ['route', 'pc', '--force'] : ['route', action.route];
       break;
+    case 'sharing': {
+      const flag = action.enabled ? 'on' : 'off';
+      argv = action.key ? ['session', flag, action.key] : ['auto-share', flag];
+      break;
+    }
     case 'captions':
       argv = ['captions', action.enabled ? 'on' : 'off'];
       break;
@@ -268,6 +348,18 @@ export async function runCompanionTrayAction(
       break;
     case 'revoke':
       argv = ['revoke', action.id];
+      break;
+    case 'allow-desktop-replies':
+    case 'allow-replies':
+      argv = [
+        'replies',
+        action.kind === 'allow-desktop-replies' ? 'allow-desktop' : 'allow',
+        action.deviceId,
+        action.key,
+      ];
+      break;
+    case 'disable-replies':
+      argv = ['replies', 'off'];
       break;
   }
 

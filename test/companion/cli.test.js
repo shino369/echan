@@ -1,5 +1,7 @@
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { createCompanionIpcClient } from '../../companion/bridge/ipc.js';
+import { readCompanionStatus } from '../../src/main/companion.js';
 import { runCompanion } from '../../cli/companion.js';
 import { startCompanionBridge } from '../../companion/bridge/bridge.js';
 import {
@@ -15,6 +17,139 @@ describe('echan companion CLI (2e)', () => {
   const closers = [];
   afterEach(async () => {
     for (const close of closers.splice(0)) await close();
+  });
+
+  test('only auto-shares new sessions and keeps manual exclusions and single-session choices', async () => {
+    const env = { ...process.env, ECHAN_HOME: fresh('sharing-') };
+    const token = ensureAuthToken(env.ECHAN_HOME);
+    const socketPath = companionSocketPath({ env, token });
+    const start = async () =>
+      startCompanionBridge({
+        policyFile: companionPath({ env }),
+        devicesFile: companionDevicesPath({ env }),
+        ipcSocketPath: socketPath,
+        ipcToken: token,
+        secureCookie: false,
+        log: vi.fn(),
+      });
+    let bridge = await start();
+    closers.push(() => bridge.close());
+    const ipc = createCompanionIpcClient({
+      token,
+      socketPath,
+      initialPolicy: bridge.getPolicy(),
+      log: vi.fn(),
+    });
+    const run = (/** @type {string[]} */ args) => runCompanion(args, { ...captureIo().deps, env });
+    const a = { key: 'codex:old', label: 'repo · codex' };
+    const b = { key: 'agy:new', label: 'site · agy' };
+    const c = { key: 'dsh:third', label: 'code · dsh' };
+    expect(await ipc.refreshPolicy(a)).toBe(true);
+    expect((await readCompanionStatus({ env })).candidates).toEqual([a]);
+    expect(bridge.getPolicy()).toMatchObject({ autoShareNew: false, sharedSessions: [] });
+    expect(await run(['auto-share', 'maybe'])).toBe(2);
+    expect(await run(['session', 'on'])).toBe(2);
+    expect(await run(['session', 'on', 'unknown:fake'])).toBe(1);
+    const privateKey = { key: 'claude:keep-private', label: 'private' };
+    await ipc.refreshPolicy(privateKey);
+    expect(await run(['session', 'off', privateKey.key])).toBe(0);
+    await bridge.close();
+    bridge = await start();
+    expect(bridge.getPolicy().excludedSessions).toContain(privateKey.key);
+    expect(await ipc.refreshPolicy(a)).toBe(true);
+    expect((await readCompanionStatus({ env })).candidates).toEqual([a]);
+    expect(await run(['auto-share', 'on'])).toBe(0);
+    expect(bridge.getPolicy().excludedSessions).toContain(a.key);
+    await ipc.refreshPolicy(a);
+    await ipc.refreshPolicy(privateKey);
+    await ipc.refreshPolicy(b);
+    expect(ipc.getPolicy()).toMatchObject({ selectionMode: 'all-shared', sharedSessions: [b.key] });
+    expect(await run(['session', 'on', a.key])).toBe(0);
+    expect(await run(['select', a.key])).toBe(0);
+    await ipc.refreshPolicy(c);
+    expect(ipc.getPolicy()).toMatchObject({
+      selectionMode: 'single',
+      selectedSession: a.key,
+      sharedSessions: [b.key, a.key, c.key],
+    });
+    expect(await run(['session', 'off', b.key])).toBe(0);
+    await ipc.refreshPolicy(b);
+    expect(ipc.getPolicy().sharedSessions).toEqual([a.key, c.key]);
+    expect(await run(['share', a.key])).toBe(0);
+    await bridge.close();
+    bridge = await start();
+    for (const s of [b, c]) await ipc.refreshPolicy(s);
+    expect(ipc.getPolicy()).toMatchObject({ autoShareNew: true, sharedSessions: [a.key] });
+    expect(await run(['auto-share', 'off'])).toBe(0);
+    await ipc.refreshPolicy({ key: 'new:disabled', label: 'disabled' });
+    expect(ipc.getPolicy()).toMatchObject({ autoShareNew: false, sharedSessions: [a.key] });
+    expect(await run(['session', 'off', a.key])).toBe(0);
+    expect(bridge.getPolicy()).toMatchObject({ selectedSession: null, sharedSessions: [] });
+    await bridge.close();
+    expect(await run(['auto-share', 'on'])).toBe(1);
+    expect(await run(['share', c.key])).toBe(0);
+    expect(await run(['share'])).toBe(0);
+    bridge = await start();
+    expect(await run(['auto-share', 'on'])).toBe(0);
+    await ipc.refreshPolicy(c);
+    expect(ipc.getPolicy().sharedSessions).toEqual([]);
+    const io = captureIo();
+    expect(
+      await runCompanion(['session', 'on', c.key], {
+        ...io.deps,
+        env,
+        request: vi.fn().mockResolvedValue({ status: 500, json: {} }),
+      })
+    ).toBe(1);
+    expect(io.err.join(' ')).toContain('Failed to update sharing');
+  });
+
+  test('manages explicit reply permission only through the local bridge', async () => {
+    const env = { ...process.env, ECHAN_HOME: fresh('replies-') };
+    ensureAuthToken(env.ECHAN_HOME);
+    const io = captureIo();
+    const request = vi.fn();
+    const deps = { ...io.deps, env, request };
+    const target = 'codex:01234567-1234-1234-1234-abcdefabcdef';
+    const device = 'dev-abcd';
+    for (const args of [[], ['off', 'other'], ['allow', device], ['allow', device, 'agy:1']]) {
+      expect(await runCompanion(['replies', ...args], deps)).toBe(2);
+    }
+    expect(request).not.toHaveBeenCalled();
+    request.mockResolvedValueOnce({ status: 200, json: { ok: true, expiresAt: 100000 } });
+    expect(await runCompanion(['replies', 'allow', device, target], deps)).toBe(0);
+    expect(request.mock.calls[0][0]).toMatchObject({
+      path: '/v1/admin/replies-allow',
+      json: { deviceId: device, sessionKey: target },
+    });
+    request.mockResolvedValueOnce({ status: 200, json: { ok: true } });
+    expect(await runCompanion(['replies', 'off'], deps)).toBe(0);
+    expect(request.mock.calls[1][0]).toMatchObject({ path: '/v1/admin/replies-off' });
+    request.mockResolvedValueOnce({ status: 400, json: { ok: false, error: 'not shared' } });
+    expect(await runCompanion(['replies', 'allow', device, target], deps)).toBe(1);
+    expect(io.err.join(' ')).toContain('not shared');
+    expect(await runCompanion(['replies', 'allow-desktop', device, 'agy:test'], deps)).toBe(2);
+    request.mockResolvedValueOnce({ status: 200, json: { ok: true, expiresAt: 100000 } });
+    expect(await runCompanion(['replies', 'allow-desktop', device, target], deps)).toBe(0);
+    expect(request.mock.calls.at(-1)?.[0]).toMatchObject({
+      path: '/v1/admin/replies-allow-desktop',
+      timeoutMs: 16000,
+      json: { deviceId: device, sessionKey: target },
+    });
+    expect(io.out.join(' ')).toContain('later');
+    request.mockRejectedValueOnce(Error('offline'));
+    expect(await runCompanion(['replies', 'allow', device, target], deps)).toBe(1);
+  });
+
+  test('does not report offline sharing success on an ambiguous transport failure', async () => {
+    const env = { ...process.env, ECHAN_HOME: fresh('ipc-') };
+    ensureAuthToken(env.ECHAN_HOME);
+    const io = captureIo();
+    const request = vi.fn().mockRejectedValue(new Error('timed out'));
+    const deps = { ...io.deps, env, request };
+    expect(await runCompanion(['share'], deps)).toBe(1);
+    expect(io.out.join(' ')).not.toContain('offline');
+    expect(io.err.join(' ')).toContain('confirm');
   });
 
   test('prints help, reports offline status, and allows offline route/share/select/captions without Electron', async () => {

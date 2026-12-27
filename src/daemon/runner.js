@@ -67,6 +67,17 @@ export function createRunner({ run, log, onIdle = () => {} }) {
   return {
     start,
     cancel,
+    async whenIdle() {
+      // A cancelled synthesis may take time to unwind. A stop can release
+      // waiters immediately, before any replacement job has to finish.
+      while (current) {
+        const active = current;
+        await new Promise((resolve) => {
+          active.cancels.push(() => resolve(undefined));
+          void active.done.then(resolve, resolve);
+        });
+      }
+    },
     get busy() {
       return current !== null;
     },

@@ -24,6 +24,7 @@ import { redactReply, toSpeech } from './speech.js';
  *     transcript_path?: unknown,
  *     transcriptPath?: unknown,
  *     turn_id?: unknown,
+ *     agent_id?: unknown,
  *     terminationReason?: unknown,
  *     conversationId?: unknown,
  *     session_id?: unknown,

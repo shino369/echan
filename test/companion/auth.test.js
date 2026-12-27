@@ -48,9 +48,15 @@ describe('companion pairing auth and revocation (2b)', () => {
     expect(disk).not.toContain(token);
     expect(auth.verifyToken(token)).toMatchObject({ id: approved.device.id, name: 'Pixel 8a' });
 
+    // Session preferences survive a bridge restart without joining public device records.
+    expect(auth.saveMuted(approved.device.id, new Set(['agy:private']))).toBe(true);
+    expect(createAuthStore(file).muted(approved.device.id)).toEqual(new Set(['agy:private']));
+    expect(JSON.stringify(auth.listDevices())).not.toContain('private');
     // Revoking immediately rejects the old token.
     expect(auth.revokeDevice(approved.device.id)).toBe(true);
     expect(auth.verifyToken(token)).toBeNull();
+    expect(auth.muted(approved.device.id).size).toBe(0);
+    expect(auth.saveMuted(approved.device.id, new Set())).toBe(false);
     expect(auth.listDevices()[0].revokedAt).toBe(clock);
   });
 

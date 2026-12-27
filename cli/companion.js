@@ -3,7 +3,7 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { request as clientRequest } from '../src/shared/client.js';
+import { NotRunningError, request as clientRequest } from '../src/shared/client.js';
 import {
   companionPath,
   companionSocketPath,
@@ -11,7 +11,11 @@ import {
   ensureAuthToken,
   readAuthToken,
 } from '../src/shared/paths.js';
-import { COMPANION_ROUTES, normalizeCompanionPolicy } from '../src/daemon/companion.js';
+import {
+  changeShares,
+  COMPANION_ROUTES,
+  normalizeCompanionPolicy,
+} from '../src/daemon/companion.js';
 import {
   loadCompanionPolicy,
   saveCompanionPolicy,
@@ -29,9 +33,16 @@ export const COMPANION_USAGE = `Usage: echan companion <subcommand> [options]
   pair                         Start a 90s one-time pairing session and print code + confirm code
   approve [<claimId>]          Approve the pending device pairing claim
   devices                      List paired and revoked devices
+  replies allow <deviceId> codex:<threadId>
+                               Allow text input to one shared live Codex CLI thread for 15 minutes
+  replies allow-desktop <deviceId> codex:<threadId>
+                               Allow queued Desktop input for 15 minutes. It may arrive later.
+  replies off                  Withdraw input permission without changing playback
   revoke <deviceId>            Immediately revoke a paired device
   route <pc|phone|both|hold> [--force]
                                Switch audio output route (pc works even offline)
+  auto-share <on|off>          Automatically share newly seen sessions while enabled
+  session <on|off> <key>       Share or unshare one known session on the running bridge
   share <sessionKey...>        Set shared session keys (e.g. agy:conv1 codex:s2)
   select <sessionKey|all>      Select one session or all shared sessions for audio
   captions <on|off>            Enable or disable sending caption text to the companion`;
@@ -72,7 +83,7 @@ export async function runCompanion(args, deps) {
       path: `/v1/admin/${action}`,
       json,
       token,
-      timeoutMs: 2000,
+      timeoutMs: action.startsWith('replies-allow') ? 16000 : 2000,
     });
     return res;
   }
@@ -181,6 +192,47 @@ export async function runCompanion(args, deps) {
     return 0;
   }
 
+  if (sub === 'replies') {
+    const [action, deviceId, sessionKey] = rest;
+    const off = action === 'off' && rest.length === 1;
+    const desktop = action === 'allow-desktop';
+    if (
+      !off &&
+      ((action !== 'allow' && !desktop) ||
+        rest.length !== 3 ||
+        !deviceId ||
+        !sessionKey.startsWith('codex:'))
+    ) {
+      deps.err(
+        'Usage: echan companion replies allow|allow-desktop <deviceId> codex:<threadId> | replies off'
+      );
+      return 2;
+    }
+    try {
+      const res = off
+        ? await admin('replies-off')
+        : await admin(desktop ? 'replies-allow-desktop' : 'replies-allow', {
+            deviceId,
+            sessionKey,
+          });
+      if (res.status !== 200 || !res.json?.ok) {
+        deps.err(`Reply permission failed: ${res.json?.error ?? res.status}`);
+        return 1;
+      }
+      deps.out(
+        off
+          ? 'Replies disabled.'
+          : desktop
+            ? `Codex Desktop queue enabled until ${new Date(res.json.expiresAt).toISOString()}. Messages can run tools and arrive later, even after revocation. Use echan companion replies off to end access.`
+            : `Codex input enabled until ${new Date(res.json.expiresAt).toISOString()}. Closing the CLI window may leave the session running. Use echan companion replies off to end access.`
+      );
+      return 0;
+    } catch {
+      deps.err('Could not confirm reply permissions. Check echan companion status.');
+      return 1;
+    }
+  }
+
   if (sub === 'revoke') {
     const id = rest[0];
     if (!id) {
@@ -230,6 +282,28 @@ export async function runCompanion(args, deps) {
     }
   }
 
+  if (sub === 'auto-share' || sub === 'session') {
+    const [flag, key] = rest;
+    if (
+      (flag !== 'on' && flag !== 'off') ||
+      (sub === 'session' ? rest.length !== 2 || !key.trim() : rest.length !== 1)
+    ) {
+      deps.err('Usage: echan companion auto-share <on|off> | session <on|off> <key>');
+      return 2;
+    }
+    try {
+      const res = await admin('sharing', { enabled: flag === 'on', ...(key && { key }) });
+      if (res.status === 200 && res.json?.ok) {
+        deps.out('Sharing updated.');
+        return 0;
+      }
+      deps.err(res.json?.error ?? 'Failed to update sharing.');
+    } catch {
+      deps.err('Could not confirm sharing. Check companion status before retrying.');
+    }
+    return 1;
+  }
+
   if (sub === 'share') {
     const sharedSessions = rest.filter((s) => s.trim());
     try {
@@ -238,11 +312,15 @@ export async function runCompanion(args, deps) {
         deps.out(`Shared sessions: ${res.json.policy.sharedSessions.join(', ') || '(none)'}`);
         return 0;
       }
-    } catch {
+    } catch (error) {
+      if (!(error instanceof NotRunningError)) {
+        deps.err('Could not confirm sharing. Check companion status before retrying.');
+        return 1;
+      }
       const cur = loadCompanionPolicy(policyFile).policy;
       const saved = saveCompanionPolicy(
         policyFile,
-        normalizeCompanionPolicy({ ...cur, enabled: true, sharedSessions })
+        normalizeCompanionPolicy({ ...cur, enabled: true, ...changeShares(cur, sharedSessions) })
       );
       deps.out(`Shared sessions (offline): ${saved.sharedSessions.join(', ') || '(none)'}`);
       return 0;

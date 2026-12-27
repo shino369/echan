@@ -5,7 +5,9 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { normalizeCompanionPolicy } from '../../src/daemon/companion.js';
+import { request } from '../../src/shared/client.js';
+import { daemonSocketPath } from '../../src/shared/paths.js';
+import { changeShares, normalizeCompanionPolicy } from '../../src/daemon/companion.js';
 import {
   loadCompanionPolicy,
   saveCompanionPolicy,
@@ -18,7 +20,7 @@ import {
   isAllowedOrigin,
   sessionCookieHeader,
 } from './auth.js';
-import { createInbox } from './inbox.js';
+import { createInbox, DEFAULT_INBOX_LIMITS } from './inbox.js';
 import { startCompanionIpcServer } from './ipc.js';
 import {
   chunkPcm,
@@ -28,6 +30,8 @@ import {
   PROTOCOL_VERSION,
 } from './protocol.js';
 import { acceptWebSocket } from './ws.js';
+import { createReplies } from './replies.js';
+import { codexThreadId } from './codex.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '../..');
@@ -93,6 +97,10 @@ async function readJsonBody(req) {
  *   inboxOptions?: Parameters<typeof createInbox>[0],
  *   wsOptions?: Parameters<typeof acceptWebSocket>[3],
  *   now?: () => number,
+ *   daemonIpcPath?: string,
+ *   verifyDaemon?: (id:string) => Promise<boolean>,
+ *   openCodex?: typeof import('./codex.js').openCodex,
+ *   openDesktop?: typeof import('./codex.js').openCodex,
  *   log: (line: string) => void,
  *   onExit?: () => void,
  * }} options
@@ -112,12 +120,43 @@ export async function startCompanionBridge({
   inboxOptions = {},
   wsOptions = {},
   now = Date.now,
+  openCodex,
+  openDesktop,
+  daemonIpcPath = daemonSocketPath({ token: ipcToken }),
+  verifyDaemon = async (id) => {
+    const res = await request({
+      socketPath: daemonIpcPath,
+      token: ipcToken,
+      path: '/v1/status',
+      timeoutMs: 1500,
+    });
+    return res.status === 200 && res.json?.daemonId === id;
+  },
   log,
   onExit,
 }) {
   const epoch = `boot-${randomBytes(4).toString('hex')}`;
   const auth = createAuthStore(devicesFile, { now });
   const inbox = createInbox({ ...inboxOptions, now });
+  const memoryLimit = inboxOptions.maxBytes ?? DEFAULT_INBOX_LIMITS.maxBytes;
+  // An explicit Hold or a policy restored from disk never opts into collection.
+  // Only a dropped paired phone can create this in-memory authorization.
+  /** @type {{device:string,routeGen:number,collecting:boolean}|null} */
+  let interrupted = null;
+  /** @param {unknown} key @param {number} gen */
+  function mayRetain(key, gen) {
+    return (
+      interrupted !== null &&
+      interrupted.routeGen === gen &&
+      policy.routeGen === gen &&
+      policy.enabled &&
+      policy.route === 'hold' &&
+      policy.desiredRoute === 'phone' &&
+      typeof key === 'string' &&
+      policy.sharedSessions.includes(key) &&
+      (policy.selectionMode === 'all-shared' || policy.selectedSession === key)
+    );
+  }
 
   // Load initial persisted policy (if absent, start enabled=true on route=pc without leaking).
   const initialLoaded = loadCompanionPolicy(policyFile, { phoneConnected: false });
@@ -144,6 +183,7 @@ export async function startCompanionBridge({
    *   routeGen: number,
    *   sessionId: string,
    *   totalSamples: number,
+   *   itemId?: string,
    * }} QueuedAudioItem
    * @typedef {{
    *   id: string,
@@ -153,6 +193,7 @@ export async function startCompanionBridge({
    *   seq: number,
    *   seenReq: Set<string>,
    *   slowDropped: Set<string>,
+   *   muted: Set<string>,
    *   audioQueue: QueuedAudioItem[],
    *   burstRemaining: Map<number, number>,
    *   paceTimer: ReturnType<typeof setTimeout> | null,
@@ -161,25 +202,128 @@ export async function startCompanionBridge({
    */
   /** @type {Set<PeerConn>} */
   const peers = new Set();
-  /** @type {Map<string, { sessionId: string, harness: string, label: string, kind: string, at: number }>} */
+  /** @type {Map<string, { sessionId: string, harness: string, label: string, kind: string, at: number,muteId?:string }>} */
   const sessionStates = new Map();
+  // Private tray discovery is separate from phone-visible state. Only the
+  // bridge edits the current allow-list, even when a menu is already open.
+  /** @type {Map<string,string>} */
+  const candidates = new Map();
+
+  /** @param {import('../../src/daemon/companion.js').ShareCandidate} entry */
+  function observeSession({ key, label }) {
+    candidates.delete(key);
+    candidates.set(key, label);
+    if (candidates.size > 64) candidates.delete(candidates.keys().next().value ?? '');
+    if (
+      policy.enabled &&
+      policy.autoShareNew &&
+      !policy.sharedSessions.includes(key) &&
+      !policy.excludedSessions.includes(key)
+    ) {
+      updatePolicy({ sharedSessions: [...policy.sharedSessions, key] });
+    }
+  }
+
+  /** @param {Record<string,unknown>} body */
+  function editSharing({ key, enabled }) {
+    if (typeof enabled !== 'boolean') return { ok: false, error: 'invalid sharing choice' };
+    if (key === undefined) {
+      // Turning this on must leave already visible, unchecked rows private.
+      const excludedSessions = enabled
+        ? changeShares(policy, policy.sharedSessions, candidates.keys()).excludedSessions
+        : policy.excludedSessions;
+      return {
+        ok: true,
+        policy: updatePolicy({
+          autoShareNew: enabled,
+          excludedSessions,
+          ...(enabled && !policy.selectedSession && { selectionMode: 'all-shared' }),
+        }),
+      };
+    }
+    if (typeof key !== 'string' || (!candidates.has(key) && !policy.sharedSessions.includes(key)))
+      return { ok: false, error: 'unknown session' };
+    const shared = new Set(policy.sharedSessions);
+    if (enabled) shared.add(key);
+    else shared.delete(key);
+    return {
+      ok: true,
+      policy: updatePolicy({
+        sharedSessions: [...shared],
+        ...(!enabled && { excludedSessions: [key] }),
+        ...(enabled && !policy.selectedSession && { selectionMode: 'all-shared' }),
+      }),
+    };
+  }
   /** @type {Map<string, string>} host sessionKey -> current opaque sessionId (s1, s2, ...) */
   const keyToSessionId = new Map();
   /** @type {Map<string, Set<string>>} host sessionKey -> all opaque sessionIds ever assigned */
   const keyToAllSessionIds = new Map();
   /** @type {Map<string, string>} opaque sessionId -> host sessionKey */
   const sessionIdToKey = new Map();
+  // Never include the real turn ID in the public session state or inbox.
+  /** @type {Map<string,{turnId:string,daemonId:string}>} */
+  const codexTurns = new Map();
+  /** @type {string|null} */
+  let activeDaemon = null;
+  const replies = createReplies({
+    verifyDaemon,
+    open: openCodex,
+    desktop: openDesktop,
+    now,
+    resolve(deviceId, key) {
+      if (!policy.enabled || !policy.sharedSessions.includes(key)) return null;
+      // A local administrative write can race an IPC failure. Never grant
+      // more than the intersection of the current and persisted policies.
+      const disk = loadCompanionPolicy(policyFile);
+      if (!disk.ok || !disk.policy.enabled || !disk.policy.sharedSessions.includes(key))
+        return null;
+      const peer = [...peers].find((p) => p.deviceId === deviceId && p.ws.readyState === 1);
+      const sessionId = keyToSessionId.get(key);
+      if (!peer || !sessionId || sessionIdToKey.get(sessionId) !== key) return null;
+      const state = sessionStates.get(sessionId);
+      const origin = codexTurns.get(sessionId);
+      if (!state || state.harness !== 'codex' || state.kind === 'approval' || !origin) return null;
+      return { peerId: peer.id, sessionId, label: state.label, kind: state.kind, ...origin };
+    },
+    notify(peerId, access) {
+      const peer = [...peers].find((p) => p.id === peerId);
+      if (peer) sendControl(peer, { type: 'reply.access', access });
+    },
+  });
   let streamSeq = 0;
 
   /**
    * Active incoming daemon speech streams keyed by daemon generation ID.
-   * @type {Map<string, { streamId: number, sessionId: string, routeGen: number, rate: number, seq: number, lines: import('./inbox.js').InboxLine[], chunks: Buffer[], totalSamples: number, dropped: boolean }>}
+   * @type {Map<string, { streamId: number, sessionId: string, routeGen: number, rate: number, seq: number, lines: import('./inbox.js').InboxLine[], chunks: Buffer[], totalSamples: number, dropped: boolean,inboxKey:string|null,quiet:Set<string> }>}
    */
   const liveStreams = new Map();
+  /** @type {ReturnType<typeof setTimeout>|undefined} */
+  let inboxDeadline;
+  function discardOffline() {
+    clearTimeout(inboxDeadline);
+    for (const [id, st] of liveStreams) if (st.inboxKey) liveStreams.delete(id);
+  }
+  function retireSpeech() {
+    discardOffline();
+    liveStreams.clear();
+    for (const peer of peers) stopPeerPacer(peer);
+  }
+  /** @param {{sessionKey?:unknown,routeGen?:number,inboxOnly?:boolean}} msg */
+  function acceptsSpeech(msg) {
+    if (typeof msg.sessionKey === 'string' && !policy.sharedSessions.includes(msg.sessionKey))
+      return false;
+    if (msg.inboxOnly) return msg.routeGen !== undefined && mayRetain(msg.sessionKey, msg.routeGen);
+    return (
+      policy.route !== 'hold' && (msg.routeGen === undefined || msg.routeGen === policy.routeGen)
+    );
+  }
 
   const staticFiles = new Map([
     ['/', path.join(WEB_ROOT, 'index.html')],
     ['/app.js', path.join(WEB_ROOT, 'app.js')],
+    ['/reply.js', path.join(WEB_ROOT, 'reply.js')],
+    ['/src/shared/reply-text.js', path.join(REPO_ROOT, 'src/shared/reply-text.js')],
     ['/style.css', path.join(WEB_ROOT, 'style.css')],
     ['/manifest.webmanifest', path.join(WEB_ROOT, 'manifest.webmanifest')],
     ['/motions.json', path.join(REPO_ROOT, 'motions.json')],
@@ -193,6 +337,21 @@ export async function startCompanionBridge({
     ),
   ]);
 
+  /** @param {string} sessionId */
+  function retireSession(sessionId) {
+    sessionStates.delete(sessionId);
+    codexTurns.delete(sessionId);
+    // Drop stale controls before advertising a replacement. A remapped key
+    // still owns its earlier inbox items until the PC withdraws the share.
+    for (const peer of [...peers]) {
+      if (
+        !sendControl(peer, { type: 'session.retired', sessionId }) ||
+        !sendControl(peer, { type: 'inbox.page', items: publicInbox() })
+      )
+        peer.ws.terminate('stale session mapping');
+    }
+  }
+
   /** @param {unknown} sessionId @param {unknown} sessionKey */
   function recordSessionMapping(sessionId, sessionKey) {
     if (
@@ -202,14 +361,20 @@ export async function startCompanionBridge({
       !sessionKey
     )
       return;
+    const previousSelection = publicSelectedSession();
     const prevKey = sessionIdToKey.get(sessionId);
     if (prevKey && prevKey !== sessionKey) {
       if (keyToSessionId.get(prevKey) === sessionId) keyToSessionId.delete(prevKey);
       keyToAllSessionIds.get(prevKey)?.delete(sessionId);
-      inbox.purgeSession(sessionId);
-      sessionStates.delete(sessionId);
+      purgeAudio(sessionId);
+      retireSession(sessionId);
     }
+    const priorId = keyToSessionId.get(sessionKey);
     keyToSessionId.set(sessionKey, sessionId);
+    if (priorId && priorId !== sessionId) {
+      inbox.remapSession(priorId, sessionId);
+      retireSession(priorId);
+    }
     let all = keyToAllSessionIds.get(sessionKey);
     if (!all) {
       all = new Set();
@@ -217,6 +382,11 @@ export async function startCompanionBridge({
     }
     all.add(sessionId);
     sessionIdToKey.set(sessionId, sessionKey);
+    replies.refresh();
+    // A saved selection may acquire its public ID after the phone's initial hello.
+    if (publicSelectedSession() !== previousSelection) {
+      for (const peer of peers) sendSnapshot(peer);
+    }
   }
 
   /** @returns {string[] | null} */
@@ -275,6 +445,51 @@ export async function startCompanionBridge({
     }
   }
 
+  // Replay queues always include the final marker for their session.
+  // Remove unsent frames and silence already-buffered audio on the client.
+  /** @param {string} sessionId */
+  function purgeAudio(sessionId) {
+    inbox.purgeSession(sessionId);
+    for (const [gen, st] of liveStreams) {
+      if (st.sessionId !== sessionId) continue;
+      liveStreams.delete(gen);
+      if (st.inboxKey) continue;
+      for (const peer of peers) {
+        clearPeerStream(peer, st.streamId);
+        peer.slowDropped.delete(gen);
+      }
+      broadcastControl(
+        {
+          type: 'speech.cancel',
+          sessionId,
+          streamId: st.streamId,
+          generation: gen,
+          routeGen: st.routeGen,
+        },
+        { bypassBackpressure: true }
+      );
+    }
+    for (const peer of peers) {
+      const end = peer.audioQueue.find(
+        (item) => item.kind === 'end' && item.sessionId === sessionId
+      );
+      if (!end) continue;
+      clearPeerStream(peer, end.streamId);
+      if (!peer.audioQueue.length) stopPeerPacer(peer);
+      sendControl(
+        peer,
+        {
+          type: 'speech.cancel',
+          sessionId,
+          streamId: end.streamId,
+          generation: end.generation,
+          routeGen: end.routeGen,
+        },
+        { bypassBackpressure: true }
+      );
+    }
+  }
+
   /** @param {PeerConn} peer */
   function stopPeerPacer(peer) {
     if (peer.paceTimer) {
@@ -306,6 +521,7 @@ export async function startCompanionBridge({
             routeGen: item.routeGen,
             sessionId: item.sessionId,
             totalSamples: item.totalSamples,
+            ...(item.itemId ? { itemId: item.itemId } : {}),
           });
         }
         continue;
@@ -351,6 +567,69 @@ export async function startCompanionBridge({
     }
   }
 
+  /** @param {PeerConn} peer @param {string} sessionId */
+  function muteState(peer, sessionId) {
+    const key = sessionIdToKey.get(sessionId);
+    const muteId = sessionStates.get(sessionId)?.muteId;
+    return key && muteId && keyToSessionId.get(key) === sessionId
+      ? { muteId, muted: peer.muted.has(key) }
+      : {};
+  }
+
+  /** @param {PeerConn} peer @param {import('./protocol.js').MuteMsg} msg */
+  function setMute(peer, { sessionId, muteId, muted }) {
+    const key = sessionIdToKey.get(sessionId);
+    // s1 can be recycled after a daemon restart. A tap on an old row
+    // must never affect the session that inherited the same opaque ID.
+    if (
+      !peers.has(peer) ||
+      !key ||
+      !policy.sharedSessions.includes(key) ||
+      muteState(peer, sessionId).muteId !== muteId
+    ) {
+      sendControl(peer, { type: 'error', error: 'unknown or unshared session' });
+      return;
+    }
+    const next = new Set(peer.muted);
+    if (muted) next.add(key);
+    else next.delete(key);
+    try {
+      if (!auth.saveMuted(peer.deviceId, next)) throw Error('device revoked');
+    } catch {
+      sendControl(peer, { type: 'error', error: 'cannot save mute' });
+      return;
+    }
+    peer.muted = next;
+    if (muted) {
+      // Do not stop another session's pacer or a user-requested replay.
+      // Once silenced a stream stays silent, even if unmuted mid-sentence.
+      for (const st of liveStreams.values()) {
+        if (st.inboxKey || sessionIdToKey.get(st.sessionId) !== key) continue;
+        st.quiet.add(peer.id);
+        clearPeerStream(peer, st.streamId);
+      }
+      for (const item of [...peer.audioQueue]) {
+        if (
+          item.kind === 'end' &&
+          sessionIdToKey.get(item.sessionId) === key &&
+          !item.generation.startsWith('replay-')
+        )
+          clearPeerStream(peer, item.streamId);
+      }
+      if (!peer.audioQueue.length && !peer.burstRemaining.size) stopPeerPacer(peer);
+    }
+    // A tiny, reliable acknowledgement changes only the requested row. A
+    // lost update could leave already buffered automatic audio playing.
+    if (
+      !sendControl(
+        peer,
+        { type: 'session.muted', sessionId, muteId, muted },
+        { bypassBackpressure: true }
+      )
+    )
+      peer.ws.terminate('mute state unavailable');
+  }
+
   /** @param {PeerConn} peer */
   function sendSnapshot(peer) {
     sendControl(peer, {
@@ -361,7 +640,11 @@ export async function startCompanionBridge({
       selectionMode: policy.selectionMode,
       selectedSession: publicSelectedSession(),
       captions: policy.captions,
-      sessions: publicSessions(),
+      sessions: publicSessions().map(({ muteId: _, ...session }) => ({
+        ...session,
+        ...muteState(peer, session.sessionId),
+      })),
+      reply: replies.access(peer),
       inbox: publicInbox(),
     });
   }
@@ -374,6 +657,8 @@ export async function startCompanionBridge({
     });
     policy = res.policy;
     if (res.ok) {
+      interrupted = null;
+      retireSpeech();
       broadcastControl({
         type: 'route',
         route: policy.route,
@@ -388,17 +673,37 @@ export async function startCompanionBridge({
   function updatePolicy(patch) {
     const prevShared = new Set(policy.sharedSessions);
     const nextMerged = normalizeCompanionPolicy({ ...policy, ...patch, enabled: true });
+    if (patch.sharedSessions) {
+      nextMerged.excludedSessions = changeShares(
+        policy,
+        nextMerged.sharedSessions,
+        patch.excludedSessions
+      ).excludedSessions;
+    }
     if (
       nextMerged.selectedSession &&
-      nextMerged.sharedSessions.length > 0 &&
+      (nextMerged.sharedSessions.length > 0 || patch.sharedSessions) &&
       !nextMerged.sharedSessions.includes(nextMerged.selectedSession)
     ) {
       nextMerged.selectedSession = null;
     }
+    // Adding a session cannot invalidate another session's in-flight inbox
+    // entry. Fence withdrawals even before their first frame has arrived.
+    const nextShared = new Set(nextMerged.sharedSessions);
+    const scopeChanged =
+      interrupted &&
+      (policy.selectedSession !== nextMerged.selectedSession ||
+        policy.selectionMode !== nextMerged.selectionMode ||
+        policy.captions !== nextMerged.captions ||
+        policy.sharedSessions.some((key) => !nextShared.has(key)));
+    if (scopeChanged) nextMerged.routeGen = policy.routeGen + 1;
     policy = saveCompanionPolicy(policyFile, nextMerged);
+    if (scopeChanged && interrupted) {
+      interrupted.routeGen = policy.routeGen;
+      discardOffline();
+    }
     // Purge history for any session removed from shared scope (Design §3.4), matching both
     // raw keys and mapped opaque session IDs (s1, s2, ...).
-    const nextShared = new Set(policy.sharedSessions);
     for (const removed of prevShared) {
       if (!nextShared.has(removed)) {
         inbox.purgeSession(removed);
@@ -406,12 +711,14 @@ export async function startCompanionBridge({
         const allIds = keyToAllSessionIds.get(removed);
         if (allIds) {
           for (const opaque of allIds) {
-            inbox.purgeSession(opaque);
+            purgeAudio(opaque);
             sessionStates.delete(opaque);
+            codexTurns.delete(opaque);
           }
         }
       }
     }
+    replies.refresh();
     for (const peer of peers) sendSnapshot(peer);
     return policy;
   }
@@ -419,6 +726,10 @@ export async function startCompanionBridge({
   /** @param {string} deviceId */
   function revokeDevice(deviceId) {
     const ok = auth.revokeDevice(deviceId);
+    if (interrupted?.device === deviceId) {
+      interrupted = null;
+      discardOffline();
+    }
     if (!ok) return false;
     for (const peer of [...peers]) {
       if (peer.deviceId === deviceId) {
@@ -428,17 +739,20 @@ export async function startCompanionBridge({
           { type: 'revoked', reason: 'device revoked' },
           { bypassBackpressure: true }
         );
-        peer.ws.close(4001, 'revoked');
+        // close() can run the disconnect handler synchronously.
         peers.delete(peer);
+        peer.ws.close(4001, 'revoked');
       }
     }
     if (peers.size === 0 && policy.route === 'phone') {
       const held = transitionCompanionRoute(policyFile, 'hold', { phoneConnected: false });
       policy = held.policy;
+      retireSpeech();
     }
     if (!auth.listDevices().some((d) => d.revokedAt === null)) {
       inbox.clear();
     }
+    replies.refresh();
     return true;
   }
 
@@ -449,7 +763,7 @@ export async function startCompanionBridge({
    */
   function streamReplayToPeer(peer, entry) {
     stopPeerPacer(peer);
-    for (const gen of liveStreams.keys()) peer.slowDropped.add(gen);
+    for (const [gen, stream] of liveStreams) if (!stream.inboxKey) peer.slowDropped.add(gen);
     const streamId = ++streamSeq;
     const generation = `replay-${streamId}`;
     const routeGen = policy.routeGen;
@@ -498,18 +812,50 @@ export async function startCompanionBridge({
       routeGen,
       sessionId: entry.sessionId,
       totalSamples: entry.totalSamples,
+      itemId: entry.id,
     });
     pumpPeerAudio(peer);
   }
 
   /** @param {PeerConn} peer @param {string} rawText */
   function handleClientMessage(peer, rawText) {
+    if (!peers.has(peer) || peer.ws.readyState !== 1) return;
     const parsed = parseClientMessage(rawText);
     if (!parsed.ok) {
       sendControl(peer, { type: 'error', error: parsed.error });
       return;
     }
     const msg = parsed.message;
+    // Reply submissions use the server's single-use request ID, not seenReq.
+    if (msg.type === 'reply.prepare') {
+      void replies
+        .prepare(peer, msg)
+        .then((ticket) =>
+          sendControl(
+            peer,
+            ticket
+              ? { type: 'reply.ready', ...ticket, prepareId: msg.prepareId }
+              : { type: 'reply.unavailable', grantId: msg.grantId, prepareId: msg.prepareId }
+          )
+        );
+      return;
+    }
+    if (msg.type === 'reply.send') {
+      void replies
+        .submit(peer, msg)
+        .then((outcome) =>
+          sendControl(peer, { type: 'reply.result', requestId: msg.requestId, outcome })
+        );
+      return;
+    }
+    if (msg.type === 'reply.status') {
+      sendControl(peer, {
+        type: 'reply.result',
+        requestId: msg.requestId,
+        outcome: replies.status(peer.deviceId, msg.requestId),
+      });
+      return;
+    }
     if ('requestId' in msg && msg.requestId) {
       if (peer.seenReq.has(msg.requestId)) return;
       peer.seenReq.add(msg.requestId);
@@ -528,6 +874,9 @@ export async function startCompanionBridge({
         });
         sendSnapshot(peer);
         break;
+      case 'session.mute':
+        setMute(peer, msg);
+        break;
       case 'subscribe': {
         /** @type {Partial<import('../../src/daemon/companion.js').CompanionPolicy>} */
         const patch = {};
@@ -538,7 +887,11 @@ export async function startCompanionBridge({
             patch.selectedSession = null;
           } else {
             const hostKey = sessionIdToKey.get(msg.sessionId);
-            if (!hostKey || !policy.sharedSessions.includes(hostKey)) {
+            if (
+              !hostKey ||
+              keyToSessionId.get(hostKey) !== msg.sessionId ||
+              !policy.sharedSessions.includes(hostKey)
+            ) {
               sendControl(peer, { type: 'error', error: 'unknown or unshared session' });
               return;
             }
@@ -576,6 +929,7 @@ export async function startCompanionBridge({
         // Stops playback on the requesting device only (Design §2.2).
         stopPeerPacer(peer);
         for (const [gen, st] of liveStreams) {
+          if (st.inboxKey) continue;
           peer.slowDropped.add(gen);
           sendControl(
             peer,
@@ -725,6 +1079,7 @@ export async function startCompanionBridge({
       id: randomBytes(6).toString('hex'),
       deviceId: dev.id,
       deviceName: dev.name,
+      muted: auth.muted(dev.id),
       ws,
       seq: 0,
       seenReq: new Set(),
@@ -737,6 +1092,7 @@ export async function startCompanionBridge({
     // Add the new connection before replacing any older socket from the same device so a clean
     // reload/reconnect does not falsely drop peers.size to 0 and trigger Hold.
     peers.add(peer);
+    if (interrupted) interrupted.collecting = false;
     for (const prev of [...peers]) {
       if (prev !== peer && prev.deviceId === dev.id) {
         stopPeerPacer(prev);
@@ -744,6 +1100,7 @@ export async function startCompanionBridge({
         prev.ws.close(4000, 'replaced');
       }
     }
+    replies.refresh();
     log(`companion ws connected: ${dev.name} (${dev.id})`);
 
     ws.onPong(() => {
@@ -760,10 +1117,16 @@ export async function startCompanionBridge({
     ws.onClose(() => {
       stopPeerPacer(peer);
       if (!peers.delete(peer)) return;
+      replies.refresh();
       log(`companion ws closed: ${dev.name} (${dev.id})`);
       if (peers.size === 0 && policy.route === 'phone') {
         const held = transitionCompanionRoute(policyFile, 'hold', { phoneConnected: false });
         policy = held.policy;
+        retireSpeech();
+        interrupted =
+          held.ok && inbox.enabled
+            ? { routeGen: policy.routeGen, device: peer.deviceId, collecting: true }
+            : null;
         log(`companion: phone disconnected -> hold (routeGen ${policy.routeGen})`);
       }
     });
@@ -797,23 +1160,70 @@ export async function startCompanionBridge({
     socketPath: ipcSocketPath,
     token: ipcToken,
     handlers: {
-      getPolicy: () => ({ policy, connected: peers.size > 0 }),
+      getPolicy: (candidate) => {
+        if (candidate) observeSession(candidate);
+        return {
+          policy,
+          connected: peers.size > 0,
+          mutedKeys: [...new Set([...peers].flatMap((p) => [...p.muted]))].filter((key) =>
+            policy.sharedSessions.includes(key)
+          ),
+          bufferOffline:
+            interrupted?.collecting === true &&
+            interrupted.routeGen === policy.routeGen &&
+            policy.route === 'hold' &&
+            peers.size === 0,
+        };
+      },
       onState: (ev) => {
+        // The daemon owns the entire session registry, not just this event's ID.
+        if (typeof ev.daemonId === 'string' && ev.daemonId && ev.daemonId !== activeDaemon) {
+          activeDaemon = ev.daemonId;
+          discardOffline();
+          codexTurns.clear();
+          replies.clear();
+        }
+        if (typeof ev.sessionKey === 'string' && !policy.sharedSessions.includes(ev.sessionKey))
+          return;
         recordSessionMapping(ev.sessionId, ev.sessionKey);
         if (ev.sessionId) {
+          if (
+            ev.harness === 'codex' &&
+            typeof ev.codexTurn === 'string' &&
+            ev.codexTurn &&
+            typeof ev.daemonId === 'string' &&
+            ev.daemonId &&
+            ev.sessionKey === sessionIdToKey.get(ev.sessionId)
+          ) {
+            codexTurns.set(ev.sessionId, { turnId: ev.codexTurn, daemonId: ev.daemonId });
+          } else codexTurns.delete(ev.sessionId);
           sessionStates.set(ev.sessionId, {
             sessionId: ev.sessionId,
+            muteId: ev.sessionKey
+              ? (sessionStates.get(ev.sessionId)?.muteId ?? randomBytes(16).toString('hex'))
+              : undefined,
             harness: String(ev.harness),
             label: String(ev.label),
             kind: String(ev.kind),
             at: Number(ev.at),
           });
         }
-        const safeEv = { ...ev };
-        delete safeEv.sessionKey;
-        broadcastControl({ type: 'state', ...safeEv });
+        replies.refresh();
+        const { sessionId, harness, label, kind, routeGen, at } = ev;
+        for (const peer of peers)
+          sendControl(peer, {
+            type: 'state',
+            sessionId,
+            harness,
+            label,
+            kind,
+            routeGen,
+            at,
+            ...muteState(peer, sessionId),
+          });
       },
       onCaption: (ev) => {
+        if (!acceptsSpeech(ev)) return;
         recordSessionMapping(ev.sessionId, ev.sessionKey);
         const lines = Array.isArray(ev.lines) ? ev.lines : [];
         /** @type {Array<{ offset: number, text: string | null, tag: string | null }>} */
@@ -830,6 +1240,10 @@ export async function startCompanionBridge({
           pcm: null,
           totalSamples: 0,
         });
+        if (ev.inboxOnly) {
+          broadcastControl({ type: 'inbox.page', items: publicInbox() });
+          return;
+        }
         const safeEv = { ...ev };
         delete safeEv.sessionKey;
         broadcastControl({
@@ -840,9 +1254,22 @@ export async function startCompanionBridge({
         broadcastControl({ type: 'inbox.page', items: publicInbox() });
       },
       onSpeechBegin: (meta) => {
+        if (!acceptsSpeech(meta)) return;
+        if (meta.inboxOnly) {
+          // The daemon serializes inbox jobs. A second start retires an
+          // abandoned stream rather than keeping another allocation alive.
+          discardOffline();
+          inboxDeadline = setTimeout(
+            discardOffline,
+            inboxOptions.maxAgeMs ?? DEFAULT_INBOX_LIMITS.maxAgeMs
+          );
+          inboxDeadline.unref?.();
+        }
         recordSessionMapping(meta.sessionId, meta.sessionKey);
         const streamId = ++streamSeq;
+        const quiet = new Set();
         liveStreams.set(meta.generation, {
+          quiet,
           streamId,
           sessionId: meta.sessionId,
           routeGen: meta.routeGen,
@@ -852,20 +1279,26 @@ export async function startCompanionBridge({
           chunks: [],
           totalSamples: 0,
           dropped: false,
+          inboxKey: meta.inboxOnly ? meta.sessionKey : null,
         });
+        if (meta.inboxOnly) return;
         for (const peer of peers) {
+          if (peer.muted.has(meta.sessionKey)) {
+            quiet.add(peer.id);
+            continue;
+          }
           stopPeerPacer(peer);
           peer.burstRemaining.set(streamId, 3);
+          sendControl(peer, {
+            type: 'speech.begin',
+            streamId,
+            generation: meta.generation,
+            routeGen: meta.routeGen,
+            sessionId: meta.sessionId,
+            codec: 'pcm_s16le',
+            rate: meta.rate,
+          });
         }
-        broadcastControl({
-          type: 'speech.begin',
-          streamId,
-          generation: meta.generation,
-          routeGen: meta.routeGen,
-          sessionId: meta.sessionId,
-          codec: 'pcm_s16le',
-          rate: meta.rate,
-        });
       },
       onSpeechLine: (ev) => {
         const st = liveStreams.get(ev.generation);
@@ -877,23 +1310,32 @@ export async function startCompanionBridge({
           ...(ev.tag ? { tag: ev.tag } : {}),
           ...(ev.cue !== undefined ? { cue: ev.cue } : {}),
         });
-        broadcastControl({
-          type: 'speech.line',
-          streamId: st.streamId,
-          generation: ev.generation,
-          routeGen: st.routeGen,
-          sessionId: st.sessionId,
-          offset: ev.offset,
-          text: safeText,
-          ...(ev.tag ? { tag: ev.tag } : {}),
-          ...(ev.cue !== undefined ? { cue: ev.cue } : {}),
-        });
+        if (st.inboxKey) return;
+        for (const peer of peers)
+          if (peer.burstRemaining.has(st.streamId))
+            sendControl(peer, {
+              type: 'speech.line',
+              streamId: st.streamId,
+              generation: ev.generation,
+              routeGen: st.routeGen,
+              sessionId: st.sessionId,
+              offset: ev.offset,
+              text: safeText,
+              ...(ev.tag ? { tag: ev.tag } : {}),
+              ...(ev.cue !== undefined ? { cue: ev.cue } : {}),
+            });
       },
       onSpeechAudio: ({ generation, pcm }) => {
         const st = liveStreams.get(generation);
         if (!st) return;
-        if (inbox.enabled) st.chunks.push(Buffer.from(pcm));
         st.totalSamples += pcm.length / 2;
+        if (inbox.enabled && !st.dropped) {
+          if (st.totalSamples * 2 > memoryLimit) {
+            st.dropped = true;
+            st.chunks.length = 0;
+          } else st.chunks.push(Buffer.from(pcm));
+        }
+        if (st.inboxKey) return;
         const pieces = chunkPcm(pcm, PCM_CHUNK_BYTES);
         for (const piece of pieces) {
           const frame = encodeAudioFrame({
@@ -903,7 +1345,7 @@ export async function startCompanionBridge({
             payload: piece,
           });
           for (const peer of peers) {
-            if (peer.slowDropped.has(generation)) continue;
+            if (!peer.burstRemaining.has(st.streamId) || peer.slowDropped.has(generation)) continue;
             peer.audioQueue.push({
               kind: 'audio',
               streamId: st.streamId,
@@ -921,9 +1363,15 @@ export async function startCompanionBridge({
         const st = liveStreams.get(meta.generation);
         if (!st) return;
         liveStreams.delete(meta.generation);
+        if (st.inboxKey) clearTimeout(inboxDeadline);
+        if (
+          st.inboxKey &&
+          (!mayRetain(st.inboxKey, st.routeGen) || sessionIdToKey.get(st.sessionId) !== st.inboxKey)
+        )
+          return;
         const fullPcm =
           inbox.enabled && !st.dropped && st.chunks.length ? Buffer.concat(st.chunks) : null;
-        inbox.add({
+        const entry = inbox.add({
           sessionId: st.sessionId,
           status: st.dropped ? 'partial' : 'complete',
           rate: st.rate,
@@ -931,8 +1379,22 @@ export async function startCompanionBridge({
           pcm: fullPcm,
           totalSamples: st.totalSamples,
         });
+        if (st.inboxKey) {
+          broadcastControl({ type: 'inbox.page', items: publicInbox() });
+          return;
+        }
         for (const peer of peers) {
-          if (peer.slowDropped.delete(meta.generation)) continue;
+          if (st.quiet.has(peer.id) && policy.captions && st.lines.length) {
+            sendControl(peer, {
+              type: 'speech.caption',
+              sessionId: st.sessionId,
+              routeGen: st.routeGen,
+              reason: 'muted',
+              lines: st.lines.map(({ text, tag }) => ({ text, tag })),
+            });
+          }
+          if (peer.slowDropped.delete(meta.generation) || !peer.burstRemaining.has(st.streamId))
+            continue;
           peer.audioQueue.push({
             kind: 'end',
             streamId: st.streamId,
@@ -940,6 +1402,7 @@ export async function startCompanionBridge({
             routeGen: st.routeGen,
             sessionId: st.sessionId,
             totalSamples: st.totalSamples,
+            ...(entry?.playable ? { itemId: entry.id } : {}),
           });
           pumpPeerAudio(peer);
         }
@@ -949,21 +1412,31 @@ export async function startCompanionBridge({
         const st = liveStreams.get(meta.generation);
         if (!st) return;
         liveStreams.delete(meta.generation);
-        for (const peer of peers) clearPeerStream(peer, st.streamId);
-        broadcastControl(
-          {
-            type: 'speech.cancel',
-            streamId: st.streamId,
-            generation: meta.generation,
-            routeGen: st.routeGen,
-          },
-          { bypassBackpressure: true }
-        );
+        if (st.inboxKey) {
+          clearTimeout(inboxDeadline);
+          return;
+        }
+        for (const peer of peers) {
+          peer.slowDropped.delete(meta.generation);
+          if (st.quiet.has(peer.id)) continue;
+          clearPeerStream(peer, st.streamId);
+          sendControl(
+            peer,
+            {
+              type: 'speech.cancel',
+              streamId: st.streamId,
+              generation: meta.generation,
+              routeGen: st.routeGen,
+            },
+            { bypassBackpressure: true }
+          );
+        }
       },
       onHold: ({ reason }) => {
         if (policy.route === 'phone') {
           const held = transitionCompanionRoute(policyFile, 'hold', { phoneConnected: false });
           policy = held.policy;
+          retireSpeech();
           broadcastControl({
             type: 'route',
             route: policy.route,
@@ -973,14 +1446,34 @@ export async function startCompanionBridge({
           log(`companion: daemon reported hold (${reason})`);
         }
       },
-      onAdmin: (action, body) => {
+      onAdmin: (action, body, signal) => {
         if (action === 'status') {
           return {
             ok: true,
             url: expectedOrigin(),
             localPort: actualPort,
             connected: peers.size > 0,
-            peers: [...peers].map((p) => ({ id: p.deviceId, name: p.deviceName })),
+            candidates: [...candidates].reverse().map(([key, label]) => ({ key, label })),
+            replyTargets: publicSessions().flatMap(({ sessionId, label, kind }) => {
+              const key = sessionIdToKey.get(sessionId);
+              return key &&
+                codexThreadId(key) &&
+                keyToSessionId.get(key) === sessionId &&
+                codexTurns.has(sessionId) &&
+                kind !== 'approval'
+                ? [{ key, sessionId, label }]
+                : [];
+            }),
+            peers: [...peers].map((p) => {
+              const access = replies.access(p);
+              return {
+                id: p.deviceId,
+                name: p.deviceName,
+                ...(access && {
+                  replies: { sessionId: access.sessionId, expiresAt: access.expiresAt },
+                }),
+              };
+            }),
             policy,
             pairing: auth.pendingPairing(),
             devices: auth.listDevices(),
@@ -1004,6 +1497,20 @@ export async function startCompanionBridge({
           return r.ok ? { ok: true, device: r.device } : r;
         }
         if (action === 'devices') return { ok: true, devices: auth.listDevices() };
+        if (action === 'replies-allow' || action === 'replies-allow-desktop') {
+          if (typeof body.deviceId !== 'string' || typeof body.sessionKey !== 'string')
+            return { ok: false, error: 'missing device or session' };
+          return replies.allow(
+            body.deviceId,
+            body.sessionKey,
+            signal,
+            action === 'replies-allow-desktop'
+          );
+        }
+        if (action === 'replies-off') {
+          replies.clear();
+          return { ok: true };
+        }
         if (action === 'revoke') {
           const ok = typeof body.id === 'string' && revokeDevice(body.id);
           return ok ? { ok: true } : { ok: false, error: 'device not found' };
@@ -1011,6 +1518,7 @@ export async function startCompanionBridge({
         if (action === 'route') {
           return setRoute(body.route, { force: body.force === true });
         }
+        if (action === 'sharing') return editSharing(body);
         if (action === 'policy') {
           return { ok: true, policy: updatePolicy(body) };
         }
@@ -1046,6 +1554,8 @@ export async function startCompanionBridge({
     listDevices: () => auth.listDevices(),
     listInbox: () => publicInbox(),
     async close() {
+      const draining = replies.shutdown();
+      retireSpeech();
       if (heartbeatTimer) {
         clearInterval(heartbeatTimer);
         heartbeatTimer = null;
@@ -1055,7 +1565,7 @@ export async function startCompanionBridge({
         peer.ws.close(1001, 'bridge closing');
       }
       peers.clear();
-      await ipc.close();
+      await Promise.all([ipc.close(), draining]);
       httpServer.closeAllConnections();
       await new Promise((resolve) => httpServer.close(() => resolve(undefined)));
     },

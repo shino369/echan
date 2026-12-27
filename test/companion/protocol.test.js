@@ -11,6 +11,30 @@ import {
 } from '../../companion/bridge/protocol.js';
 
 describe('companion protocol codec (2a)', () => {
+  test('only accepts explicit mute states for a bound opaque session', () => {
+    const command = {
+      v: 1,
+      type: 'session.mute',
+      sessionId: 's7',
+      muteId: 'a'.repeat(32),
+      muted: true,
+      requestId: '1',
+    };
+    const parse = (/** @type {Record<string,unknown>} */ patch) =>
+      parseClientMessage(JSON.stringify({ ...command, ...patch }));
+    expect(parse({})).toEqual({ ok: true, message: command });
+    expect(parse({ muted: false }).ok).toBe(true);
+    for (const patch of [
+      { muted: 1 },
+      { muted: 'false' },
+      { muted: undefined },
+      { sessionId: 'codex:private' },
+      { muteId: null },
+      { muteId: 'x' },
+    ])
+      expect(parse(patch).ok).toBe(false);
+  });
+
   test('encodes and decodes 12-byte big-endian binary audio frames cleanly', () => {
     const payload = Buffer.from([1, 2, 3, 4, 5, 6]);
     const frame = encodeAudioFrame({ routeGen: 12, streamId: 7, seq: 99, payload });

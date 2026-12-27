@@ -173,6 +173,11 @@ export function createInbox(options = {}) {
       entry.played = true;
       return true;
     },
+    /** Same host session, new opaque ID after daemon registry eviction.
+     * @param {string} from @param {string} to */
+    remapSession(from, to) {
+      for (const item of items) if (item.sessionId === from) item.sessionId = to;
+    },
     /** @param {string} sessionId */
     purgeSession(sessionId) {
       for (let i = items.length - 1; i >= 0; i--) {

@@ -1,5 +1,8 @@
 node_modules
 coverage
+companion/android/build
+companion/android/.gradle
+companion/android/.kotlin
 pnpm-lock.yaml
 test-results
 playwright-report

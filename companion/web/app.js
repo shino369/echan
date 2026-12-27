@@ -4,6 +4,7 @@
 import { ChunkSchedule, parseChunk } from '/src/shared/chunks.js';
 import { LipSync, pcm16ToFloat, StreamClock } from '/src/shared/lipsync.js';
 import { createAvatar } from '/src/renderer/avatar.js';
+import { replyComposer } from './reply.js';
 
 const el = (id) => document.getElementById(id);
 const pairingScreen = el('pairing');
@@ -29,6 +30,14 @@ const unlockBtn = el('unlock-btn');
 const cueEl = el('cue');
 const stateText = el('state-text');
 const captionEl = el('caption');
+const replies = replyComposer(sendControl);
+const sessionsById = new Map();
+let captionOwner = null;
+function caption(text, sessionId) {
+  captionOwner = sessionId;
+  captionEl.textContent = text;
+  replies.caption(sessionId);
+}
 const pauseBtn = el('pause-btn');
 const stopBtn = el('stop-btn');
 const replayBtn = el('replay-btn');
@@ -162,6 +171,7 @@ function startStream(meta) {
     routeGen: meta.routeGen,
     rate,
     itemId: meta.itemId ?? null,
+    sessionId: meta.sessionId,
     clock: new StreamClock(rate, 0.12),
     schedule: new ChunkSchedule(),
     lip: new LipSync(rate),
@@ -237,7 +247,7 @@ function tickPlayback(st) {
     setMeter(speech.open, speech.vowels);
     const due = st.schedule.due(st.generation, sample).at(-1);
     if (due) {
-      if (due.text) captionEl.textContent = due.text;
+      if (due.text) caption(due.text, st.sessionId);
       if (due.cue) {
         cueEl.textContent = due.cue;
         cueAvatar(due.cue);
@@ -351,6 +361,7 @@ function renderSessions(sessions) {
     sub.textContent = STATE_LABELS[s.kind] ?? s.kind;
     left.append(title, sub);
     li.appendChild(left);
+    replies.addButton(li, s.sessionId);
     sessionList.appendChild(li);
   }
   const latest = sessions[sessions.length - 1];
@@ -400,30 +411,43 @@ function renderInbox(items) {
       };
       li.appendChild(btn);
     }
+    replies.addButton(li, item.sessionId);
     inboxList.appendChild(li);
   }
 }
 
 function handleServerMessage(msg) {
+  if (msg.type?.startsWith('reply.')) return replies.handle(msg);
   switch (msg.type) {
     case 'welcome':
       if (msg.modelAvailable && !audioOnly && !player) void loadAvatar();
       break;
     case 'snapshot':
+      replies.snapshot(msg.reply);
       renderRoute(msg.route, msg.routeGen);
       captionsEnabled = msg.captions !== false;
       captionsBtn.classList.toggle('active', captionsEnabled);
       captionsBtn.textContent = captionsEnabled ? '字幕 ON' : '字幕 OFF';
-      renderSessions(msg.sessions ?? []);
+      sessionsById.clear();
+      for (const s of msg.sessions ?? []) sessionsById.set(s.sessionId, s);
+      renderSessions([...sessionsById.values()]);
       renderInbox(msg.inbox ?? []);
       break;
     case 'route':
       if (msg.routeGen > currentRouteGen) stopPlayback();
       renderRoute(msg.route, msg.routeGen);
       break;
+    case 'session.retired':
+      if (activeStream?.sessionId === msg.sessionId) stopPlayback();
+      if (captionOwner === msg.sessionId) caption('返答を待っているよ', null);
+      sessionsById.delete(msg.sessionId);
+      renderSessions([...sessionsById.values()]);
+      break;
     case 'state':
+      sessionsById.delete(msg.sessionId);
+      sessionsById.set(msg.sessionId, msg);
+      renderSessions([...sessionsById.values()]);
       stateText.textContent = STATE_LABELS[msg.kind] ?? msg.kind;
-      sessionInfo.textContent = `${msg.label ?? msg.harness} · ${STATE_LABELS[msg.kind] ?? msg.kind}`;
       break;
     case 'speech.begin':
       if (msg.routeGen >= currentRouteGen) startStream(msg);
@@ -461,7 +485,7 @@ function handleServerMessage(msg) {
               );
               activeStream.schedule.add(fallback);
             } catch {
-              captionEl.textContent = cleanText;
+              caption(cleanText, activeStream.sessionId);
             }
           }
         }
@@ -477,7 +501,7 @@ function handleServerMessage(msg) {
       break;
     case 'speech.caption': {
       const first = msg.lines?.find((l) => typeof l.text === 'string' && l.text);
-      if (first) captionEl.textContent = first.text;
+      if (first) caption(first.text, msg.sessionId);
       break;
     }
     case 'inbox.page':
@@ -485,11 +509,13 @@ function handleServerMessage(msg) {
       break;
     case 'revoked':
       revoked = true;
+      replies.revoke();
+      drawer.hidden = true;
       stopPlayback();
       showPairing('PC からこの端末の許可が解除されたよ。再登録してね。');
       break;
     case 'unavailable':
-      captionEl.textContent = 'この履歴は期限切れまたは再生できないよ。';
+      caption('この履歴は期限切れまたは再生できないよ。', null);
       break;
   }
 }
@@ -497,6 +523,13 @@ function handleServerMessage(msg) {
 function connectWs() {
   if (revoked) return;
   if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+  if (ws) {
+    replies.disconnect();
+    stopPlayback();
+    caption('返答を待っているよ', null);
+    renderSessions([]);
+    renderInbox([]);
+  }
   clearTimeout(reconnectTimer);
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   const sock = new WebSocket(`${proto}${location.host}/ws`);
@@ -524,6 +557,7 @@ function connectWs() {
   };
   sock.onclose = (e) => {
     if (sock !== ws) return;
+    replies.disconnect();
     stopPlayback();
     hostStatus.textContent = '未接続';
     connDot.dataset.state = 'offline';

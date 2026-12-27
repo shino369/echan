@@ -46,7 +46,7 @@ async function readJson(req) {
 
 /**
  * @typedef {{
- *   getPolicy: () => { policy: import('../../src/daemon/companion.js').CompanionPolicy, connected: boolean },
+ *   getPolicy: (candidate?:import('../../src/daemon/companion.js').ShareCandidate) => { policy: import('../../src/daemon/companion.js').CompanionPolicy, connected: boolean, bufferOffline?: boolean, mutedKeys?:string[] },
  *   onState?: (ev: any) => void | Promise<void>,
  *   onCaption?: (ev: any) => void | Promise<void>,
  *   onSpeechBegin?: (meta: any) => void | Promise<void>,
@@ -55,7 +55,7 @@ async function readJson(req) {
  *   onSpeechEnd?: (meta: any) => void | Promise<void>,
  *   onSpeechCancel?: (meta: any) => void | Promise<void>,
  *   onHold?: (meta: { reason: string, routeGen: number }) => void | Promise<void>,
- *   onAdmin?: (action: string, body: Record<string, any>) => Record<string, unknown> | Promise<Record<string, unknown>>,
+ *   onAdmin?: (action: string, body: Record<string, any>,signal?:AbortSignal) => Record<string, unknown> | Promise<Record<string, unknown>>,
  * }} CompanionIpcHandlers
  */
 
@@ -77,6 +77,20 @@ export async function startCompanionIpcServer({ socketPath, token, handlers }) {
         req.resume();
         return sendJson(res, 200, { ok: true, ...handlers.getPolicy() });
       }
+      if (route === 'POST /v1/policy') {
+        const candidate = await readJson(req);
+        if (
+          typeof candidate?.key !== 'string' ||
+          !candidate.key.trim() ||
+          typeof candidate.label !== 'string' ||
+          !candidate.label.trim()
+        )
+          return sendJson(res, 400, { ok: false, error: 'invalid session' });
+        return sendJson(res, 200, {
+          ok: true,
+          ...handlers.getPolicy({ key: candidate.key.trim(), label: candidate.label }),
+        });
+      }
       if (route === 'POST /v1/speech/audio') {
         const pcm = await readBody(req, MAX_IPC_PCM_BYTES);
         if (!pcm) return sendJson(res, 400, { ok: false, error: 'audio payload too large' });
@@ -97,7 +111,11 @@ export async function startCompanionIpcServer({ socketPath, token, handlers }) {
         const action = parsedUrl.pathname.slice('/v1/admin/'.length);
         const body = (await readJson(req)) ?? {};
         if (!handlers.onAdmin) return sendJson(res, 404, { ok: false, error: 'admin unavailable' });
-        const answer = await handlers.onAdmin(action, body);
+        const controller = new AbortController();
+        res.once('close', () => {
+          if (!res.writableEnded) controller.abort();
+        });
+        const answer = await handlers.onAdmin(action, body, controller.signal);
         return sendJson(res, answer.ok === false ? 400 : 200, answer);
       }
       const jsonRoutes =
@@ -162,6 +180,9 @@ export function createCompanionIpcClient({
 }) {
   let policy = normalizeCompanionPolicy(initialPolicy);
   let connected = false;
+  let bufferOffline = false;
+  /** @type {Set<string>} */
+  let mutedKeys = new Set();
 
   /** @param {string} path @param {Record<string, unknown>} json */
   async function postJson(path, json) {
@@ -174,23 +195,38 @@ export function createCompanionIpcClient({
   return {
     getPolicy: () => policy,
     isConnected: () => connected,
-    async refreshPolicy() {
+    /** @param {string} key */
+    isMuted: (key) => connected && mutedKeys.has(key),
+    canBufferOffline: () => bufferOffline,
+    /** @param {import('../../src/daemon/companion.js').ShareCandidate} [candidate] */
+    async refreshPolicy(candidate) {
+      bufferOffline = false;
       // Zero-overhead fast path when companion.json does not exist and companion is disabled.
       if (policyFile && !policy.enabled && !fs.existsSync(policyFile)) {
         connected = false;
         return false;
       }
       try {
-        const res = await request({
-          socketPath,
-          method: 'GET',
-          path: '/v1/policy',
-          token,
-          timeoutMs: 1000,
+        const readPolicy = () =>
+          request({
+            socketPath,
+            method: candidate ? 'POST' : 'GET',
+            ...(candidate && { json: candidate }),
+            path: '/v1/policy',
+            token,
+            timeoutMs: 1000,
+          });
+        // A bridge restart can leave one stale keep-alive pipe. Only
+        // discovery is idempotent. Never retry speech or reply delivery.
+        const res = await readPolicy().catch((error) => {
+          if (error?.code === 'EPIPE' || error?.code === 'ECONNRESET') return readPolicy();
+          throw error;
         });
         if (res.status === 200 && res.json?.policy) {
           policy = normalizeCompanionPolicy(res.json.policy);
           connected = res.json.connected === true;
+          mutedKeys = new Set(Array.isArray(res.json.mutedKeys) ? res.json.mutedKeys : []);
+          bufferOffline = res.json.bufferOffline === true && !connected;
           return true;
         }
       } catch {
@@ -223,11 +259,12 @@ export function createCompanionIpcClient({
     /** @param {string} reason @param {number} routeGen */
     onHold: (reason, routeGen) => {
       policy = { ...policy, route: 'hold', routeGen };
+      bufferOffline = false;
       connected = false;
       void postJson('/v1/hold', { reason, routeGen }).catch(() => {});
     },
-    /** @param {{ sessionId: string, sessionKey?: string | null, routeGen: number, captions: boolean, onDrop: (err: Error) => void }} meta */
-    makeRemoteSink: ({ sessionId, sessionKey, routeGen, captions, onDrop }) =>
+    /** @param {{ sessionId: string, sessionKey?: string | null, routeGen: number, captions: boolean,inboxOnly?:boolean, onDrop: (err: Error) => void }} meta */
+    makeRemoteSink: ({ sessionId, sessionKey, routeGen, captions, inboxOnly, onDrop }) =>
       remoteSink({
         sessionId,
         routeGen,
@@ -236,7 +273,11 @@ export function createCompanionIpcClient({
         onDrop,
         transport: {
           begin: (m) =>
-            postJson('/v1/speech/begin', { ...m, ...(sessionKey ? { sessionKey } : {}) }),
+            postJson('/v1/speech/begin', {
+              ...m,
+              ...(sessionKey ? { sessionKey } : {}),
+              ...(inboxOnly ? { inboxOnly: true } : {}),
+            }),
           line: (m) => postJson('/v1/speech/line', m),
           audio: async (m) => {
             const q = new URLSearchParams({

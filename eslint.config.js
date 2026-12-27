@@ -7,6 +7,8 @@ export default [
     ignores: [
       'node_modules/',
       'coverage/',
+      'companion/android/build/',
+      'companion/android/.gradle/',
       'test-results/',
       'playwright-report/',
       'src/tools/cubism/runtime/',

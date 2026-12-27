@@ -2,6 +2,7 @@
 // - Text frames carry JSON control messages (<= 16 KiB)
 // - Binary frames carry a 12-byte big-endian header (routeGen, streamId, seq) + PCM payload (<= 64 KiB)
 import { COMPANION_ROUTES, SELECTION_MODES } from '../../src/daemon/companion.js';
+import { validReplyText } from '../../src/shared/reply-text.js';
 
 export const PROTOCOL_VERSION = 1;
 export const MAX_CONTROL_BYTES = 16 * 1024;
@@ -13,27 +14,37 @@ const MAX_UINT32 = 0xffffffff;
 const SESSION_ID_RE = /^s[0-9]{1,8}$/;
 const ITEM_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const REQ_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const REPLY_ID_RE = /^[a-f0-9]{32}$/;
 
 export const CLIENT_TYPES = new Set([
   'hello',
   'subscribe',
+  'session.mute',
   'route.request',
   'played',
   'replay',
   'stop',
   'inbox.list',
+  'reply.prepare',
+  'reply.send',
+  'reply.status',
 ]);
 
 /**
  * @typedef {{ routeGen: number, streamId: number, seq: number, payload: Buffer }} AudioFrame
  * @typedef {{ v: 1, type: 'hello', codecs: string[], modelId?: string | null }} HelloMsg
  * @typedef {{ v: 1, type: 'subscribe', selectionMode?: 'single' | 'all-shared', sessionId?: string | null, captions?: boolean, requestId?: string }} SubscribeMsg
+ * @typedef {{ v: 1, type: 'session.mute', sessionId:string, muteId:string, muted:boolean, requestId?:string }} MuteMsg
  * @typedef {{ v: 1, type: 'route.request', route: 'pc' | 'phone' | 'both' | 'hold', requestId?: string }} RouteRequestMsg
  * @typedef {{ v: 1, type: 'played', itemId: string, requestId?: string }} PlayedMsg
  * @typedef {{ v: 1, type: 'replay', itemId: string, requestId?: string }} ReplayMsg
  * @typedef {{ v: 1, type: 'stop', requestId?: string }} StopMsg
  * @typedef {{ v: 1, type: 'inbox.list', sessionId?: string | null }} InboxListMsg
- * @typedef {HelloMsg | SubscribeMsg | RouteRequestMsg | PlayedMsg | ReplayMsg | StopMsg | InboxListMsg} ClientMessage
+ * @typedef {{sessionId:string,grantId:string}} ReplyBinding
+ * @typedef {{type:'reply.prepare',v:1,acceptsQueue?:boolean,prepareId?:string} & ReplyBinding} PrepareMsg
+ * @typedef {{type:'reply.send',v:1,requestId:string,mode:string,text:string} & ReplyBinding} ReplyMsg
+ * @typedef {{type:'reply.status',v:1,requestId:string}} ReplyStatusMsg
+ * @typedef {HelloMsg | SubscribeMsg | MuteMsg | RouteRequestMsg | PlayedMsg | ReplayMsg | StopMsg | InboxListMsg | PrepareMsg | ReplyMsg | ReplyStatusMsg} ClientMessage
  */
 
 /** @param {number} n @param {string} name */
@@ -122,6 +133,52 @@ export function parseClientMessage(raw) {
   const reqId = data.requestId !== undefined ? { requestId: data.requestId } : {};
 
   switch (data.type) {
+    case 'reply.status':
+      return typeof data.requestId === 'string' && REPLY_ID_RE.test(data.requestId)
+        ? { ok: true, message: { v: 1, type: data.type, requestId: data.requestId } }
+        : { ok: false, error: 'invalid reply request' };
+    case 'reply.prepare':
+    case 'reply.send': {
+      const { sessionId, grantId, requestId, mode, text } = data;
+      if (
+        typeof sessionId !== 'string' ||
+        !SESSION_ID_RE.test(sessionId) ||
+        typeof grantId !== 'string' ||
+        !REPLY_ID_RE.test(grantId)
+      ) {
+        return { ok: false, error: 'invalid reply target' };
+      }
+      if (
+        data.type === 'reply.prepare' &&
+        data.prepareId !== undefined &&
+        (typeof data.prepareId !== 'string' || !REPLY_ID_RE.test(data.prepareId))
+      )
+        return { ok: false, error: 'invalid preparation' };
+      if (data.type === 'reply.prepare')
+        return {
+          ok: true,
+          message: {
+            v: 1,
+            type: data.type,
+            sessionId,
+            grantId,
+            acceptsQueue: data.acceptsQueue === true,
+            prepareId: data.prepareId,
+          },
+        };
+      if (
+        typeof requestId !== 'string' ||
+        !REPLY_ID_RE.test(requestId) ||
+        (mode !== 'start' && mode !== 'steer' && mode !== 'queue') ||
+        !validReplyText(text)
+      ) {
+        return { ok: false, error: 'invalid reply' };
+      }
+      return {
+        ok: true,
+        message: { v: 1, type: data.type, grantId, sessionId, requestId, mode, text },
+      };
+    }
     case 'hello': {
       const codecs =
         Array.isArray(data.codecs) &&
@@ -134,6 +191,18 @@ export function parseClientMessage(raw) {
         ok: true,
         message: { v: 1, type: 'hello', codecs, ...(modelId !== undefined && { modelId }) },
       };
+    }
+    case 'session.mute': {
+      const { sessionId, muteId, muted } = data;
+      if (
+        typeof sessionId !== 'string' ||
+        !SESSION_ID_RE.test(sessionId) ||
+        typeof muteId !== 'string' ||
+        !/^[a-f0-9]{32}$/.test(muteId) ||
+        typeof muted !== 'boolean'
+      )
+        return { ok: false, error: 'invalid session mute' };
+      return { ok: true, message: { v: 1, type: data.type, sessionId, muteId, muted, ...reqId } };
     }
     case 'subscribe': {
       if (data.selectionMode !== undefined && !SELECTION_MODES.includes(data.selectionMode)) {

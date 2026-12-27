@@ -188,6 +188,8 @@ header {
   font-weight: 600;
 }
 #caption {
+  flex: 1;
+  overflow-wrap: anywhere;
   font-size: clamp(16px, 4.4vw, 20px);
   line-height: 1.5;
   font-weight: 600;
@@ -272,6 +274,69 @@ li.row-item small {
   display: block;
   font-size: 11px;
   color: #b4b2cc;
+}
+.caption-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+li.row-item > div,
+.title-block {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+li.row-item button.chip,
+button.chip.reply {
+  flex: none;
+}
+button.chip.reply {
+  color: #dacfff;
+  background: #3c325e;
+  min-width: 54px;
+}
+#reply-sheet {
+  width: min(460px, calc(100% - 24px));
+  margin: auto auto max(12px, env(safe-area-inset-bottom));
+  background: #1d1c34;
+  color: inherit;
+  border: 1px solid #b69dfc36;
+  border-radius: 22px;
+  padding: 16px 20px 20px;
+}
+#reply-sheet::backdrop {
+  background: #0c0c19aa;
+}
+.reply-label,
+#reply-note {
+  font-size: 13px;
+  color: #c8c1e6;
+}
+#reply-close {
+  background: none;
+  font-size: 13px;
+  height: 36px;
+}
+#reply-target {
+  font-size: 18px;
+  margin: 0 0 14px;
+  overflow-wrap: anywhere;
+}
+#reply-text {
+  color: inherit;
+  background: #101120;
+  border: 1px solid #60567e;
+  border-radius: 12px;
+  width: 100%;
+  font: inherit;
+  font-size: 16px;
+  padding: 12px;
+  resize: vertical;
+}
+#reply-text:focus-visible {
+  outline: 2px solid #c5b3ff;
+}
+#reply-note {
+  margin: 8px 0 16px;
 }
 @media (orientation: landscape) and (min-width: 560px) {
   #companion {

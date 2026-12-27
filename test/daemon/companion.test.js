@@ -105,6 +105,8 @@ describe('normalizeCompanionPolicy', () => {
       avatarTarget: 'phone',
       selectionMode: 'all-shared',
       sharedSessions: ['agy:a'],
+      autoShareNew: false,
+      excludedSessions: [],
       selectedSession: 'agy:a',
       captions: false,
     });
@@ -233,6 +235,37 @@ describe('decideTarget', () => {
     expect(decideTarget(inputA, policy, { phoneConnected: true }).action).toBe('remote-audio');
     expect(decideTarget(inputB, policy, { phoneConnected: true }).action).toBe('remote-audio');
     expect(decideTarget(inputNoId, policy, { phoneConnected: true }).action).toBe('drop');
+  });
+
+  test('T09: only stop events after an authenticated phone drop can enter the offline inbox', () => {
+    const p = normalizeCompanionPolicy({
+      enabled: true,
+      route: 'hold',
+      desiredRoute: 'phone',
+      sharedSessions: ['codex:a', 'agy:b'],
+      selectedSession: 'codex:a',
+      routeGen: 9,
+    });
+    const off = { phoneConnected: false, bufferOffline: true };
+    const event = { harness: 'codex', session: 'a', event: 'stop' };
+    expect(decideTarget(event, p, off)).toMatchObject({
+      action: 'inbox',
+      playLocal: false,
+      playRemote: true,
+      showLocalAvatar: false,
+      showRemoteAvatar: false,
+      routeGen: 9,
+    });
+    expect(decideTarget({ ...event, event: 'approval' }, p, off).action).toBe('hold');
+    expect(decideTarget({ ...event, event: 'post_tool' }, p, off).action).toBe('hold');
+    expect(decideTarget({ ...event, harness: 'agy', session: 'b' }, p, off).action).toBe(
+      'state-only'
+    );
+    expect(decideTarget({ ...event, session: 'unknown' }, p, off).action).toBe('drop');
+    expect(decideTarget(event, p, { ...off, phoneConnected: true }).action).toBe('hold');
+    expect(decideTarget(event, p, { phoneConnected: false }).action).toBe('hold');
+    expect(decideTarget(event, { ...p, desiredRoute: 'pc' }, off).action).toBe('hold');
+    expect(decideTarget(event, { ...p, route: 'phone' }, off).action).toBe('hold');
   });
 
   test('holds silently without local leakage when route=hold or phone is disconnected', () => {

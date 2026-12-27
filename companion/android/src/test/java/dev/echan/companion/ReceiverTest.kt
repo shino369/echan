@@ -1,0 +1,450 @@
+package dev.echan.companion
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import java.nio.ByteBuffer
+
+class ReceiverTest {
+    private val sent = mutableListOf<JSONObject>()
+    private val audio = FakeAudio()
+    private val r = Receiver(audio) { sent.add(it) }
+    private val grant = JSONObject().put("sessionId", "s1").put("label", "Codex · A")
+        .put("grantId", "a".repeat(32))
+    private val item = JSONObject().put("sessionId", "s1").put("id", "item-1").put("playable", true)
+        .put("lines", JSONArray().put(JSONObject().put("text", "おかえり")))
+    private val begin = message("speech.begin", "sessionId" to "s1", "streamId" to 7,
+        "routeGen" to 2, "codec" to "pcm_s16le", "rate" to 24000)
+    private val ready = message("reply.ready", "sessionId" to "s1", "grantId" to grant.getString("grantId"),
+        "requestId" to "b".repeat(32), "mode" to "start")
+    private fun snap(reply: Any? = grant, route: String = "phone") =
+        message("snapshot", "route" to route, "routeGen" to 2, "reply" to reply, "captions" to true,
+            "selectedSession" to "s1", "sessions" to JSONArray().put(grant),
+            "inbox" to JSONArray().put(item))
+    private fun frame(seq: Int) = ByteBuffer.allocate(16).putInt(2).putInt(7).putInt(seq).putInt(44).array()
+
+    private val muteId = "a".repeat(32)
+    private fun shared(muted: Boolean, first: Boolean = false) = snap()
+        .put("selectionMode", "all-shared").put("selectedSession", JSONObject.NULL)
+        .put("sessions", JSONArray().put(grant.put("muted", first).put("muteId", "b".repeat(32)))
+            .put(JSONObject().put("sessionId", "s2").put("label", "語音 · agy")
+                .put("muteId", muteId).put("muted", muted)))
+
+    @Test fun anIncomingStateCannotEvictAnActiveRowBeforeItsMuteAck() {
+        val rows = JSONArray()
+        for (i in 1..128) rows.put(JSONObject().put("sessionId", "s$i")
+            .put("label", "Work $i").put("muteId", muteId))
+        val snapshot = snap(null).put("sessions", rows).put("selectionMode", "all-shared")
+        r.receive(snapshot)
+        r.arm(true)
+        r.receive(begin.put("sessionId", "s128"))
+        val live = audio.stream!!
+        r.muteSession(r.state.value.sessions.last(), true)
+        r.receive(snapshot)
+        r.receive(message("state", "sessionId" to "s129", "label" to "Work 129", "muteId" to "c".repeat(32)))
+        assertSame(live, audio.stream)
+        assertEquals(128, r.state.value.sessions.size)
+        assertEquals("s129", r.state.value.sessions.first().id)
+        r.receive(message("session.muted", "sessionId" to "s128", "muteId" to muteId, "muted" to true))
+        assertNull(audio.stream)
+        assertTrue(r.state.value.sessions.first { it.id == "s128" }.muted)
+        assertFalse(r.state.value.sessions.first().muted)
+    }
+
+    @Test fun aMuteAckCannotDropAnUnrelatedVoiceBeyondTheVisibleSessionLimit() {
+        val rows = JSONArray()
+        for (i in 1..129) rows.put(JSONObject().put("sessionId", "s$i").put("label", "Work $i")
+            .put("muteId", if (i == 2) muteId else "b".repeat(32)))
+        val snapshot = snap(null).put("sessions", rows).put("selectionMode", "all-shared")
+        r.receive(shared(false))
+        r.arm(true)
+        r.receive(message("state", "sessionId" to "s129", "label" to "Work 129", "muteId" to "b".repeat(32)))
+        r.receive(begin.put("sessionId", "s129"))
+        val voice = audio.stream!!
+        r.receive(message("session.muted", "sessionId" to "s2", "muteId" to muteId, "muted" to true))
+        assertTrue(r.state.value.sessions.first { it.id == "s2" }.muted)
+        assertSame(voice, audio.stream)
+        rows.getJSONObject(1).put("muted", true)
+        r.receive(snapshot)
+        assertTrue(r.state.value.sessions.size <= 128)
+        assertTrue(r.state.value.sessions.any { it.id == "s129" })
+        assertSame(voice, audio.stream)
+        r.receive(message("session.muted", "sessionId" to "s129", "muteId" to muteId, "muted" to true))
+        assertSame(voice, audio.stream)
+        r.receive(message("session.muted", "sessionId" to "s129", "muteId" to "b".repeat(32), "muted" to true))
+        assertNull(audio.stream)
+    }
+
+    @Test fun aMutedCaptionWaitsForTheActiveVoiceAndDoesNotStealTheReceipt() {
+        r.receive(shared(false))
+        r.arm(true)
+        r.receive(begin)
+        val voice = audio.stream!!
+        r.receive(message("speech.line", "routeGen" to 2, "streamId" to 7, "offset" to 0, "text" to "先に読む"))
+        r.bytes(frame(0))
+        r.heard(voice, 1)
+        val quiet = r.state.value.sessions.last()
+        r.muteSession(quiet, true)
+        assertEquals("session.mute", sent.single().text("type"))
+        assertEquals(muteId, sent.single().text("muteId"))
+        assertEquals("s2", sent.single().text("sessionId"))
+        assertTrue(sent.single().getBoolean("muted"))
+        r.receive(shared(true))
+        r.receive(message("speech.begin", "sessionId" to "s2", "streamId" to 8,
+            "routeGen" to 2, "codec" to "pcm_s16le", "rate" to 24000))
+        r.bytes(ByteBuffer.allocate(16).putInt(2).putInt(8).putInt(0).putInt(55).array())
+        val lines = JSONArray().put(JSONObject().put("text", "<soft>你好</soft>"))
+        r.receive(message("speech.caption", "sessionId" to "s2", "lines" to lines, "reason" to "muted"))
+        r.receive(message("inbox.page", "items" to JSONArray().put(JSONObject()
+            .put("id", "x").put("sessionId", "s2").put("lines", lines).put("playable", true))))
+        assertSame(voice, audio.stream)
+        assertEquals("先に読む", r.state.value.caption?.text)
+        assertEquals("你好", r.state.value.inbox.single().title)
+        r.receive(message("speech.end", "streamId" to 7, "routeGen" to 2, "totalSamples" to 2, "itemId" to "item-1"))
+        r.completed(voice)
+        assertEquals("s2", r.state.value.displayedSession)
+        assertEquals("你好", r.state.value.caption?.text)
+        assertEquals("item-1", sent.last().text("itemId"))
+        assertFalse(r.state.value.muted)
+        assertTrue(r.state.value.armed)
+        assertFalse(sent.any { it.text("type") == "stop" || it.text("type") == "subscribe" })
+    }
+
+    @Test fun mutingWhileSpeakingAffectsOnlyAutomaticPlaybackAndDoesNotUnmuteAReplay() {
+        r.receive(shared(false))
+        r.arm(true)
+        r.receive(begin)
+        r.receive(shared(false, first = true))
+        assertNull(audio.stream)
+        r.receive(begin)
+        assertNull(audio.stream)
+        assertTrue(r.state.value.listening)
+        r.replay("item-1", true)
+        r.receive(begin.put("replay", true).put("itemId", "item-1"))
+        assertNotNull(audio.stream)
+        r.receive(shared(false, first = true))
+        assertNotNull(audio.stream)
+        val old = r.state.value.sessions.first()
+        r.muteSession(old, false)
+        assertFalse(sent.last().getBoolean("muted"))
+        r.receive(message("session.retired", "sessionId" to "s1"))
+        r.receive(message("state", "sessionId" to "s1", "label" to "new", "muteId" to "c".repeat(32)))
+        r.muteSession(old, true)
+        assertEquals(1, sent.count { it.text("type") == "session.mute" })
+    }
+
+    @Test fun aQueuedMutedCaptionIsPurgedWhenThePcWithdrawsText() {
+        r.receive(shared(true))
+        r.arm(true)
+        r.receive(begin)
+        val source = audio.stream!!
+        r.bytes(frame(0))
+        r.receive(message("speech.caption", "sessionId" to "s2", "lines" to item.getJSONArray("lines")))
+        r.receive(shared(true).put("captions", false))
+        r.receive(shared(true))
+        r.receive(message("speech.end", "streamId" to 7, "routeGen" to 2, "totalSamples" to 2))
+        r.completed(source)
+        assertNull(r.state.value.caption)
+    }
+
+    @Test fun neverStartsAudioAfterOpeningOrReconnectingWithoutExplicitConsent() {
+        r.receive(snap())
+        r.receive(begin)
+        assertNull(audio.stream)
+        r.arm(true)
+        r.receive(begin)
+        val stream = audio.stream!!
+        r.receive(message("speech.line", "routeGen" to 2, "streamId" to 7, "offset" to 1, "text" to "あ"))
+        r.bytes(frame(0))
+        assertEquals(2L, stream.samples)
+        r.heard(stream, 1)
+        assertNull(r.state.value.caption)
+        r.heard(stream, 2)
+        assertEquals("あ", r.state.value.caption?.text)
+        r.disconnect()
+        assertNull(audio.stream)
+        assertNull(r.state.value.caption)
+        r.receive(snap())
+        r.receive(begin)
+        assertNull(audio.stream)
+        assertNull(r.state.value.form)
+    }
+
+    @Test fun routeChangesGapsAndBadLengthsDiscardOldFrames() {
+        r.receive(snap())
+        r.arm(true)
+        r.receive(begin)
+        r.bytes(frame(1))
+        assertNull(audio.stream)
+        r.arm(true)
+        r.receive(begin)
+        r.bytes(frame(0))
+        r.receive(message("speech.end", "routeGen" to 2, "streamId" to 7, "totalSamples" to 3))
+        assertNull(audio.stream)
+        r.arm(true)
+        r.receive(begin)
+        r.receive(message("route", "routeGen" to 3, "route" to "hold"))
+        assertNull(audio.stream)
+        r.receive(begin)
+        assertNull(audio.stream)
+        assertFalse(r.state.value.armed)
+    }
+
+    @Test fun aStoredReplayKeepsItsOriginWhenPlaybackReachesASubtitle() {
+        r.receive(snap(null, "pc"))
+        r.replay("item-1", true)
+        r.receive(begin.put("replay", true).put("itemId", "item-1"))
+        val stream = audio.stream!!
+        r.receive(message("speech.line", "routeGen" to 2, "streamId" to 7, "offset" to 0,
+            "text" to "保存した字幕"))
+        r.bytes(frame(0))
+        r.heard(stream, 1)
+        assertEquals("保存した字幕", r.state.value.caption?.text)
+        assertTrue(r.state.value.caption!!.replay)
+    }
+
+    @Test fun replayIsExplicitSingleUseAndAcknowledgedOnlyAfterDrain() {
+        r.receive(snap(null, "pc"))
+        val play = begin.put("replay", true).put("itemId", "item-1")
+        r.receive(play)
+        assertNull(audio.stream)
+        r.replay("item-1", true)
+        assertEquals("replay", sent.last().text("type"))
+        r.receive(play)
+        val stream = audio.stream!!
+        r.bytes(frame(0))
+        r.receive(message("speech.end", "routeGen" to 2, "streamId" to 7, "totalSamples" to 2))
+        assertNotEquals("played", sent.last().text("type"))
+        r.completed(stream)
+        assertEquals("played", sent.last().text("type"))
+        r.receive(play)
+        assertNull(audio.stream)
+    }
+
+    @Test fun lineDisplaysOnlyReadableTextAndUsesASafeCue() {
+        r.receive(snap())
+        r.arm(true)
+        r.receive(begin)
+        r.receive(message("speech.line", "routeGen" to 2, "streamId" to 7, "offset" to 0,
+            "text" to "[優しく]<soft>おかえり</soft>"))
+        r.bytes(frame(0))
+        r.heard(audio.stream!!, 1)
+        assertEquals("おかえり", r.state.value.caption?.text)
+        assertEquals("[優しく]", r.expression)
+        r.receive(message("speech.line", "routeGen" to 2, "streamId" to 7, "offset" to 1,
+            "text" to "[優しく]次", "cue" to null))
+        r.heard(audio.stream!!, 2)
+        assertNull(r.expression)
+    }
+
+    @Test fun changesToListeningTargetNeverRedirectTheDraft() {
+        r.receive(snap())
+        r.prepare("s2")
+        assertTrue(sent.isEmpty())
+        r.prepare("s1")
+        r.receive(ready)
+        r.receive(message("state", "kind" to "thinking", "sessionId" to "s2", "label" to "B"))
+        r.subscribe("s2")
+        assertEquals("s2", sent.last().text("sessionId"))
+        assertEquals("s1", r.state.value.form?.grant?.session)
+        r.sendReply("続けて")
+        r.sendReply("もう一度")
+        assertEquals(1, sent.count { it.text("type") == "reply.send" })
+        assertEquals("s1", sent.last().text("sessionId"))
+        r.disconnect()
+        r.receive(snap(null))
+        assertEquals("reply.status", sent.last().text("type"))
+        assertFalse(sent.last().has("text"))
+        r.receive(message("reply.result", "requestId" to "a".repeat(32), "outcome" to "accepted"))
+        assertNotEquals("accepted", r.state.value.receipt)
+        r.receive(message("reply.result", "requestId" to "b".repeat(32), "outcome" to "accepted"))
+        assertEquals("accepted", r.state.value.receipt)
+    }
+
+    @Test fun retirementClearsTheOldEntryEvenIfTheSameIdAppearsAgain() {
+        r.receive(snap())
+        r.prepare("s1")
+        r.receive(ready)
+        r.receive(message("session.retired", "sessionId" to "s1"))
+        assertNull(r.state.value.grant)
+        assertNull(r.state.value.form)
+        assertTrue(r.state.value.inbox.isEmpty())
+        r.receive(snap())
+        r.sendReply("test")
+        assertFalse(sent.any { it.text("type") == "reply.send" })
+    }
+
+    @Test fun disallowWhilePreparingAndNoFallbackToAnUnsupportedClient() {
+        r.receive(snap())
+        r.prepare("s1")
+        r.receive(message("reply.access", "access" to null))
+        r.receive(ready)
+        assertNull(r.state.value.form)
+        r.receive(snap(null))
+        r.prepare("s1")
+        assertEquals(1, sent.size)
+        r.receive(message("speech.caption", "sessionId" to "s1", "lines" to item.getJSONArray("lines")))
+        assertEquals("おかえり", r.state.value.caption?.text)
+        r.receive(snap(null).put("captions", false))
+        assertNull(r.state.value.caption)
+    }
+
+    @Test fun acceptsTheFirstSharedUtteranceBeforeTheBridgeKnowsTheDisplayId() {
+        r.receive(snap().put("selectedSession", JSONObject.NULL).put("sessions", JSONArray()))
+        r.arm(true)
+        r.receive(message("state", "sessionId" to "s1", "label" to "new", "kind" to "stop"))
+        r.receive(begin)
+        assertNotNull(audio.stream)
+        r.recording(true)
+        assertTrue(audio.paused)
+        r.prepare("s1")
+        r.receive(ready)
+        r.sendReply("録音中")
+        assertFalse(sent.any { it.text("type") == "reply.send" })
+        r.recording(false)
+        assertFalse(audio.paused)
+        r.interrupted()
+        assertEquals("hold", sent.last().text("route"))
+        assertFalse(r.state.value.armed)
+        r.receive(begin)
+        assertNull(audio.stream)
+    }
+
+    @Test fun replayFollowsTheExactDisplayedClipAndExpiresWithIt() {
+        val second = JSONObject(item.toString()).put("id", "item-2").put("sessionId", "s2")
+        val newerA = JSONObject(item.toString()).put("id", "item-3")
+        r.receive(snap())
+        r.replay("item-1", true)
+        r.receive(begin.put("replay", true).put("itemId", "item-1"))
+        val first = audio.stream!!
+        r.bytes(frame(0))
+        r.receive(message("speech.line", "streamId" to 7, "routeGen" to 2, "text" to "おかえり", "offset" to 0))
+        r.heard(first, 2)
+        r.receive(message("speech.end", "streamId" to 7, "routeGen" to 2, "totalSamples" to 2))
+        r.completed(first)
+        r.receive(message("inbox.page", "items" to JSONArray().put(second).put(newerA).put(item)))
+        assertEquals("item-1", r.state.value.repeatId)
+        r.receive(message("inbox.page", "items" to JSONArray().put(second).put(newerA)))
+        assertNull(r.state.value.repeatId)
+    }
+
+    @Test fun liveSpeechPinsTheItemEvenIfTheInboxArrivesLater() {
+        r.receive(snap().put("inbox", JSONArray()))
+        r.arm(true)
+        r.receive(begin)
+        val first = audio.stream!!
+        r.bytes(frame(0))
+        r.receive(message("speech.end", "streamId" to 7, "routeGen" to 2,
+            "totalSamples" to 2, "itemId" to "item-1"))
+        r.completed(first)
+        assertNull(r.state.value.repeatId)
+        r.receive(message("inbox.page", "items" to JSONArray().put(item)))
+        assertEquals("item-1", r.state.value.repeatId)
+        assertEquals("item-1", sent.last().text("itemId"))
+    }
+
+    @Test fun remoteCancellationDoesNotCancelTheNextStreamOnTheHost() {
+        r.receive(snap())
+        r.arm(true)
+        r.receive(begin)
+        r.receive(message("speech.cancel", "routeGen" to 2, "streamId" to 7))
+        assertNull(audio.stream)
+        assertFalse(sent.any { it.text("type") == "stop" })
+        r.receive(begin.put("streamId", 8))
+        assertEquals(8L, audio.stream?.id)
+        r.stop()
+        assertEquals(1, sent.count { it.text("type") == "stop" })
+    }
+
+    @Test fun voiceOffAndTtsFailurePreserveEveryCaptionLineWithoutMarkup() {
+        val lines = JSONArray().put(JSONObject().put("text", "[優しく]Build finished."))
+            .put(JSONObject().put("text", "<soft>Tests failed.</soft>"))
+        r.receive(snap().put("inbox", JSONArray().put(item.put("lines", lines).put("playable", false))))
+        r.receive(message("speech.caption", "sessionId" to "s1", "lines" to lines))
+        assertEquals("Build finished.\nTests failed.", r.state.value.caption?.text)
+        assertEquals("Build finished.\nTests failed.", r.state.value.inbox.single().title)
+        assertNull(r.state.value.repeatId)
+    }
+
+    @Test fun draftAndTicketStayBoundAcrossRecreationAndClearOnRevocation() {
+        var now = 100L
+        val receiver = Receiver(audio, { now }) { sent.add(it) }
+        receiver.receive(snap())
+        receiver.prepare("s1")
+        receiver.receive(ready)
+        val editor = receiver.state.value.form!!.draft
+        editor.value = "まだ送らない"
+        now += 70000L
+        val recreated = receiver.state.value.form!!
+        assertEquals("まだ送らない", recreated.draft.value)
+        assertTrue(recreated.until - now in 1..20000L)
+        now += 30000L
+        receiver.sendReply(editor.value)
+        assertTrue(sent.none { it.text("type") == "reply.send" })
+        receiver.prepare("s1")
+        assertEquals("まだ送らない", receiver.state.value.form!!.draft.value)
+        receiver.receive(message("reply.access", "access" to null))
+        assertEquals("", editor.value)
+        assertNull(receiver.state.value.form)
+    }
+
+    @Test fun longInboxPlaybackIsBoundedByTheActualAdmittedLength() {
+        val samples = 24000 * 90
+        r.receive(snap().put("inbox", JSONArray().put(item.put("totalSamples", samples))))
+        r.replay("item-1", true)
+        r.receive(begin.put("replay", true).put("itemId", "item-1"))
+        val q = audio.stream!!.newQueue()
+        repeat(90) { assertTrue(q.offer(ByteArray(48000))) }
+        assertFalse(q.offer(ByteArray(2)))
+        val tooLarge = item.put("totalSamples", 32L * 1024 * 1024)
+        r.receive(message("inbox.page", "items" to JSONArray().put(tooLarge)))
+        assertFalse(r.state.value.inbox.single().playable)
+    }
+
+    @Test fun expiredClipDisappearsFromRepeatAndCannotBeRequestedAgain() {
+        r.receive(snap())
+        r.replay("item-1", true)
+        r.receive(begin.put("replay", true).put("itemId", "item-1"))
+        val source = audio.stream!!
+        r.bytes(frame(0))
+        r.receive(message("speech.end", "streamId" to 7, "routeGen" to 2, "totalSamples" to 2))
+        r.completed(source)
+        assertEquals("item-1", r.state.value.repeatId)
+        r.replay("item-1", true)
+        r.receive(message("unavailable", "itemId" to "item-1", "reason" to "expired"))
+        assertNull(r.state.value.repeatId)
+        assertTrue(r.state.value.inbox.none { it.id == "item-1" && it.playable })
+        r.replay("item-1", true)
+        assertEquals(2, sent.count { it.text("type") == "replay" })
+        assertEquals("inbox.list", sent.last().text("type"))
+    }
+
+    @Test fun anotherCaptionCannotStealThePlaybackReceipt() {
+        r.receive(snap())
+        r.replay("item-1", true)
+        r.receive(begin.put("replay", true).put("itemId", "item-1"))
+        val source = audio.stream!!
+        r.bytes(frame(0))
+        r.pause(true)
+        r.receive(message("speech.end", "streamId" to 7, "routeGen" to 2, "totalSamples" to 2))
+        r.receive(message("speech.caption", "sessionId" to "s2", "lines" to item.getJSONArray("lines")))
+        r.pause(false)
+        r.completed(source)
+        assertEquals("s2", r.state.value.caption?.session)
+        assertNull(r.state.value.repeatId)
+        assertEquals("item-1", sent.single { it.text("type") == "played" }.text("itemId"))
+    }
+
+    internal class FakeAudio : AudioPort {
+        var paused = false
+        var stream: Stream? = null
+        override fun arm(headphones: Boolean) = true
+        override fun start(stream: Stream): Boolean { this.stream = stream; return true }
+        override fun offer(bytes: ByteArray) = stream != null
+        override fun stop() { stream = null }
+        override fun disarm() = stop()
+        override fun pause(value: Boolean) { paused = value }
+        override fun mute(value: Boolean) = Unit
+    }
+}

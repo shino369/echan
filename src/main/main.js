@@ -685,7 +685,11 @@ function companionSig(s) {
   return JSON.stringify([
     s.running,
     s.connected,
-    s.peers.map((p) => p.id),
+    s.peers.map((p) => [p.id, p.replies]),
+    s.replyTargets,
+    s.candidates,
+    s.policy.autoShareNew,
+    s.policy.sharedSessions,
     s.policy.route,
     s.policy.captions,
     s.pairing?.confirmCode ?? null,
@@ -730,6 +734,31 @@ async function handleCompanionAction(action) {
   companionBusy = true;
   buildMenu();
   try {
+    if (action.kind === 'allow-replies' || action.kind === 'allow-desktop-replies') {
+      const desktop = action.kind === 'allow-desktop-replies';
+      const decision = await dialog.showMessageBox({
+        type: 'warning',
+        title: 'E-chan Companion',
+        message: desktop
+          ? 'Allow this device to queue instructions in Codex Desktop for 15 minutes?'
+          : 'Allow this device to send instructions to Codex CLI for 15 minutes?',
+        detail: [
+          `Device ID: ${action.deviceId}`,
+          `Thread: ${action.key}`,
+          `Device: ${action.name}`,
+          `Conversation: ${action.label}`,
+          '',
+          'Messages can trigger tools under the existing session permissions. This replaces any previous reply grant.',
+          desktop
+            ? 'E-chan tries to withdraw undelivered messages after 15 seconds. They may arrive later, even after you close the app or disable replies.'
+            : 'Closing the CLI may leave the session running. Choose Disable replies to end access.',
+        ].join('\n'),
+        buttons: ['Cancel', 'Allow replies'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (decision.response !== 1 || quitting) return;
+    }
     const res = await runCompanionTrayAction(action);
     companionStatus = await readCompanionStatus();
     if (action.kind === 'stop' && res.ok && companionStatus.running) {

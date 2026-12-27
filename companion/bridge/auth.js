@@ -9,7 +9,7 @@ export const MAX_PAIR_FAILURES = 5;
 export const COOKIE_NAME = 'echan_companion';
 
 /**
- * @typedef {{ id: string, name: string, tokenHash: string, createdAt: number, revokedAt: number | null }} StoredDevice
+ * @typedef {{ id: string, name: string, tokenHash: string, mutedSessions?: string[], createdAt: number, revokedAt: number | null }} StoredDevice
  * @typedef {{ id: string, name: string, createdAt: number, revokedAt: number | null }} PublicDevice
  * @typedef {{
  *   code: string,
@@ -227,6 +227,25 @@ export function createAuthStore(file, { now = Date.now } = {}) {
       return null;
     },
 
+    /** Private listening preferences. Only the local bridge sees host keys.
+     * @param {string} id @returns {Set<string>} */
+    muted(id) {
+      const keys = readDevices(file).find(
+        (d) => d.id === id && d.revokedAt === null
+      )?.mutedSessions;
+      return new Set(Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : []);
+    },
+
+    /** @param {string} id @param {Set<string>} keys */
+    saveMuted(id, keys) {
+      const devices = readDevices(file);
+      const device = devices.find((d) => d.id === id && d.revokedAt === null);
+      if (!device) return false;
+      device.mutedSessions = [...keys];
+      writeDevices(devices);
+      return true;
+    },
+
     /**
      * Immediately revokes a paired device by ID.
      * @param {string} id
@@ -237,6 +256,7 @@ export function createAuthStore(file, { now = Date.now } = {}) {
       const target = devices.find((d) => d.id === id && d.revokedAt === null);
       if (!target) return false;
       target.revokedAt = now();
+      delete target.mutedSessions;
       writeDevices(devices);
       return true;
     },

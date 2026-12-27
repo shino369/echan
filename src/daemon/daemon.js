@@ -1,6 +1,7 @@
 // The echan daemon: takes hook events, decides by the switches, and speaks replies one at a time.
 // The voice rules (dedupe, cooldown, engine check, reply shaping) are kyoten-voice's, unchanged.
 import http from 'node:http';
+import { randomUUID } from 'node:crypto';
 import { MAX_EVENT_BYTES } from '../../hooks/echan/hook.js';
 import { listenPrivate } from '../shared/listen.js';
 import { validAuthToken } from '../shared/paths.js';
@@ -40,17 +41,22 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  * @typedef {{
  *   getPolicy: () => CompanionPolicy,
  *   isConnected?: () => boolean,
- *   refreshPolicy?: () => Promise<boolean>,
+ *   isMuted?: (key:string) => boolean,
+ *   canBufferOffline?: () => boolean,
+ *   refreshPolicy?: (candidate?: import('./companion.js').ShareCandidate) => Promise<boolean>,
  *   makeRemoteSink: (meta: {
  *     sessionId: string,
  *     sessionKey?: string | null,
  *     routeGen: number,
  *     captions: boolean,
+ *     inboxOnly?: boolean,
  *     onDrop: (reason: Error) => void,
  *   }) => import('./sinks.js').Sink,
  *   sendState?: (event: {
  *     sessionId: string,
  *     sessionKey?: string | null,
+ *     codexTurn?: string,
+ *     daemonId?: string,
  *     harness: string,
  *     label: string,
  *     routeGen: number,
@@ -58,6 +64,7 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  *     at: number,
  *   }) => void | Promise<void>,
  *   sendCaption?: (event: {
+ *     inboxOnly?: boolean,
  *     sessionId: string,
  *     sessionKey?: string | null,
  *     routeGen: number,
@@ -94,6 +101,7 @@ export function createDaemon(deps) {
   /** @type {Map<string, string>} */
   const lastNoteBySession = new Map();
   const sessions = createSessionRegistry();
+  const daemonId = randomUUID();
   let lastSelectionSig = '';
   let lastRouteSig = '';
   /** @type {TargetDecision | null} */
@@ -109,11 +117,19 @@ export function createDaemon(deps) {
   /** @type {Promise<void>} */
   let queue = Promise.resolve();
   let queued = 0;
+  // Keep the live runner interruptible. Only offline completions wait their
+  // turn, with the same admission limit and cancellation boundary as events.
+  let inboxTail = Promise.resolve();
   // stop() must also invalidate lines queued before a runner exists.
   let playbackGeneration = 0;
-  let queuedApprovals = 0;
+  /** @type {Set<()=>Promise<void>>} */
+  const queuedApprovals = new Set();
   /** @type {(() => void) | undefined} */
   let interruptReply;
+  /** @type {string | null} */
+  let pendingReplyKey = null;
+  /** @param {string|null|undefined} key */
+  const muted = (key) => Boolean(key && deps.companion?.isMuted?.(key));
   const now = deps.now ?? Date.now;
   const automatic = () => !deps.loadSwitches().control;
   let engineFailedAt = -Infinity;
@@ -168,15 +184,18 @@ export function createDaemon(deps) {
    * Only one queued reply can be waiting here. An approval supersedes that reply,
    * but the engine keeps starting for the next job.
    * @param {number} port
+   * @param {string|null} key
    */
-  async function replyEngine(port) {
-    if (queuedApprovals) return false;
+  async function replyEngine(port, key) {
+    if (queuedApprovals.size) return false;
     const interrupted = Promise.withResolvers();
+    pendingReplyKey = key;
     interruptReply = () => interrupted.resolve(false);
     try {
       return await Promise.race([upOrStart(port), interrupted.promise]);
     } finally {
       interruptReply = undefined;
+      pendingReplyKey = null;
     }
   }
 
@@ -196,9 +215,14 @@ export function createDaemon(deps) {
       if (!p.enabled) return true;
       return p.route === 'pc' && p.routeGen === decision.routeGen;
     }
-    if (!p.enabled || p.routeGen !== decision.routeGen || p.route === 'hold') return false;
-    if (decision.playRemote && !decision.playLocal && p.route !== 'phone') return false;
-    if (decision.playLocal && decision.playRemote && p.route !== 'both') return false;
+    if (!p.enabled || p.routeGen !== decision.routeGen) return false;
+    if (decision.action === 'inbox') {
+      if (p.route !== 'hold' || p.desiredRoute !== 'phone') return false;
+    } else {
+      if (p.route === 'hold') return false;
+      if (decision.playRemote && !decision.playLocal && p.route !== 'phone') return false;
+      if (decision.playLocal && decision.playRemote && p.route !== 'both') return false;
+    }
     return (
       decision.sessionKey !== null &&
       p.sharedSessions.includes(decision.sessionKey) &&
@@ -227,24 +251,26 @@ export function createDaemon(deps) {
     lastRouteSig = routeSig;
   }
 
-  /** Refreshes policy from the companion bridge/store when supported, then syncs state. */
-  async function refreshCompanion() {
+  /** @param {SessionEntry | null} [entry] */
+  async function refreshCompanion(entry) {
     if (!deps.companion?.refreshPolicy) return;
     try {
-      await deps.companion.refreshPolicy();
+      await deps.companion.refreshPolicy(
+        entry ? { key: entry.key, label: entry.label } : undefined
+      );
     } catch {
       // keep fail-closed policy state
     }
     syncCompanionPolicy();
   }
 
-  /** @param {DaemonEvent} input */
-  function evaluate(input) {
+  /** @param {DaemonEvent} input @param {SessionEntry | null} [entry] */
+  function evaluate(input, entry = sessions.observe(input, now())) {
     syncCompanionPolicy();
     const policy = getPolicy();
-    const entry = sessions.observe(input, now());
     const decision = decideTarget(input, policy, {
       phoneConnected: deps.companion?.isConnected?.() ?? true,
+      bufferOffline: deps.companion?.canBufferOffline?.() ?? false,
     });
     return { policy, entry, decision };
   }
@@ -257,6 +283,12 @@ export function createDaemon(deps) {
       deps.companion.sendState({
         sessionId: entry.id,
         sessionKey: entry.key,
+        daemonId,
+        ...(input.harness === 'codex' &&
+        typeof input.raw?.turn_id === 'string' &&
+        !input.raw.agent_id
+          ? { codexTurn: input.raw.turn_id }
+          : {}),
         harness: entry.harness,
         label: entry.label,
         routeGen: decision.routeGen,
@@ -280,6 +312,7 @@ export function createDaemon(deps) {
     const captionsOn = getPolicy().captions;
     Promise.resolve(
       deps.companion.sendCaption({
+        ...(decision.action === 'inbox' ? { inboxOnly: true } : {}),
         sessionId: entry.id,
         sessionKey: entry.key,
         routeGen: decision.routeGen,
@@ -307,13 +340,14 @@ export function createDaemon(deps) {
     if (!decision?.playRemote || !deps.companion || !entry) {
       return deps.makeSink(config, toApp);
     }
-    const holdOnDrop = !decision.playLocal;
+    const holdOnDrop = !decision.playLocal && decision.action !== 'inbox';
     /** @type {import('./sinks.js').Sink | null} */
     let remote = null;
     /** @type {Error | null} */
     let initError = null;
     try {
       remote = deps.companion.makeRemoteSink({
+        ...(decision.action === 'inbox' ? { inboxOnly: true } : {}),
         sessionId: entry.id,
         sessionKey: entry.key,
         routeGen: decision.routeGen,
@@ -386,22 +420,44 @@ export function createDaemon(deps) {
     const sink = buildSink(config, toApp, decision, entry, onRemoteDrop);
     ctx.onCancel(() => sink.stop());
     let played = false;
-    const result = await deps.speak(job, config, {
-      play: (pcm, rate) => {
-        if (pcm.length) played = true;
-        sink.play(pcm, rate);
-      },
-      onLine: (input) =>
-        sink.line?.(
-          Array.isArray(job.tags) ? displayLine(input, job.tags[0] ?? null) : input,
-          job.cue
-        ),
-      isAlive: job.tags
-        ? ctx.isAlive
-        : () => ctx.isAlive() && automatic() && stillCurrent(decision),
-      log,
-    });
-    if (!ctx.isAlive() || !stillCurrent(decision)) {
+    let inboxRate = 0;
+    let mixedRates = false;
+    const result = await deps
+      .speak(job, config, {
+        play: (pcm, rate) => {
+          // A live sink ends its current segment on a rate change. An inbox
+          // reply must remain a single complete clip or fall back to its caption.
+          if (decision?.action === 'inbox') {
+            if (inboxRate && inboxRate !== rate) {
+              mixedRates = true;
+              sink.stop();
+              return;
+            }
+            if (mixedRates) return;
+            inboxRate = rate;
+          }
+          if (pcm.length) played = true;
+          sink.play(pcm, rate);
+        },
+        onLine: (input) =>
+          sink.line?.(
+            Array.isArray(job.tags) ? displayLine(input, job.tags[0] ?? null) : input,
+            job.cue
+          ),
+        isAlive: job.tags
+          ? ctx.isAlive
+          : () => ctx.isAlive() && automatic() && stillCurrent(decision),
+        log,
+      })
+      .catch((error) => {
+        if (decision?.action !== 'inbox') throw error;
+        return false;
+      });
+    if (
+      !ctx.isAlive() ||
+      !stillCurrent(decision) ||
+      (decision?.action === 'inbox' && (mixedRates || result === false))
+    ) {
       sink.stop();
       return false;
     }
@@ -547,7 +603,8 @@ export function createDaemon(deps) {
         }
         return ok;
       } finally {
-        activeCompanion = null;
+        // Cancellation can finish after a newer job has already started.
+        if (activeCompanion === task.decision) activeCompanion = null;
       }
     },
     log,
@@ -618,15 +675,27 @@ export function createDaemon(deps) {
     return !native && !routed ? waitForRoute(entry, input) : input;
   }
 
-  /** @param {import('./events.js').DaemonEvent} input */
-  async function handle(input) {
-    const generation = playbackGeneration;
+  /** @param {DaemonEvent} input @param {CompanionPolicy} arrival @param {number} generation */
+  async function handle(input, arrival, generation) {
     const active = () => generation === playbackGeneration && automatic();
     const switches = deps.loadSwitches();
     if (switches.control || (!switches.voice && !switches.avatar)) return;
-    await refreshCompanion();
+    const entry = sessions.observe(input, now());
+    await refreshCompanion(entry);
     if (!active()) return;
-    const { policy, entry, decision } = evaluate(input);
+    const { policy, decision } = evaluate(input, entry);
+    if (input.event === 'stop' && (arrival.route === 'hold' || decision.action === 'inbox')) {
+      // Refresh may complete after an engine wait or a change of sharing.
+      // Never turn an earlier withheld event into a live or newly shared reply.
+      const before = decideTarget(input, arrival);
+      if (
+        generation !== playbackGeneration ||
+        (arrival.route === 'hold' &&
+          (arrival.routeGen !== policy.routeGen || policy.route !== 'hold')) ||
+        (before.action !== 'hold' && before.action !== 'remote-audio')
+      )
+        return;
+    }
     const activeDecision = deps.companion ? decision : undefined;
     if (policy.enabled) {
       if (decision.action === 'drop') return;
@@ -635,11 +704,12 @@ export function createDaemon(deps) {
         return;
       }
     }
+    const buffering = decision.action === 'inbox';
     const remoteActive = policy.enabled && (decision.playRemote || decision.showRemoteAvatar);
     if (input.event === 'approval') {
       emitState(input, decision, entry);
       const harness = input.harness ?? 'claude';
-      void runner.start({
+      await start({
         kind: 'approval',
         line: approvalLine(input.raw, harness, deps.loadVoiceConfig().language),
         harness,
@@ -655,9 +725,23 @@ export function createDaemon(deps) {
     const hook = toApp ? toolHook(input) : null;
     if (hook) void deps.app.send({ hook });
     emitState(input, decision, entry);
+    // A priority request may have overtaken the engine wait of an earlier
+    // session. Run it first, then prepare this muted reply for the inbox.
+    // Each queued handler owns its writer and can be consumed only once.
+    if (
+      input.event === 'stop' &&
+      !buffering &&
+      decision.playRemote &&
+      muted(decision.sessionKey) &&
+      queuedApprovals.size
+    ) {
+      for (const announceFirst of queuedApprovals) await announceFirst();
+      if (generation !== playbackGeneration || !active() || !stillCurrent(activeDecision)) return;
+    }
     const early = input.event === 'pre_tool';
     const remoteCaptionReady = remoteActive && (switches.voice || switches.avatar);
-    if (queuedApprovals || (!switches.voice && !toApp && !remoteCaptionReady)) return;
+    if ((queuedApprovals.size && !buffering) || (!switches.voice && !toApp && !remoteCaptionReady))
+      return;
     // The completed Codex commentary is often available before a slow
     // tool starts. The normal post-tool hook covers late arrivals.
     if (early && (!input.progressNote || !switches.voice || switches.progress === false)) return;
@@ -682,11 +766,56 @@ export function createDaemon(deps) {
 
     // Transfer the writer to playback. Skipped events release it in the queue.
     /** @param {Task} task */
-    function start(task) {
-      if (!active() || !stillCurrent(activeDecision)) return;
+    async function start(task) {
+      // App startup and the engine check can outlast a mute change. Check
+      // both jobs at dispatch so neither can interrupt a muted inbox job.
+      if (decision.playRemote && !buffering && runner.busy) {
+        await refreshCompanion();
+        if (muted(decision.sessionKey) || muted(activeCompanion?.sessionKey)) {
+          await runner.whenIdle();
+          await refreshCompanion();
+        }
+      }
+      const current = deps.loadSwitches();
+      if (
+        generation !== playbackGeneration ||
+        current.control ||
+        !stillCurrent(activeDecision) ||
+        (!current.voice && !current.avatar) ||
+        (task.kind === 'speak' && !current.voice) ||
+        (task.kind === 'bubble' && current.bubble === false)
+      )
+        return;
+      if (task.kind === 'approval') {
+        void runner.start(task);
+        return;
+      }
       const id = input.writerId;
       input.writerId = undefined;
-      void runner.start(task).finally(() => releaseWriter(id));
+      if (!buffering) {
+        void runner.start(task).finally(() => releaseWriter(id));
+        return;
+      }
+      // Hold a queue slot until this asynchronous inbox job has drained.
+      queued++;
+      inboxTail = inboxTail
+        .then(async () => {
+          const current = deps.loadSwitches();
+          if (generation !== playbackGeneration || current.control || !stillCurrent(activeDecision))
+            return;
+          if (
+            task.kind === 'speak'
+              ? !current.voice
+              : (!current.voice && !current.avatar) || current.bubble === false
+          )
+            return;
+          await runner.start(task);
+        })
+        .catch(() => log('offline reply failed'))
+        .finally(() => {
+          queued--;
+          void releaseWriter(id);
+        });
     }
 
     if (early || input.event === 'post_tool') {
@@ -717,11 +846,13 @@ export function createDaemon(deps) {
       let progressReason = /** @type {'voice-off' | 'engine-down'} */ ('voice-off');
       if (switches.voice) {
         // English and Mandarin progress do not need the local speech engine.
-        const up = config.language !== 'ja' || (await replyEngine(effectiveConfig.port));
-        if (queuedApprovals || !active() || !stillCurrent(activeDecision)) return;
+        const up =
+          config.language !== 'ja' ||
+          (await replyEngine(effectiveConfig.port, decision.sessionKey));
+        if (queuedApprovals.size || !active() || !stillCurrent(activeDecision)) return;
         if (up) {
           writeState({ lastId: picked.key, lastAt: picked.now });
-          start({
+          await start({
             kind: 'speak',
             job: {
               requests: picked.requests,
@@ -745,7 +876,7 @@ export function createDaemon(deps) {
       }
       if (!bubbleOn || (!toApp && !remoteCaptionReady)) return;
       writeState({ lastId: picked.key, lastAt: picked.now });
-      start({
+      await start({
         kind: 'bubble',
         reply: picked.redacted,
         clean: picked.clean,
@@ -763,20 +894,25 @@ export function createDaemon(deps) {
 
     let reason = 'voice off';
     if (switches.voice) {
+      let dispatch = Promise.resolve();
       const result = await handleStop(input, effectiveConfig, {
-        up: replyEngine,
-        start: (job) =>
-          start({
+        up: buffering ? upOrStart : (port) => replyEngine(port, decision.sessionKey),
+        start: (job) => {
+          dispatch = start({
             kind: 'speak',
             job,
             config: effectiveConfig,
             toApp,
             decision: activeDecision,
             entry,
+            // The hook already selected and redacted this exact reply for synthesis.
             ...(job.reply ? { fallback: { reply: job.reply, clean: job.clean === true } } : {}),
-          }),
+          });
+        },
       });
-      if (queuedApprovals || !active() || !stillCurrent(activeDecision)) return;
+      await dispatch;
+      if ((queuedApprovals.size && !buffering) || !active() || !stillCurrent(activeDecision))
+        return;
       log(`${input.harness} ${input.event}: ${result.spoken ? 'speaking' : result.reason}`);
       if (result.spoken) return;
       reason = result.reason ?? '';
@@ -791,7 +927,7 @@ export function createDaemon(deps) {
     const reply = replyOf(input);
     if (!reply) return;
     const redacted = redactReply(reply, config.language !== 'ja');
-    start({
+    await start({
       kind: 'bubble',
       reply: redacted,
       clean: redacted === reply,
@@ -855,12 +991,47 @@ export function createDaemon(deps) {
       }
       // A matching native reply takes the bridge's existing place in the queue.
       const full = queued >= MAX_QUEUE;
+      const arrival = getPolicy();
+      const generation = playbackGeneration;
       const selected = selectEvent(input, full);
       if (!selected) return { ok: true };
       if (full) return { ok: false, error: 'daemon queue full' };
+      let pending = true;
+      async function runEvent() {
+        if (!pending) return;
+        pending = false;
+        queuedApprovals.delete(runEvent);
+        const event = await selected;
+        if (!event) return;
+        try {
+          if (generation === playbackGeneration) await handle(event, arrival, generation);
+        } finally {
+          void releaseWriter(event.writerId);
+        }
+      }
       if (input.event === 'approval') {
-        queuedApprovals++;
-        interruptReply?.();
+        const prioritize = () => {
+          queuedApprovals.add(runEvent);
+          interruptReply?.();
+        };
+        if (!arrival.enabled || arrival.route === 'pc') prioritize();
+        else if (queued > 0 && (arrival.route === 'phone' || arrival.route === 'both')) {
+          // Discover first-hook approvals while earlier events may still be
+          // refreshing. The pending check prevents late priority or duplicate delivery.
+          void refreshCompanion(sessions.observe(input, now())).then(() => {
+            if (!pending || generation !== playbackGeneration) return;
+            const target = decideTarget(input, getPolicy(), {
+              phoneConnected: deps.companion?.isConnected?.() ?? true,
+            });
+            if (
+              !(target.playRemote || target.playLocal) ||
+              muted(target.sessionKey) ||
+              muted(pendingReplyKey)
+            )
+              return;
+            prioritize();
+          });
+        }
       }
       // Codex can append a final reply or start another turn as soon as this event is acknowledged.
       if (input.harness === 'codex') {
@@ -879,19 +1050,9 @@ export function createDaemon(deps) {
         }
       }
       armIdle();
-      const generation = playbackGeneration;
       queued++;
       queue = queue
-        .then(async () => {
-          const event = await selected;
-          if (!event) return;
-          if (event.event === 'approval') queuedApprovals--;
-          try {
-            if (generation === playbackGeneration) await handle(event);
-          } finally {
-            void releaseWriter(event.writerId);
-          }
-        })
+        .then(runEvent)
         .catch((error) => log(`event: ${error instanceof Error ? error.message : error}`))
         .finally(() => {
           queued--;
@@ -1011,7 +1172,10 @@ export function createDaemon(deps) {
       });
     },
     /** Waits until every queued event is handled (tests and shutdown). */
-    settled: () => queue,
+    settled: async () => {
+      await queue;
+      await inboxTail;
+    },
     syncCompanionPolicy,
     sessions: () => sessions.list(),
     stop() {
@@ -1023,7 +1187,13 @@ export function createDaemon(deps) {
       return { ok: true };
     },
     status() {
-      return { ok: true, pid: process.pid, speaking: runner.busy, switches: deps.loadSwitches() };
+      return {
+        ok: true,
+        pid: process.pid,
+        daemonId,
+        speaking: runner.busy,
+        switches: deps.loadSwitches(),
+      };
     },
     close() {
       stopEnglish();

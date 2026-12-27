@@ -11,6 +11,7 @@ import { normalizeCompanionPolicy } from '../../src/daemon/companion.js';
 import { saveCompanionPolicy } from '../../src/daemon/companion-store.js';
 import {
   companionMenuItems,
+  emptyCompanionStatus,
   readCompanionStatus,
   runCompanionTrayAction,
 } from '../../src/main/companion.js';
@@ -232,6 +233,81 @@ describe('Electron tray Companion submenu (2e)', () => {
       { kind: 'revoke', id: 'dev-1', name: 'Pixel 8a' },
       { kind: 'refresh' },
     ]);
+  });
+
+  test('builds shared-session checkboxes without replacing concurrent shares', async () => {
+    const status = {
+      ...emptyCompanionStatus(),
+      running: true,
+      candidates: [
+        { key: 'codex:1', label: 'R&D · codex' },
+        { key: 'agy:2', label: 'repo · agy' },
+      ],
+      policy: normalizeCompanionPolicy({ enabled: true, sharedSessions: ['agy:2', 'dsh:old'] }),
+    };
+    const onAction = vi.fn(),
+      runCli = vi.fn(async () => 0);
+    const menu = (busy = false) =>
+      /** @type {any[]} */ (companionMenuItems({ status, busy, onAction })[0].submenu).find(
+        (i) => i.label === 'Shared sessions'
+      );
+    expect(menu(true).enabled).toBe(false);
+    const rows = /** @type {any[]} */ (menu().submenu).filter((i) => i.type === 'checkbox');
+    expect(rows.map((i) => i.checked)).toEqual([false, false, true, true]);
+    expect(rows[1].label).toContain('R&&D');
+    for (const row of rows) row.click();
+    for (const [action] of onAction.mock.calls) await runCompanionTrayAction(action, { runCli });
+    expect(runCli.mock.calls.map((/** @type {any} */ m) => m[0])).toEqual([
+      ['auto-share', 'on'],
+      ['session', 'on', 'codex:1'],
+      ['session', 'off', 'agy:2'],
+      ['session', 'off', 'dsh:old'],
+    ]);
+  });
+
+  test('offers explicit replies for the chosen shared target and a separate stop action', async () => {
+    const status = {
+      ...emptyCompanionStatus(),
+      running: true,
+      connected: true,
+      peers: [{ id: 'dev-1', name: 'Pixel', replies: { sessionId: 's1', expiresAt: 300_000 } }],
+      replyTargets: [{ key: 'codex:123', label: 'A', sessionId: 's1' }],
+    };
+    const onAction = vi.fn();
+    const menu = /** @type {any} */ (
+      companionMenuItems({ status, busy: false, onAction })[0].submenu
+    );
+    const grant = menu.find((/** @type {any} */ x) => x.label === 'Codex CLI replies');
+    grant.submenu[0].click();
+    expect(onAction).toHaveBeenLastCalledWith({
+      kind: 'allow-replies',
+      deviceId: 'dev-1',
+      name: 'Pixel',
+      key: 'codex:123',
+      label: 'A',
+    });
+    menu.find((/** @type {any} */ x) => x.label?.includes('Disable replies')).click();
+    const runCli = vi.fn(async () => 0);
+    for (const [action] of onAction.mock.calls) await runCompanionTrayAction(action, { runCli });
+    expect(runCli).toHaveBeenNthCalledWith(
+      1,
+      ['replies', 'allow', 'dev-1', 'codex:123'],
+      expect.anything()
+    );
+    expect(runCli).toHaveBeenNthCalledWith(2, ['replies', 'off'], expect.anything());
+    const desktop = menu.find((/** @type {any} */ x) => x.label === 'Codex Desktop replies');
+    desktop.submenu[0].click();
+    const pick = onAction.mock.calls.at(-1)?.[0];
+    expect(pick).toMatchObject({
+      kind: 'allow-desktop-replies',
+      deviceId: 'dev-1',
+      key: 'codex:123',
+    });
+    await runCompanionTrayAction(pick, { runCli });
+    expect(runCli).toHaveBeenLastCalledWith(
+      ['replies', 'allow-desktop', 'dev-1', 'codex:123'],
+      expect.anything()
+    );
   });
 
   test('runCompanionTrayAction executes pair, approve, route, captions, revoke, stop, and start cleanly', async () => {

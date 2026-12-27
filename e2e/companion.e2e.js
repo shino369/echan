@@ -185,6 +185,49 @@ test('Electron tray Companion submenu reflects status, toggles captions, pairs, 
       .poll(async () => (await readTray())[0]?.label ?? '')
       .toContain('Running (waiting for phone)');
 
+    // The startup poll can publish the running label while the refresh action
+    // still disables clicks. Exercise only an enabled item, as in the real tray.
+    await expect
+      .poll(async () => {
+        const item = (await readTray()).find((/** @type {any} */ s) => s.label === 'Send captions');
+        return item?.enabled === true && item.checked === true;
+      })
+      .toBe(true);
+    // Use the live tray, including its poller, to discover and opt out of a new session.
+    const shareRow = (/** @type {string} */ label, click = false) =>
+      ctx.app.evaluate(
+        (_electron, [name, activate]) => {
+          const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
+          const menu = items
+            .find((i) => i.label === 'Companion')
+            .submenu.find((/** @type {any} */ i) => i.label === 'Shared sessions');
+          const item = menu.submenu.find((/** @type {any} */ i) => i.label === name);
+          if (!menu.enabled || !item) return null;
+          if (activate) item.click();
+          return item.checked;
+        },
+        [label, click]
+      );
+    const auto = 'Auto-share new sessions';
+    expect(await shareRow(auto, true)).toBe(false);
+    await expect.poll(() => shareRow(auto)).toBe(true);
+    const client = createCompanionIpcClient({
+      socketPath: companionSocketPath({ env, token }),
+      token,
+      initialPolicy: bridge.getPolicy(),
+      log: () => {},
+    });
+    const discovered = { key: 'codex:fixture1', label: 'Work · codex' };
+    await client.refreshPolicy(discovered);
+    const row = 'Work · codex · fixture1';
+    await expect.poll(() => shareRow(row)).toBe(true);
+    expect(await shareRow(row, true)).toBe(true);
+    await expect.poll(() => shareRow(row)).toBe(false);
+    await client.refreshPolicy(discovered);
+    expect(client.getPolicy().sharedSessions).toEqual([]);
+    expect(await shareRow(auto, true)).toBe(true);
+    await expect.poll(() => shareRow(auto)).toBe(false);
+
     // Toggle Send captions off via the Electron tray checkbox and wait for menu rebuild to finish.
     await ctx.app.evaluate(() => {
       const items = /** @type {any[]} */ (/** @type {any} */ (globalThis).__echanTray());
