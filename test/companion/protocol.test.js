@@ -33,6 +33,25 @@ describe('companion protocol codec (2a)', () => {
       expect(parse(patch).ok).toBe(false);
   });
 
+  test('ordered playback is opt-in and releases only a concrete audio stream', () => {
+    const parse = (/** @type {object} */ fields) =>
+      parseClientMessage(JSON.stringify({ v: 1, ...fields }));
+    const hello = { type: 'hello', codecs: ['pcm_s16le'], orderedPlayback: true };
+    expect(parse(hello)).toEqual({ ok: true, message: { v: 1, ...hello } });
+    expect(parse({ ...hello, orderedPlayback: 'true' }).ok).toBe(false);
+    const release = { type: 'speech.release', routeGen: 0, streamId: 0xffffffff };
+    expect(parse(release)).toEqual({ ok: true, message: { v: 1, ...release } });
+    for (const invalid of [
+      { routeGen: -1 },
+      { routeGen: 1.4 },
+      { routeGen: 0x100000000 },
+      { streamId: 0 },
+      { streamId: 0x100000000 },
+      { streamId: '1' },
+    ])
+      expect(parse({ ...release, ...invalid }).ok).toBe(false);
+  });
+
   test('only accepts explicit mute states for a bound opaque session', () => {
     const command = {
       v: 1,

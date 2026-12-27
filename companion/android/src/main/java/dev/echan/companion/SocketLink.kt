@@ -25,7 +25,8 @@ internal class SocketLink(private val bridge: Bridge, private val session: Sessi
 
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
-            val hello = message("hello", "codecs" to JSONArray().put("pcm_s16le"))
+            val hello = message("hello", "codecs" to JSONArray().put("pcm_s16le"),
+                "orderedPlayback" to true)
             if (!webSocket.send(hello.toString())) close(LinkEnd.LOST)
         }
 

@@ -18,6 +18,7 @@ const REPLY_ID_RE = /^[a-f0-9]{32}$/;
 
 export const CLIENT_TYPES = new Set([
   'hello',
+  'speech.release',
   'subscribe',
   'session.mute',
   'session.name',
@@ -33,7 +34,8 @@ export const CLIENT_TYPES = new Set([
 
 /**
  * @typedef {{ routeGen: number, streamId: number, seq: number, payload: Buffer }} AudioFrame
- * @typedef {{ v: 1, type: 'hello', codecs: string[], modelId?: string | null }} HelloMsg
+ * @typedef {{ v: 1, type: 'hello', codecs: string[], modelId?: string | null, orderedPlayback?: boolean }} HelloMsg
+ * @typedef {{v:1, type:'speech.release', routeGen:number, streamId:number}} ReleaseMsg
  * @typedef {{ v: 1, type: 'subscribe', selectionMode?: 'single' | 'all-shared', sessionId?: string | null, captions?: boolean, requestId?: string }} SubscribeMsg
  * @typedef {{ v: 1, type: 'session.name', sessionId:string, muteId:string, name:string, requestId?:string }} NameMsg
  * @typedef {{ v: 1, type: 'session.mute', sessionId:string, muteId:string, muted:boolean, requestId?:string }} MuteMsg
@@ -46,7 +48,7 @@ export const CLIENT_TYPES = new Set([
  * @typedef {{type:'reply.prepare',v:1,acceptsQueue?:boolean,prepareId?:string} & ReplyBinding} PrepareMsg
  * @typedef {{type:'reply.send',v:1,requestId:string,mode:string,text:string} & ReplyBinding} ReplyMsg
  * @typedef {{type:'reply.status',v:1,requestId:string}} ReplyStatusMsg
- * @typedef {HelloMsg | SubscribeMsg | NameMsg | MuteMsg | RouteRequestMsg | PlayedMsg | ReplayMsg | StopMsg | InboxListMsg | PrepareMsg | ReplyMsg | ReplyStatusMsg} ClientMessage
+ * @typedef {HelloMsg | ReleaseMsg | SubscribeMsg | NameMsg | MuteMsg | RouteRequestMsg | PlayedMsg | ReplayMsg | StopMsg | InboxListMsg | PrepareMsg | ReplyMsg | ReplyStatusMsg} ClientMessage
  */
 
 /** @param {number} n @param {string} name */
@@ -181,7 +183,22 @@ export function parseClientMessage(raw) {
         message: { v: 1, type: data.type, grantId, sessionId, requestId, mode, text },
       };
     }
+    case 'speech.release': {
+      const { streamId, routeGen } = data;
+      if (
+        !Number.isInteger(streamId) ||
+        streamId < 1 ||
+        streamId > MAX_UINT32 ||
+        !Number.isInteger(routeGen) ||
+        routeGen < 0 ||
+        routeGen > MAX_UINT32
+      )
+        return { ok: false, error: 'invalid playback release' };
+      return { ok: true, message: { v: 1, type: 'speech.release', routeGen, streamId } };
+    }
     case 'hello': {
+      if (data.orderedPlayback !== undefined && typeof data.orderedPlayback !== 'boolean')
+        return { ok: false, error: 'invalid orderedPlayback' };
       const codecs =
         Array.isArray(data.codecs) &&
         data.codecs.every((c) => typeof c === 'string' && c.length <= 32)
@@ -191,7 +208,13 @@ export function parseClientMessage(raw) {
         typeof data.modelId === 'string' && data.modelId.length <= 64 ? data.modelId : undefined;
       return {
         ok: true,
-        message: { v: 1, type: 'hello', codecs, ...(modelId !== undefined && { modelId }) },
+        message: {
+          v: 1,
+          type: 'hello',
+          codecs,
+          ...(data.orderedPlayback === true && { orderedPlayback: true }),
+          ...(modelId !== undefined && { modelId }),
+        },
       };
     }
     case 'session.name':

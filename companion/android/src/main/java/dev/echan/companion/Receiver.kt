@@ -22,6 +22,7 @@ internal class Receiver(
         }
 
     private var current: Stream? = null
+    private var orderedStream: Stream? = null
     private var quietCaption: Caption? = null
     private var ignoredStream: Long? = null
     private var waitingForPhone = false
@@ -152,6 +153,8 @@ internal class Receiver(
         current = null
         expression = null
         audio.stop()
+        orderedStream?.let { release(it.route, it.id) }
+        orderedStream = null
         view = view.copy(playing = null, paused = false)
     }
 
@@ -178,6 +181,13 @@ internal class Receiver(
             view = view.copy(route = target, generation = gen)
         }
         return true
+    }
+
+    // Releasing the playback slot is independent of marking an inbox item heard.
+    // Even a paused, unarmed or interrupted device must be able to leave the queue.
+    private fun release(route: Long, id: Long) {
+        if (route in 0..0xffffffffL && id in 1..0xffffffffL)
+            send(message("speech.release", "routeGen" to route, "streamId" to id))
     }
 
     private fun begin(msg: JSONObject) {
@@ -374,7 +384,14 @@ internal class Receiver(
                 if (waitingForPhone) disarm()
                 notice("PC で設定を確認してください")
             }
-            "speech.begin" -> begin(msg)
+            "speech.begin" -> {
+                begin(msg)
+                if (msg.optBoolean("orderedPlayback")) {
+                    val accepted = current?.takeIf { it.matches(msg) }
+                    if (accepted != null) orderedStream = accepted
+                    else release(msg.optLong("routeGen", -1), msg.optLong("streamId", -1))
+                }
+            }
             "speech.line" -> stream?.line(msg.speechLine(view.captions))
             "speech.end" -> if (stream != null) {
                 if (!stream.finish(msg.optLong("totalSamples", -1), msg.text("itemId"))) return interrupted()

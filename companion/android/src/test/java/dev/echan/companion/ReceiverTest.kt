@@ -77,6 +77,38 @@ class ReceiverTest {
         assertNull(audio.stream)
     }
 
+    @Test fun orderedVoiceReleasesOnlyAfterHardwareDrainEvenWithoutAnInboxItem() {
+        r.receive(shared(false))
+        r.arm(true)
+        r.receive(begin.put("orderedPlayback", true))
+        val voice = audio.stream!!
+        r.bytes(frame(0))
+        r.pause(true)
+        r.receive(message("speech.end", "routeGen" to 2, "streamId" to 7, "totalSamples" to 2))
+        assertTrue(sent.isEmpty())
+        r.pause(false)
+        r.completed(voice)
+        r.completed(voice)
+        val release = sent.single()
+        assertEquals("speech.release", release.text("type"))
+        assertEquals(2, release.getInt("routeGen"))
+        assertEquals(7, release.getInt("streamId"))
+    }
+
+    @Test fun unarmedAndDiscardedAudioReleaseWithoutMarkingItHeard() {
+        r.receive(shared(false))
+        r.receive(begin.put("orderedPlayback", true))
+        assertNull(audio.stream)
+        assertEquals("speech.release", sent.single().text("type"))
+        r.arm(true)
+        r.receive(begin.put("streamId", 8))
+        val voice = audio.stream!!
+        r.receive(message("session.muted", "sessionId" to "s1", "muteId" to "b".repeat(32), "muted" to true))
+        r.completed(voice)
+        assertEquals(listOf(7, 8), sent.map { it.getInt("streamId") })
+        assertTrue(sent.all { it.text("type") == "speech.release" })
+    }
+
     @Test fun aMutedCaptionWaitsForTheActiveVoiceAndDoesNotStealTheReceipt() {
         r.receive(shared(false))
         r.arm(true)

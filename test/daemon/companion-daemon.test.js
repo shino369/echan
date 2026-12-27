@@ -627,6 +627,135 @@ describe('companion daemon routing (1d)', () => {
     }
   );
 
+  test.each(['phone', 'both'])(
+    'waits for synthesis and the ordered %s output before starting another session',
+    async (route) => {
+      let busy = true;
+      const hold = Promise.withResolvers();
+      const speak = vi.fn(async (job, _cfg, { onLine, play, isAlive }) => {
+        onLine(job.requests[0]);
+        play(Buffer.alloc(16), 24000);
+        await hold.promise;
+        return isAlive();
+      });
+      const playbackBusy = vi.fn((/** @type {string} */ key) => busy && key === 'codex:b');
+      const { daemon, remoteOps, states } = setupCompanion(
+        {
+          route: /** @type {'phone'|'both'} */ (route),
+          selectionMode: 'all-shared',
+          selectedSession: null,
+        },
+        {
+          speak,
+          companion: { orderedPlayback: () => true, playbackBusy, refreshPolicy: async () => true },
+        }
+      );
+      open.push(daemon);
+      try {
+        daemon.event(stopEvent('読みかけだよ'));
+        await vi.waitFor(() => expect(remoteOps.some(([op]) => op === 'audio')).toBe(true));
+        daemon.event(stopEvent('次の返事だよ', 'b', 'codex'));
+        await vi.waitFor(() => expect(states).toHaveLength(2));
+        expect(speak).toHaveBeenCalledTimes(1);
+        expect(remoteOps.some(([op]) => op === 'cancel')).toBe(false);
+        hold.resolve(true);
+        await vi.waitFor(() => expect(playbackBusy).toHaveBeenCalledWith('codex:b'));
+        expect(speak).toHaveBeenCalledTimes(1);
+        busy = false;
+        await flush(daemon);
+        expect(
+          remoteOps.filter(([op]) => op === 'begin' || op === 'end').map(([op]) => op)
+        ).toEqual(['begin', 'end', 'begin', 'end']);
+      } finally {
+        hold.resolve(true);
+        busy = false;
+      }
+    }
+  );
+
+  test.each(['stop', 'route', 'unshare'])(
+    'discards mobile speech queued across %s',
+    async (action) => {
+      const playbackBusy = vi.fn(() => true);
+      const { daemon, remoteOps, makeSink, setPolicy } = setupCompanion(
+        { selectionMode: 'all-shared', selectedSession: null },
+        {
+          companion: { orderedPlayback: () => true, playbackBusy, refreshPolicy: async () => true },
+        }
+      );
+      open.push(daemon);
+      daemon.event(stopEvent('待ち行列の先頭'));
+      daemon.event(stopEvent('古い出力先には届けない', 'b', 'codex'));
+      await vi.waitFor(() => expect(playbackBusy).toHaveBeenCalled());
+      if (action === 'stop') daemon.stop();
+      else if (action === 'route') setPolicy({ route: 'pc', routeGen: 2 });
+      else setPolicy({ sharedSessions: [] });
+      await flush(daemon);
+      expect(makeSink).not.toHaveBeenCalled();
+      expect(remoteOps).toHaveLength(0);
+    }
+  );
+
+  test('refreshes the playback slot after an engine wait even when the runner already finished', async () => {
+    let cached = false,
+      playing = false;
+    const checks = vi.fn(() => cached);
+    const { daemon, remoteOps } = setupCompanion(
+      { selectionMode: 'all-shared', selectedSession: null },
+      {
+        engineUp: async () => {
+          playing = true;
+          return true;
+        },
+        companion: {
+          orderedPlayback: () => true,
+          playbackBusy: checks,
+          refreshPolicy: async () => {
+            cached = playing;
+            return true;
+          },
+        },
+      }
+    );
+    open.push(daemon);
+    try {
+      daemon.event(stopEvent('合成が終わってもまだ聞こえるよ'));
+      await vi.waitFor(() => expect(checks).toHaveReturnedWith(true), { timeout: 600 });
+      expect(remoteOps).toHaveLength(0);
+      playing = false;
+      await flush(daemon);
+      expect(remoteOps.at(-1)?.[0]).toBe('end');
+    } finally {
+      playing = false;
+    }
+  });
+
+  test('an ordered phone keeps final replies when an approval arrives during a playback wait', async () => {
+    let waiting = true;
+    const playbackBusy = vi.fn(() => waiting);
+    const { daemon, remoteOps } = setupCompanion(
+      { selectionMode: 'all-shared', selectedSession: null },
+      { companion: { orderedPlayback: () => true, playbackBusy, refreshPolicy: async () => true } }
+    );
+    open.push(daemon);
+    try {
+      daemon.event(stopEvent('一件目'));
+      await vi.waitFor(() => expect(playbackBusy).toHaveBeenCalled());
+      daemon.event(stopEvent('二件目', 'b', 'codex'));
+      daemon.event(approvalEvent('a', 'agy'));
+      await new Promise((resolve) => setImmediate(resolve));
+      waiting = false;
+      await flush(daemon);
+      expect(remoteOps.filter(([type]) => type === 'end').map(([, m]) => m.sessionId)).toEqual([
+        's1',
+        's2',
+        's1',
+      ]);
+    } finally {
+      waiting = false;
+    }
+  });
+
   test('mute is rechecked when a reply finishes waiting for the voice engine', async () => {
     let muted = false;
     const waitA = Promise.withResolvers(),

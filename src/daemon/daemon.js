@@ -42,6 +42,8 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  *   getPolicy: () => CompanionPolicy,
  *   isConnected?: () => boolean,
  *   isMuted?: (key:string) => boolean,
+ *   orderedPlayback?: () => boolean,
+ *   playbackBusy?: (key:string) => boolean,
  *   canBufferOffline?: () => boolean,
  *   refreshPolicy?: (candidate?: import('./companion.js').ShareCandidate) => Promise<boolean>,
  *   makeRemoteSink: (meta: {
@@ -117,8 +119,8 @@ export function createDaemon(deps) {
   /** @type {Promise<void>} */
   let queue = Promise.resolve();
   let queued = 0;
-  // Keep the live runner interruptible. Only offline completions wait their
-  // turn, with the same admission limit and cancellation boundary as events.
+  // Offline completions use a separate, bounded tail. Live mobile replies
+  // wait inside the normal event queue, before acquiring their runner.
   let inboxTail = Promise.resolve();
   // stop() must also invalidate lines queued before a runner exists.
   let playbackGeneration = 0;
@@ -130,6 +132,9 @@ export function createDaemon(deps) {
   let pendingReplyKey = null;
   /** @param {string|null|undefined} key */
   const muted = (key) => Boolean(key && deps.companion?.isMuted?.(key));
+  /** @param {CompanionPolicy} p */
+  const orderedPlayback = (p) =>
+    p.selectionMode === 'all-shared' && deps.companion?.orderedPlayback?.();
   const now = deps.now ?? Date.now;
   const automatic = () => !deps.loadSwitches().control;
   let engineFailedAt = -Infinity;
@@ -684,6 +689,16 @@ export function createDaemon(deps) {
     await refreshCompanion(entry);
     if (!active()) return;
     const { policy, decision } = evaluate(input, entry);
+    // A reply queued for a phone must not move to PC speakers or to a
+    // different phone route while an earlier utterance drains.
+    if (
+      arrival.enabled &&
+      (arrival.route === 'phone' || arrival.route === 'both') &&
+      arrival.selectionMode === 'all-shared' &&
+      arrival.routeGen !== policy.routeGen &&
+      policy.route !== 'hold'
+    )
+      return;
     if (input.event === 'stop' && (arrival.route === 'hold' || decision.action === 'inbox')) {
       // Refresh may complete after an engine wait or a change of sharing.
       // Never turn an earlier withheld event into a live or newly shared reply.
@@ -767,12 +782,26 @@ export function createDaemon(deps) {
     // Transfer the writer to playback. Skipped events release it in the queue.
     /** @param {Task} task */
     async function start(task) {
-      // App startup and the engine check can outlast a mute change. Check
-      // both jobs at dispatch so neither can interrupt a muted inbox job.
-      if (decision.playRemote && !buffering && runner.busy) {
-        await refreshCompanion();
-        if (muted(decision.sessionKey) || muted(activeCompanion?.sessionKey)) {
+      // Keep mobile jobs in the bounded hook queue. Synthesis can finish
+      // well before the pacer and the phone's audio track have drained.
+      if (decision.playRemote && !buffering) {
+        if (runner.busy || orderedPlayback(policy)) await refreshCompanion();
+        if (
+          runner.busy &&
+          (orderedPlayback(policy) ||
+            muted(decision.sessionKey) ||
+            muted(activeCompanion?.sessionKey))
+        ) {
           await runner.whenIdle();
+          await refreshCompanion();
+        }
+        while (
+          orderedPlayback(policy) &&
+          decision.sessionKey &&
+          deps.companion?.playbackBusy?.(decision.sessionKey)
+        ) {
+          if (!active() || !stillCurrent(activeDecision)) return;
+          await new Promise((resolve) => setTimeout(resolve, 150));
           await refreshCompanion();
         }
       }
@@ -1025,6 +1054,7 @@ export function createDaemon(deps) {
             });
             if (
               !(target.playRemote || target.playLocal) ||
+              (target.playRemote && orderedPlayback(getPolicy())) ||
               muted(target.sessionKey) ||
               muted(pendingReplyKey)
             )

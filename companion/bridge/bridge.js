@@ -195,6 +195,8 @@ export async function startCompanionBridge({
    *   slowDropped: Set<string>,
    *   muted: Set<string>,
    *   names: Map<string,string>,
+   *   orderedPlayback: boolean,
+   *   playback: {streamId:number, routeGen:number, sessionId:string, replay:boolean} | null,
    *   audioQueue: QueuedAudioItem[],
    *   burstRemaining: Map<number, number>,
    *   paceTimer: ReturnType<typeof setTimeout> | null,
@@ -345,6 +347,7 @@ export async function startCompanionBridge({
     // Drop stale controls before advertising a replacement. A remapped key
     // still owns its earlier inbox items until the PC withdraws the share.
     for (const peer of [...peers]) {
+      if (peer.playback?.sessionId === sessionId) clearPeerStream(peer, peer.playback.streamId);
       if (
         !sendControl(peer, { type: 'session.retired', sessionId }) ||
         !sendControl(peer, { type: 'inbox.page', items: publicInbox() })
@@ -440,6 +443,7 @@ export async function startCompanionBridge({
 
   /** @param {PeerConn} peer @param {number} streamId */
   function clearPeerStream(peer, streamId) {
+    if (peer.playback?.streamId === streamId) peer.playback = null;
     peer.burstRemaining.delete(streamId);
     for (let i = peer.audioQueue.length - 1; i >= 0; i--) {
       if (peer.audioQueue[i].streamId === streamId) peer.audioQueue.splice(i, 1);
@@ -471,6 +475,7 @@ export async function startCompanionBridge({
       );
     }
     for (const peer of peers) {
+      if (peer.playback?.sessionId === sessionId) peer.playback = null;
       const end = peer.audioQueue.find(
         (item) => item.kind === 'end' && item.sessionId === sessionId
       );
@@ -497,6 +502,7 @@ export async function startCompanionBridge({
       clearTimeout(peer.paceTimer);
       peer.paceTimer = null;
     }
+    peer.playback = null;
     peer.audioQueue.length = 0;
     peer.burstRemaining.clear();
   }
@@ -515,7 +521,7 @@ export async function startCompanionBridge({
         peer.audioQueue.shift();
         peer.burstRemaining.delete(item.streamId);
         if (!peer.slowDropped.delete(item.generation)) {
-          sendControl(peer, {
+          const sent = sendControl(peer, {
             type: 'speech.end',
             streamId: item.streamId,
             generation: item.generation,
@@ -524,6 +530,8 @@ export async function startCompanionBridge({
             totalSamples: item.totalSamples,
             ...(item.itemId ? { itemId: item.itemId } : {}),
           });
+          if (!sent && peer.playback?.streamId === item.streamId)
+            peer.ws.terminate('playback end unavailable');
         }
         continue;
       }
@@ -640,7 +648,9 @@ export async function startCompanionBridge({
         )
           clearPeerStream(peer, item.streamId);
       }
-      if (!peer.audioQueue.length && !peer.burstRemaining.size) stopPeerPacer(peer);
+      if (peer.playback?.sessionId === sessionId && !peer.playback.replay) peer.playback = null;
+      if (!peer.playback && !peer.audioQueue.length && !peer.burstRemaining.size)
+        stopPeerPacer(peer);
     }
     // A tiny, reliable acknowledgement changes only the requested row. A
     // lost update could leave already buffered automatic audio playing.
@@ -780,6 +790,23 @@ export async function startCompanionBridge({
     return true;
   }
 
+  /** @param {PeerConn} peer
+   * @param {{streamId:number, routeGen:number, generation:string, sessionId:string,rate:number,itemId?:string}} info */
+  function beginPlayback(peer, info) {
+    const { streamId, routeGen, sessionId, itemId } = info;
+    const ordered = peer.orderedPlayback && policy.selectionMode === 'all-shared';
+    if (ordered) peer.playback = { streamId, sessionId, routeGen, replay: Boolean(itemId) };
+    const sent = sendControl(peer, {
+      type: 'speech.begin',
+      ...info,
+      codec: 'pcm_s16le',
+      ...(ordered && { orderedPlayback: true }),
+      ...(itemId && { replay: true }),
+    });
+    if (ordered && !sent) peer.ws.terminate('playback start unavailable');
+    return sent;
+  }
+
   /**
    * Streams one stored inbox item to a single requesting peer with a fresh streamId/generation.
    * Uses the per-peer pacer so long replays do not overflow the socket write buffer.
@@ -791,17 +818,17 @@ export async function startCompanionBridge({
     const streamId = ++streamSeq;
     const generation = `replay-${streamId}`;
     const routeGen = policy.routeGen;
-    sendControl(peer, {
-      type: 'speech.begin',
-      streamId,
-      generation,
-      routeGen,
-      sessionId: entry.sessionId,
-      codec: 'pcm_s16le',
-      rate: entry.rate,
-      replay: true,
-      itemId: entry.id,
-    });
+    if (
+      !beginPlayback(peer, {
+        streamId,
+        generation,
+        routeGen,
+        sessionId: entry.sessionId,
+        rate: entry.rate,
+        itemId: entry.id,
+      })
+    )
+      return;
     for (const line of entry.lines) {
       sendControl(peer, {
         type: 'speech.line',
@@ -889,7 +916,12 @@ export async function startCompanionBridge({
       }
     }
     switch (msg.type) {
+      case 'speech.release':
+        if (peer.playback?.streamId === msg.streamId && peer.playback.routeGen === msg.routeGen)
+          peer.playback = null;
+        break;
       case 'hello':
+        peer.orderedPlayback = msg.orderedPlayback === true;
         sendControl(peer, {
           type: 'welcome',
           codec: 'pcm_s16le',
@@ -1106,6 +1138,8 @@ export async function startCompanionBridge({
       deviceName: dev.name,
       muted: auth.muted(dev.id),
       names: auth.names(dev.id),
+      orderedPlayback: false,
+      playback: null,
       ws,
       seq: 0,
       seenReq: new Set(),
@@ -1188,7 +1222,15 @@ export async function startCompanionBridge({
     handlers: {
       getPolicy: (candidate) => {
         if (candidate) observeSession(candidate);
+        // Only the private producer sees session keys. A quiet delivery to
+        // a busy phone needs no playback slot on that phone.
+        const listeners = [...peers].filter((p) => p.orderedPlayback);
+        const playing = listeners.filter((p) => p.playback);
         return {
+          orderedPlayback: listeners.length > 0,
+          busyKeys: playing.length
+            ? policy.sharedSessions.filter((key) => playing.some((p) => !p.muted.has(key)))
+            : [],
           policy,
           connected: peers.size > 0,
           mutedKeys: [...new Set([...peers].flatMap((p) => [...p.muted]))].filter((key) =>
@@ -1309,19 +1351,23 @@ export async function startCompanionBridge({
         });
         if (meta.inboxOnly) return;
         for (const peer of peers) {
-          if (peer.muted.has(meta.sessionKey)) {
+          // A job admitted for a muted listener can begin after unmute,
+          // or a manual replay can win the race with synthesis. Keep the
+          // current voice and deliver the later entry silently in either case.
+          if (
+            peer.muted.has(meta.sessionKey) ||
+            (peer.playback && policy.selectionMode === 'all-shared')
+          ) {
             quiet.add(peer.id);
             continue;
           }
           stopPeerPacer(peer);
           peer.burstRemaining.set(streamId, 3);
-          sendControl(peer, {
-            type: 'speech.begin',
+          beginPlayback(peer, {
             streamId,
             generation: meta.generation,
             routeGen: meta.routeGen,
             sessionId: meta.sessionId,
-            codec: 'pcm_s16le',
             rate: meta.rate,
           });
         }

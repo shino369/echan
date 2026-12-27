@@ -46,7 +46,7 @@ async function readJson(req) {
 
 /**
  * @typedef {{
- *   getPolicy: (candidate?:import('../../src/daemon/companion.js').ShareCandidate) => { policy: import('../../src/daemon/companion.js').CompanionPolicy, connected: boolean, bufferOffline?: boolean, mutedKeys?:string[] },
+ *   getPolicy: (candidate?:import('../../src/daemon/companion.js').ShareCandidate) => { policy: import('../../src/daemon/companion.js').CompanionPolicy, connected: boolean, bufferOffline?: boolean, mutedKeys?:string[], orderedPlayback?:boolean, busyKeys?:string[] },
  *   onState?: (ev: any) => void | Promise<void>,
  *   onCaption?: (ev: any) => void | Promise<void>,
  *   onSpeechBegin?: (meta: any) => void | Promise<void>,
@@ -183,6 +183,9 @@ export function createCompanionIpcClient({
   let bufferOffline = false;
   /** @type {Set<string>} */
   let mutedKeys = new Set();
+  let orderedPlayback = false;
+  /** @type {Set<string>} */
+  let busyKeys = new Set();
 
   /** @param {string} path @param {Record<string, unknown>} json */
   async function postJson(path, json) {
@@ -197,6 +200,9 @@ export function createCompanionIpcClient({
     isConnected: () => connected,
     /** @param {string} key */
     isMuted: (key) => connected && mutedKeys.has(key),
+    orderedPlayback: () => connected && orderedPlayback,
+    /** @param {string} key */
+    playbackBusy: (key) => connected && busyKeys.has(key),
     canBufferOffline: () => bufferOffline,
     /** @param {import('../../src/daemon/companion.js').ShareCandidate} [candidate] */
     async refreshPolicy(candidate) {
@@ -226,6 +232,8 @@ export function createCompanionIpcClient({
           policy = normalizeCompanionPolicy(res.json.policy);
           connected = res.json.connected === true;
           mutedKeys = new Set(Array.isArray(res.json.mutedKeys) ? res.json.mutedKeys : []);
+          orderedPlayback = res.json.orderedPlayback === true;
+          busyKeys = new Set(Array.isArray(res.json.busyKeys) ? res.json.busyKeys : []);
           bufferOffline = res.json.bufferOffline === true && !connected;
           return true;
         }

@@ -110,6 +110,177 @@ describe('companion bridge end-to-end (2c)', () => {
     };
     return { bridge, dev, ipc, key, connect, drop, post };
   }
+  test('only the ordered device can release its current voice and an unrelated mute keeps that wait', async () => {
+    const { bridge, key, connect, ipc } = await offlinePhone();
+    const phone = await connect(),
+      other = await connect(await pairDevice(bridge.url, 'Other', bridge));
+    const second = 'agy:quiet';
+    const send = (/** @type {Record<string,unknown>} */ data, socket = phone.socket) =>
+      socket.send(JSON.stringify({ v: 1, ...data }));
+    const barrier = async (client = phone) => {
+      const count = () => client.packets.filter((p) => p.type === 'inbox.page').length;
+      const before = count();
+      send({ type: 'inbox.list' }, client.socket);
+      await vi.waitFor(() => expect(count()).toBeGreaterThan(before));
+      await ipc.refreshPolicy();
+    };
+    try {
+      bridge.updatePolicy({
+        selectionMode: 'all-shared',
+        selectedSession: null,
+        sharedSessions: [key, second],
+      });
+      const routeGen = bridge.setRoute('phone').policy.routeGen;
+      const target = { sessionId: 's1', sessionKey: key, routeGen };
+      await ipc.refreshPolicy();
+      expect(ipc.orderedPlayback()).toBe(false);
+      send({ type: 'hello', orderedPlayback: true });
+      await barrier();
+      expect(ipc.orderedPlayback()).toBe(true);
+      await ipc.sendState({ ...target, kind: 'stop', label: 'Work', harness: 'codex', at: 1 });
+      await ipc.sendState({
+        routeGen,
+        sessionId: 's2',
+        sessionKey: second,
+        kind: 'stop',
+        label: 'Muted',
+        harness: 'agy',
+        at: 2,
+      });
+      const speak = async () => {
+        const sink = ipc.makeRemoteSink({ ...target, captions: true, onDrop: vi.fn() });
+        const count = () => phone.packets.filter((x) => x.type === 'speech.end').length;
+        const before = count();
+        sink.play(Buffer.alloc(128), 24000);
+        await sink.finish();
+        await vi.waitFor(() => expect(count()).toBe(before + 1));
+        await ipc.refreshPolicy();
+        expect(ipc.playbackBusy(key)).toBe(true);
+        return phone.packets.filter((x) => x.type === 'speech.begin').at(-1);
+      };
+      const first = await speak();
+      expect(first.orderedPlayback).toBe(true);
+      expect(other.packets.find((x) => x.type === 'speech.begin')?.orderedPlayback).toBeUndefined();
+      const done = { type: 'speech.release', routeGen, streamId: first.streamId };
+      send(done, other.socket);
+      await barrier(other);
+      expect(ipc.playbackBusy(key)).toBe(true);
+      const mute = (/** @type {string} */ sessionId) =>
+        send({
+          type: 'session.mute',
+          sessionId,
+          muteId: phone.packets.find((x) => x.type === 'state' && x.sessionId === sessionId).muteId,
+          muted: true,
+        });
+      mute('s2');
+      send({ ...done, routeGen: routeGen + 1 });
+      await barrier();
+      expect(ipc.playbackBusy(key)).toBe(true);
+      expect(ipc.playbackBusy(second)).toBe(false);
+      send(done);
+      await barrier();
+      expect(ipc.playbackBusy(key)).toBe(false);
+      await speak();
+      send(done);
+      await barrier();
+      expect(ipc.playbackBusy(key)).toBe(true);
+      mute('s1');
+      await barrier();
+      send({
+        type: 'session.mute',
+        sessionId: 's1',
+        muteId: phone.packets.find((p) => p.type === 'state').muteId,
+        muted: false,
+      });
+      await barrier();
+      expect(ipc.playbackBusy(key)).toBe(false);
+      await speak();
+      send({ type: 'stop' });
+      await barrier();
+      expect(ipc.playbackBusy(key)).toBe(false);
+      await speak();
+      bridge.updatePolicy({ sharedSessions: [second] });
+      await ipc.refreshPolicy();
+      expect(ipc.playbackBusy(second)).toBe(false);
+    } finally {
+      phone.socket.close();
+      other.socket.close();
+    }
+  });
+
+  test('an explicit replay holds the slot while a late unmute cannot preempt the current voice', async () => {
+    const { bridge, key, ipc, connect } = await offlinePhone();
+    const { socket, packets } = await connect();
+    const send = (/** @type {object} */ fields) => socket.send(JSON.stringify({ v: 1, ...fields }));
+    const other = 'agy:b';
+    try {
+      const { routeGen } = bridge.setRoute('phone').policy;
+      bridge.updatePolicy({
+        selectionMode: 'all-shared',
+        selectedSession: null,
+        sharedSessions: [key, other],
+      });
+      send({ type: 'hello', orderedPlayback: true });
+      await vi.waitFor(async () => {
+        await ipc.refreshPolicy();
+        expect(ipc.orderedPlayback()).toBe(true);
+      });
+      const first = { sessionId: 's1', sessionKey: key, routeGen };
+      const second = { sessionId: 's2', sessionKey: other, routeGen };
+      for (const data of [first, second])
+        await ipc.sendState({
+          ...data,
+          kind: 'stop',
+          label: data.sessionId,
+          harness: 'codex',
+          at: 1,
+        });
+      const speak = async (/** @type {typeof first} */ data) => {
+        const sink = ipc.makeRemoteSink({ ...data, captions: true, onDrop: vi.fn() });
+        sink.line?.(data.sessionId);
+        sink.play(Buffer.alloc(128), 24000);
+        await sink.finish();
+      };
+      await speak(first);
+      await vi.waitFor(() => expect(packets.some((p) => p.type === 'speech.end')).toBe(true));
+      const end = packets.find((p) => p.type === 'speech.end');
+      const toggle = async (/** @type {boolean} */ muted) => {
+        const id = packets.find((p) => p.type === 'state' && p.sessionId === 's2').muteId;
+        send({ type: 'session.mute', sessionId: 's2', muteId: id, muted });
+        await vi.waitFor(() =>
+          expect(packets.filter((p) => p.type === 'session.muted').at(-1)?.muted).toBe(muted)
+        );
+      };
+      await toggle(true);
+      await ipc.refreshPolicy();
+      expect(ipc.playbackBusy(other)).toBe(false);
+      await toggle(false);
+      // Already admitted while muted. Simulate a late sink begin after the toggle.
+      await speak(second);
+      await vi.waitFor(() =>
+        expect(packets.filter((p) => p.type === 'inbox.page').at(-1)?.items).toHaveLength(2)
+      );
+      expect(packets.filter((p) => p.type === 'speech.begin')).toHaveLength(1);
+      expect(packets.find((p) => p.type === 'speech.caption')?.sessionId).toBe('s2');
+      send({ type: 'speech.release', routeGen, streamId: end.streamId });
+      send({ type: 'replay', itemId: end.itemId });
+      await vi.waitFor(() =>
+        expect(packets.filter((p) => p.type === 'speech.begin')).toHaveLength(2)
+      );
+      const replay = packets.filter((p) => p.type === 'speech.begin').at(-1);
+      expect(replay).toMatchObject({ replay: true, orderedPlayback: true });
+      await ipc.refreshPolicy();
+      expect(ipc.playbackBusy(other)).toBe(true);
+      send({ type: 'speech.release', routeGen, streamId: replay.streamId });
+      await vi.waitFor(async () => {
+        await ipc.refreshPolicy();
+        expect(ipc.playbackBusy(other)).toBe(false);
+      });
+    } finally {
+      socket.close();
+    }
+  });
+
   test('session nicknames are device-specific, survive ID rotation and never change the reply target', async () => {
     const { bridge, key, connect, ipc } = await offlinePhone();
     const a = await connect(),
