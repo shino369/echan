@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -82,63 +83,103 @@ import kotlin.math.abs
     }
 }
 
-@Composable internal fun Inbox(feed: Feed, receiver: Receiver, home: () -> Unit) {
-    val time = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
-    @Composable fun Reply(id: String) {
-        if (feed.grant?.session == id && feed.receipt !in setOf("pending","unknown")) {
-            TextButton(onClick = { receiver.prepare(id) }) { Text("返信") }
-        }
+@Composable private fun SessionReply(id: String, feed: Feed, receiver: Receiver) {
+    if (feed.grant?.session == id && feed.receipt !in setOf("pending","unknown")) {
+        TextButton(onClick = {
+            if (feed.grant == receiver.state.value.grant) receiver.prepare(id)
+        }) { Text("返信") }
     }
+}
+
+@Composable internal fun Sessions(feed: Feed, receiver: Receiver, home: () -> Unit) {
+    var editing by remember { mutableStateOf<Conversation?>(null) }
+    val row = editing
+    if (row != null && feed.online && feed.sessions.any { it.id == row.id && it.muteId == row.muteId }) {
+        val dismiss = { editing = null }
+        androidx.activity.compose.BackHandler(onBack = dismiss)
+        var name by remember(row) { mutableStateOf(row.nickname.orEmpty()) }
+        Panel("セッション名", dismiss) {
+            Text(row.label + " · " + row.id, color = lavender)
+            OutlinedTextField(name, { if (validNickname(it)) name = it }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("nickname"),
+                label = { Text("表示名") }, placeholder = { Text("例　旅行の計画") })
+            Text("この端末用の表示名を PC に保存します。空欄で元に戻せます。返信先は変わりません。",
+                color = dim, fontSize = 13.sp, lineHeight = 19.sp)
+            Button(enabled = name.trim() != row.nickname, modifier = Modifier.fillMaxWidth(), onClick = {
+                receiver.nameSession(row, name)
+                dismiss()
+            }) { Text("保存") }
+        }
+        return
+    }
+    if (row != null) LaunchedEffect(row) { editing = null }
+    val supportsMute = feed.sessions.any { it.muteId != null }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item { PanelHeader("受信箱", home) }
-        val supportsMute = feed.sessions.any { it.muteId != null }
+        item { PanelHeader("セッション", home) }
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("聴くセッション", color = lavender)
-                if (supportsMute) {
-                    val hint = if (feed.captions) "字幕と受信箱で返事を確認できます。"
-                        else "字幕はオフです。"
-                    Text("ミュートはこの端末の自動再生だけを止めます。" + hint,
-                        color = dim, fontSize = 13.sp, lineHeight = 19.sp)
-                }
+            Text("聴く対象は全端末で共通です。", color = dim, fontSize = 13.sp, lineHeight = 19.sp)
+            if (supportsMute) {
+                val hint = if (feed.captions) "字幕と受信箱で返事を確認できます。" else "字幕はオフです。"
+                Text("ミュートはこの端末の自動再生だけを止めます。" + hint,
+                    color = dim, fontSize = 13.sp, lineHeight = 19.sp)
             }
         }
-        if (feed.sessions.isEmpty()) item { Text("PC でセッションを共有してください。", color = dim) }
+        if (feed.sessions.isEmpty()) item { Text("PC の Shared sessions で会話を共有してください。", color = dim) }
         else item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 RadioButton(selected = feed.allShared, onClick = { receiver.subscribe(null) },
                     modifier = Modifier.semantics { contentDescription = "共有済みのすべて" })
-                Text("共有済みのすべて", Modifier.weight(1f))
-                if (supportsMute) Text("ミュート", color = dim, fontSize = 13.sp)
+                Text("共有済みのすべて", Modifier.weight(1f), fontSize = 14.sp)
+                if (supportsMute) Text("ミュート", color = dim, fontSize = 13.sp, modifier = Modifier.padding(end = 12.dp))
             }
         }
         items(feed.sessions, key = { it.id }) { session ->
-            val title = session.label + " · " + session.id
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = !feed.allShared && session.id == feed.selected,
-                    onClick = { receiver.subscribe(session.id) },
-                    modifier = Modifier.semantics { contentDescription = title + " だけ聴く" })
-                Column(Modifier.weight(1f).padding(end = 6.dp)) {
-                    Text(session.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    val status = session.id + " · " + stateLabel(session.kind)
-                    Text(if (session.muted) "$status · ミュート中" else status,
-                        color = if (session.muted) lavender else dim, fontSize = 13.sp, lineHeight = 19.sp)
+            val title = session.title + " · " + session.id
+            val selected = !feed.allShared && session.id == feed.selected
+            Surface(color = if (selected) lavender.copy(alpha = .15f) else panel,
+                shape = RoundedCornerShape(20.dp)) {
+                Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp, end = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = selected, onClick = { receiver.subscribe(session.id) },
+                            modifier = Modifier.semantics { contentDescription = title + " だけ聴く" })
+                        Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                            Text(session.title, fontWeight = FontWeight.Medium, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis)
+                            if (!session.nickname.isNullOrBlank()) Text(session.label, color = dim,
+                                fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(session.id + " · " + stateLabel(session.kind),
+                                color = dim, fontSize = 13.sp, lineHeight = 19.sp)
+                        }
+                        if (session.muteId != null) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Switch(
+                                checked = session.muted,
+                                onCheckedChange = { receiver.muteSession(session, it) },
+                                enabled = feed.online,
+                                modifier = Modifier.semantics { contentDescription = title + " をミュート" }
+                            )
+                            if (session.muted) Text("ミュート中", color = lavender, fontSize = 11.sp,
+                                lineHeight = 15.sp)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(start = 36.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (session.nickname != null && session.muteId != null) TextButton(
+                            onClick = { editing = session }) { Text("名前を変更") }
+                        Spacer(Modifier.weight(1f))
+                        SessionReply(session.id, feed, receiver)
+                    }
                 }
-                Reply(session.id)
-                if (session.muteId != null) Switch(
-                    checked = session.muted,
-                    onCheckedChange = { receiver.muteSession(session, it) },
-                    enabled = feed.online,
-                    modifier = Modifier.semantics { contentDescription = title + " をミュート" }
-                )
             }
         }
-        item {
-            HorizontalDivider()
-            Spacer(Modifier.height(14.dp))
-            Text("最近の返事", color = lavender)
-        }
+    }
+}
+
+@Composable internal fun Inbox(feed: Feed, receiver: Receiver, home: () -> Unit) {
+    val time = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { PanelHeader("受信箱", home) }
+        item { Text("最近の返事", color = lavender) }
         if (feed.inbox.isEmpty()) item { Text("まだ返事はありません。", color = dim) }
         items(feed.inbox, key = { it.id }) { clip ->
             Surface(color = panel, shape = RoundedCornerShape(18.dp)) {
@@ -155,7 +196,7 @@ import kotlin.math.abs
                         if (clip.playable) TextButton(onClick = { receiver.replay(clip.id, true); home() }) {
                             Text("再生")
                         }
-                        Reply(clip.session)
+                        SessionReply(clip.session, feed, receiver)
                     }
                 }
             }

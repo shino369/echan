@@ -63,7 +63,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Screen { HOME, INBOX, SETTINGS, OUTPUT, SPEAKER, FORGET }
+private enum class Screen { HOME, SESSIONS, INBOX, SETTINGS, OUTPUT, SPEAKER, FORGET }
 
 @Composable internal fun Connected(service: PlaybackService, link: LinkState) {
     val connection = service.connection
@@ -106,7 +106,8 @@ private enum class Screen { HOME, INBOX, SETTINGS, OUTPUT, SPEAKER, FORGET }
                     output = { screen = Screen.OUTPUT }, pause = { receiver.pause(!feed.paused) },
                     stop = receiver::stop,
                     replay = { feed.repeatId?.let { receiver.replay(it, true) } },
-                    reply = receiver::prepare,
+                    reply = { if (feed.grant == receiver.state.value.grant) receiver.prepare(it) },
+                    sessions = { screen = Screen.SESSIONS },
                     outing = { OutingControl(service, feed, link.modelAvailable, model != null) }
                 ) {
                     val data = model
@@ -132,6 +133,7 @@ private enum class Screen { HOME, INBOX, SETTINGS, OUTPUT, SPEAKER, FORGET }
                         }
                     }
                 }
+                Screen.SESSIONS -> Sessions(feed, receiver, home)
                 Screen.INBOX -> Inbox(feed, receiver, home)
                 Screen.SETTINGS -> Options(link, service, feed, model != null, home) { screen = Screen.FORGET }
                 Screen.OUTPUT -> OutputChoice(receiver, home) { screen = Screen.SPEAKER }

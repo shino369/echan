@@ -12,6 +12,7 @@ import android.view.ViewConfiguration
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.isVisible
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -71,7 +72,7 @@ internal class FloatingView(
         cancelTouch()
         moved = false
         drag.down(event.rawX, event.rawY, placement.frame)
-        if (controls.visibility == VISIBLE) return
+        if (controls.isVisible) return
         tapX = event.rawX
         tapY = event.rawY
         repeatTap = second
@@ -79,7 +80,7 @@ internal class FloatingView(
         if (pressedAction?.reply != null) postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
     }
 
-    private fun up() {
+    private fun up(): Boolean {
         removeCallbacks(hold)
         val repeat = repeatTap
         val first = pressedAction?.repeat
@@ -88,17 +89,19 @@ internal class FloatingView(
         if (!drag.up()) {
             if (moved) saveScale(placement.scale)
             moved = false
-            return
+            return false
         }
         when {
             repeat != null -> repeat()
-            first == null -> performClick()
+            first == null -> return true
             else -> {
                 pendingTap = first
                 postDelayed(singleTap, ViewConfiguration.getDoubleTapTimeout().toLong())
             }
         }
+        return false
     }
+
     private var span = 0f
     private var moved = false
     private var anchor: FloatingPlacement.Pinch? = null
@@ -261,7 +264,7 @@ internal class FloatingView(
                     menu(false)
                     move(placement.move(x, y))
                 }
-                if (event.actionMasked == MotionEvent.ACTION_UP) up()
+                if (event.actionMasked == MotionEvent.ACTION_UP && up()) performClick()
             }
         }
         return true

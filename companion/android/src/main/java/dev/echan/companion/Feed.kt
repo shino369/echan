@@ -6,8 +6,10 @@ import org.json.JSONObject
 
 internal data class Conversation(
     val id: String, val label: String, val kind: String, val demo: Boolean = false,
-    val muteId: String? = null, val muted: Boolean = false
-)
+    val muteId: String? = null, val muted: Boolean = false, val nickname: String? = null
+) {
+    val title get() = nickname?.takeIf { it.isNotBlank() } ?: label
+}
 internal data class Clip(
     val id: String, val session: String, val title: String?,
     val playable: Boolean, val played: Boolean, val time: Long, val samples: Int = 0
@@ -62,17 +64,20 @@ internal data class Feed(
             it.id == target.itemId && it.session == target.session && it.playable
         }
     }?.itemId
-    fun label(id: String) = sessions.firstOrNull { it.id == id }?.label ?: id
+    fun label(id: String) = sessions.firstOrNull { it.id == id }?.title ?: id
 }
 
 private val sessionPattern = Regex("s[0-9]{1,8}")
+private val badName = Regex("""[\p{Cc}\p{Zl}\p{Zp}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]""")
+internal fun validNickname(name: String) = name.length <= 32 && !badName.containsMatchIn(name)
 private val mutePattern = Regex("[0-9a-f]{32}")
 internal fun JSONObject.sessionId() = text("sessionId")?.takeIf { sessionPattern.matches(it) }
 internal fun JSONObject.conversation(): Conversation? {
     val id = sessionId() ?: return null
     return Conversation(id, text("label")?.take(96) ?: id, text("kind")?.take(32) ?: "idle",
         demo = text("harness") == "recording-demo",
-        muteId = text("muteId")?.takeIf { mutePattern.matches(it) }, muted = opt("muted") == true)
+        muteId = text("muteId")?.takeIf { mutePattern.matches(it) }, muted = opt("muted") == true,
+        nickname = (opt("nickname") as? String)?.takeIf(::validNickname))
 }
 
 // A display limit must never look like withdrawal of a playing or selected

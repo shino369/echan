@@ -20,6 +20,7 @@ export const CLIENT_TYPES = new Set([
   'hello',
   'subscribe',
   'session.mute',
+  'session.name',
   'route.request',
   'played',
   'replay',
@@ -34,6 +35,7 @@ export const CLIENT_TYPES = new Set([
  * @typedef {{ routeGen: number, streamId: number, seq: number, payload: Buffer }} AudioFrame
  * @typedef {{ v: 1, type: 'hello', codecs: string[], modelId?: string | null }} HelloMsg
  * @typedef {{ v: 1, type: 'subscribe', selectionMode?: 'single' | 'all-shared', sessionId?: string | null, captions?: boolean, requestId?: string }} SubscribeMsg
+ * @typedef {{ v: 1, type: 'session.name', sessionId:string, muteId:string, name:string, requestId?:string }} NameMsg
  * @typedef {{ v: 1, type: 'session.mute', sessionId:string, muteId:string, muted:boolean, requestId?:string }} MuteMsg
  * @typedef {{ v: 1, type: 'route.request', route: 'pc' | 'phone' | 'both' | 'hold', requestId?: string }} RouteRequestMsg
  * @typedef {{ v: 1, type: 'played', itemId: string, requestId?: string }} PlayedMsg
@@ -44,7 +46,7 @@ export const CLIENT_TYPES = new Set([
  * @typedef {{type:'reply.prepare',v:1,acceptsQueue?:boolean,prepareId?:string} & ReplyBinding} PrepareMsg
  * @typedef {{type:'reply.send',v:1,requestId:string,mode:string,text:string} & ReplyBinding} ReplyMsg
  * @typedef {{type:'reply.status',v:1,requestId:string}} ReplyStatusMsg
- * @typedef {HelloMsg | SubscribeMsg | MuteMsg | RouteRequestMsg | PlayedMsg | ReplayMsg | StopMsg | InboxListMsg | PrepareMsg | ReplyMsg | ReplyStatusMsg} ClientMessage
+ * @typedef {HelloMsg | SubscribeMsg | NameMsg | MuteMsg | RouteRequestMsg | PlayedMsg | ReplayMsg | StopMsg | InboxListMsg | PrepareMsg | ReplyMsg | ReplyStatusMsg} ClientMessage
  */
 
 /** @param {number} n @param {string} name */
@@ -192,16 +194,29 @@ export function parseClientMessage(raw) {
         message: { v: 1, type: 'hello', codecs, ...(modelId !== undefined && { modelId }) },
       };
     }
+    case 'session.name':
     case 'session.mute': {
-      const { sessionId, muteId, muted } = data;
+      const { sessionId, muteId, muted, name } = data;
       if (
         typeof sessionId !== 'string' ||
         !SESSION_ID_RE.test(sessionId) ||
         typeof muteId !== 'string' ||
-        !/^[a-f0-9]{32}$/.test(muteId) ||
-        typeof muted !== 'boolean'
+        !/^[a-f0-9]{32}$/.test(muteId)
       )
-        return { ok: false, error: 'invalid session mute' };
+        return { ok: false, error: 'invalid session binding' };
+      if (data.type === 'session.name') {
+        if (
+          typeof name !== 'string' ||
+          name.length > 32 ||
+          /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(name)
+        )
+          return { ok: false, error: 'invalid session name' };
+        return {
+          ok: true,
+          message: { v: 1, type: data.type, sessionId, muteId, name: name.trim(), ...reqId },
+        };
+      }
+      if (typeof muted !== 'boolean') return { ok: false, error: 'invalid session mute' };
       return { ok: true, message: { v: 1, type: data.type, sessionId, muteId, muted, ...reqId } };
     }
     case 'subscribe': {

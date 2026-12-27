@@ -9,7 +9,7 @@ export const MAX_PAIR_FAILURES = 5;
 export const COOKIE_NAME = 'echan_companion';
 
 /**
- * @typedef {{ id: string, name: string, tokenHash: string, mutedSessions?: string[], createdAt: number, revokedAt: number | null }} StoredDevice
+ * @typedef {{ id: string, name: string, tokenHash: string, mutedSessions?: string[], sessionNames?: Array<[string,string]>, createdAt: number, revokedAt: number | null }} StoredDevice
  * @typedef {{ id: string, name: string, createdAt: number, revokedAt: number | null }} PublicDevice
  * @typedef {{
  *   code: string,
@@ -236,6 +236,30 @@ export function createAuthStore(file, { now = Date.now } = {}) {
       return new Set(Array.isArray(keys) ? keys.filter((k) => typeof k === 'string') : []);
     },
 
+    /** @param {string} id @returns {Map<string,string>} */
+    names(id) {
+      const saved = readDevices(file).find(
+        (d) => d.id === id && d.revokedAt === null
+      )?.sessionNames;
+      const names = new Map();
+      if (Array.isArray(saved))
+        for (const pair of saved) {
+          if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string')
+            names.set(pair[0], pair[1]);
+        }
+      return names;
+    },
+
+    /** @param {string} id @param {Map<string,string>} names */
+    saveNames(id, names) {
+      const devices = readDevices(file);
+      const device = devices.find((d) => d.id === id && d.revokedAt === null);
+      if (!device) return false;
+      device.sessionNames = [...names];
+      writeDevices(devices);
+      return true;
+    },
+
     /** @param {string} id @param {Set<string>} keys */
     saveMuted(id, keys) {
       const devices = readDevices(file);
@@ -257,6 +281,7 @@ export function createAuthStore(file, { now = Date.now } = {}) {
       if (!target) return false;
       target.revokedAt = now();
       delete target.mutedSessions;
+      delete target.sessionNames;
       writeDevices(devices);
       return true;
     },

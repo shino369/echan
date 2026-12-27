@@ -67,10 +67,26 @@ internal fun stateLabel(kind: String?) = when (kind) {
     }
 }
 
+@Composable private fun Choice(
+    label: String, value: String, onClick: () -> Unit, enabled: Boolean, modifier: Modifier
+) {
+    Surface(onClick = onClick, enabled = enabled, shape = RoundedCornerShape(18.dp),
+        color = panel, modifier = modifier) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, color = lavender, fontSize = 13.sp, lineHeight = 18.sp)
+                Text(value, color = if (enabled) Color.White else dim, fontSize = 14.sp,
+                    lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Text("›", fontSize = 22.sp, color = dim)
+        }
+    }
+}
+
 @Composable internal fun HomeScreen(
     feed: Feed, link: LinkState, options: () -> Unit, inbox: () -> Unit, output: () -> Unit,
     pause: () -> Unit, stop: () -> Unit, replay: () -> Unit, reply: (String) -> Unit,
-    outing: @Composable () -> Unit = {},
+    sessions: () -> Unit = {}, outing: @Composable () -> Unit = {},
     stage: @Composable BoxScope.() -> Unit
 ) {
     val unread = feed.inbox.count { it.playable && !it.played }
@@ -83,25 +99,25 @@ internal fun stateLabel(kind: String?) = when (kind) {
         feed.armed && feed.phone -> if (feed.privateOnly) "イヤホン" else "この端末"
         feed.route == "pc" -> "PC"
         feed.route == "hold" -> "保留中"
-        else -> "端末の音声はオフ"
+        else -> "端末音声オフ"
     }
 
     @Composable fun Controls() {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(current?.label ?: if (feed.online) "E-chan" else "未接続",
+                Text(current?.title ?: if (feed.online) "E-chan" else "未接続",
                     fontWeight = FontWeight.SemiBold, color = lavender, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Text(when {
                     !feed.online -> "状態不明"
                     feed.paused -> "一時停止"
                     live -> "読み上げ中"
-                    current?.muted == true -> "自動再生をミュート中"
+                    current?.muted == true -> "ミュート中"
                     else -> stateLabel(current?.kind)
                 }, color = dim, fontSize = 12.sp)
             }
-            Row(Modifier.fillMaxWidth().heightIn(min = 66.dp), verticalAlignment = Alignment.CenterVertically,
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 val text = feed.caption?.text ?: when {
                     link.phase == Phase.REPLACED -> "設定からこの端末で再接続できます。"
@@ -114,35 +130,45 @@ internal fun stateLabel(kind: String?) = when (kind) {
                     Text(text, fontSize = 18.sp, lineHeight = 27.sp, modifier = Modifier.weight(1f)
                         .heightIn(max = 120.dp).verticalScroll(rememberScrollState()))
                 }
-                if (who != null && feed.grant?.session == who) {
-                    Button(onClick = { reply(who) }, enabled = feed.receipt !in setOf("pending","unknown"),
-                        contentPadding = PaddingValues(horizontal = 18.dp)) { Text("返信") }
-                }
             }
-            if (feed.grant == null && feed.online) {
-                Text("受信のみ  ·  返信は PC 側で許可できます", color = dim, fontSize = 12.sp)
+            val grant = feed.grant
+            if (grant == null && feed.online) {
+                Text("受信のみ  ·  返信は PC で許可できます", color = dim, fontSize = 12.sp)
+            }
+            if (live || feed.repeatId != null || grant != null) {
+                val canReply = grant != null && feed.online && feed.receipt !in setOf("pending", "unknown")
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val padding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)
+                    if (feed.repeatId != null && !live) {
+                        FilledTonalButton(onClick = replay, enabled = feed.online,
+                            modifier = Modifier.weight(1f), contentPadding = padding) { Text("もう一度") }
+                    }
+                    if (live) {
+                        FilledTonalButton(onClick = pause, modifier = Modifier.weight(1.3f),
+                            contentPadding = padding) { Text(if (feed.paused) "再開" else "一時停止") }
+                        FilledTonalButton(onClick = stop, modifier = Modifier.weight(1f),
+                            contentPadding = padding) { Text("停止") }
+                    }
+                    if (grant != null && grant.session == who) {
+                        Button(onClick = { reply(grant.session) }, enabled = canReply,
+                            modifier = Modifier.weight(1f), contentPadding = padding) { Text("返信") }
+                    }
+                }
+                if (grant != null && grant.session != who) {
+                    OutlinedButton(onClick = { reply(grant.session) }, enabled = canReply,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(feed.label(grant.session) + "に返信", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (live) {
-                    FilledTonalButton(onClick = pause, modifier = Modifier.weight(1f)) {
-                        Text(if (feed.paused) "再開" else "一時停止")
-                    }
-                    FilledTonalButton(onClick = stop, modifier = Modifier.weight(1f)) { Text("停止") }
-                }
-                FilledTonalButton(onClick = replay,
-                    enabled = feed.repeatId != null && feed.online,
-                    modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) { Text("もう一度") }
+                val count = feed.sessions.count { !it.muted && (feed.allShared || it.id == feed.selected) }
+                val summary = if (feed.sessions.isEmpty()) "未選択" else "$count 件を聴く"
+                Choice("セッション", summary, sessions, feed.online, Modifier.weight(1f))
+                Choice("再生先", route, output, feed.online, Modifier.weight(1f))
             }
             outing()
-            Surface(onClick = output, enabled = feed.online, shape = RoundedCornerShape(20.dp),
-                color = if (feed.armed) panel else lavender, contentColor = if (feed.armed) lavender else ink) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(route, modifier = Modifier.weight(1f), fontSize = 14.sp, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    Text(if (feed.armed) "再生先を変更  ›" else "この端末で聴く  ›", fontWeight = FontWeight.SemiBold)
-                }
-            }
         }
     }
 

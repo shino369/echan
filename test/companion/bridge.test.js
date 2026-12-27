@@ -110,6 +110,73 @@ describe('companion bridge end-to-end (2c)', () => {
     };
     return { bridge, dev, ipc, key, connect, drop, post };
   }
+  test('session nicknames are device-specific, survive ID rotation and never change the reply target', async () => {
+    const { bridge, key, connect, ipc } = await offlinePhone();
+    const a = await connect(),
+      b = await connect(await pairDevice(bridge.url, 'other', bridge));
+    const state = {
+      sessionId: 's1',
+      sessionKey: key,
+      harness: 'codex',
+      kind: 'stop',
+      at: 1,
+      label: 'work · codex',
+      routeGen: 0,
+    };
+    try {
+      await ipc.sendState(state);
+      await vi.waitFor(() => expect(a.packets.at(-1)?.type).toBe('state'));
+      const original = {
+        v: 1,
+        type: 'session.name',
+        sessionId: 's1',
+        muteId: a.packets.at(-1).muteId,
+        name: '  旅行  ',
+      };
+      a.socket.send(JSON.stringify(original));
+      await vi.waitFor(() =>
+        expect(a.packets.at(-1)).toMatchObject({
+          type: 'session.named',
+          name: '旅行',
+          sessionId: 's1',
+        })
+      );
+      const next = { ...state, sessionId: 's7' };
+      await ipc.sendState(next);
+      await vi.waitFor(() =>
+        expect(a.packets.at(-1)).toMatchObject({
+          type: 'state',
+          label: state.label,
+          nickname: '旅行',
+        })
+      );
+      const muteId = a.packets.at(-1).muteId;
+      await vi.waitFor(() =>
+        expect(b.packets.at(-1)).toMatchObject({ type: 'state', nickname: '' })
+      );
+      expect(JSON.stringify(b.packets)).not.toContain('旅行');
+      expect(JSON.stringify(bridge.listDevices())).not.toContain('旅行');
+      a.socket.send(JSON.stringify({ ...original, name: 'wrong' }));
+      await vi.waitFor(() => expect(a.packets.at(-1)?.type).toBe('error'));
+      const again = await connect();
+      try {
+        expect(again.packets.at(-1)?.sessions).toMatchObject([
+          { sessionId: 's7', nickname: '旅行', muted: false, label: state.label },
+        ]);
+        again.socket.send(JSON.stringify({ ...original, sessionId: 's7', muteId, name: '' }));
+        await vi.waitFor(() =>
+          expect(again.packets.at(-1)).toMatchObject({ type: 'session.named', name: '' })
+        );
+        expect(bridge.getPolicy().selectedSession).toBe(key);
+      } finally {
+        again.socket.close();
+      }
+    } finally {
+      a.socket.close();
+      b.socket.close();
+    }
+  });
+
   test('muting one peer preserves paced audio, captions and manual replay without silencing a second device', async () => {
     const { bridge, key, connect, ipc } = await offlinePhone({ paceMs: 100 });
     const one = await connect(),

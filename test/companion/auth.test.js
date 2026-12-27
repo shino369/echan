@@ -51,11 +51,15 @@ describe('companion pairing auth and revocation (2b)', () => {
     // Session preferences survive a bridge restart without joining public device records.
     expect(auth.saveMuted(approved.device.id, new Set(['agy:private']))).toBe(true);
     expect(createAuthStore(file).muted(approved.device.id)).toEqual(new Set(['agy:private']));
+    expect(auth.saveNames(approved.device.id, new Map([['agy:private', 'Travel']]))).toBe(true);
+    expect(createAuthStore(file).names(approved.device.id).get('agy:private')).toBe('Travel');
     expect(JSON.stringify(auth.listDevices())).not.toContain('private');
     // Revoking immediately rejects the old token.
     expect(auth.revokeDevice(approved.device.id)).toBe(true);
     expect(auth.verifyToken(token)).toBeNull();
     expect(auth.muted(approved.device.id).size).toBe(0);
+    expect(auth.names(approved.device.id).size).toBe(0);
+    expect(auth.saveNames(approved.device.id, new Map())).toBe(false);
     expect(auth.saveMuted(approved.device.id, new Set())).toBe(false);
     expect(auth.listDevices()[0].revokedAt).toBe(clock);
   });

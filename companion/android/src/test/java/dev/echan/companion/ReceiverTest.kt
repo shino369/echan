@@ -149,6 +149,22 @@ class ReceiverTest {
         assertNull(r.state.value.caption)
     }
 
+    @Test fun aNicknameCannotRetargetAReplyOrBeAppliedToARecycledId() {
+        r.receive(snap().put("sessions", JSONArray().put(JSONObject().put("sessionId", "s1")
+            .put("label", "Work · codex").put("nickname", "旅行").put("muteId", muteId))))
+        val first = r.state.value.sessions.single()
+        assertEquals("旅行",r.state.value.label("s1"))
+        r.prepare("s1")
+        assertEquals("Codex · A", r.state.value.form?.grant?.label)
+        r.cancelForm()
+        r.receive(message("state", "sessionId" to "s1", "label" to "different",
+            "muteId" to "b".repeat(32), "nickname" to ""))
+        r.receive(message("session.named", "sessionId" to "s1", "muteId" to muteId, "name" to "旅行"))
+        r.nameSession(first, "old")
+        assertEquals("different",r.state.value.label("s1"))
+        assertFalse(sent.any { it.text("type") == "session.name" })
+    }
+
     @Test fun outingRoutesPrivatelyBeforeFetchingAndNeverTurnsBothIntoSpeakerConsent() = kotlinx.coroutines.runBlocking {
         r.receive(snap(route = "both"))
         var loaded = 0

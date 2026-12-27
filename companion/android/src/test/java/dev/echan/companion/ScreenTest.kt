@@ -48,7 +48,7 @@ class ScreenTest {
             "selectionMode" to "all-shared", "sessions" to JSONArray().put(s))
         receiver.receive(snapshot)
         controller.get().setContent {
-            CompanionTheme { Inbox(receiver.state.collectAsState().value, receiver) {} }
+            CompanionTheme { Sessions(receiver.state.collectAsState().value, receiver) {} }
         }
         val toggle = rule.onNodeWithContentDescription("語音 · agy · s1 をミュート")
         toggle.assertIsDisplayed().assertIsOff().performClick()
@@ -59,6 +59,7 @@ class ScreenTest {
             receiver.receive(message("session.muted", "sessionId" to "s1", "muteId" to "a".repeat(32),
                 "muted" to true))
         }
+        rule.onNodeWithText("ミュート中").assertIsDisplayed()
         toggle.assertIsOn().performClick()
         rule.runOnIdle {
             assertEquals(false, sent.last().getBoolean("muted"))
@@ -69,6 +70,54 @@ class ScreenTest {
         }
         rule.onNodeWithText("字幕はオフです。", substring = true).assertIsDisplayed()
         rule.onNodeWithText("s1 · ", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun separatesRecentRepliesFromListeningAndOnlyRenamesTheChosenSession() {
+        val sent = mutableListOf<JSONObject>()
+        val r = Receiver(ReceiverTest.FakeAudio()) { sent.add(it) }
+        val binding = "c".repeat(32)
+        val row = JSONObject().put("sessionId", "s7").put("muteId", binding)
+            .put("label", "work · codex").put("nickname", "").put("kind", "stop")
+        r.receive(message("snapshot", "route" to "phone", "routeGen" to 1,
+            "selectionMode" to "all-shared", "sessions" to JSONArray().put(row)))
+        val page = androidx.compose.runtime.mutableStateOf(false)
+        controller.get().setContent {
+            CompanionTheme {
+                val feed = r.state.collectAsState().value
+                if (page.value) Sessions(feed, r) { page.value = false }
+                else Inbox(feed, r) { page.value = true }
+            }
+        }
+        rule.onNodeWithText("まだ返事はありません。").assertIsDisplayed()
+        rule.onNodeWithText("共有済みのすべて").assertDoesNotExist()
+        rule.onNodeWithText("‹  戻る").performClick()
+        rule.onNodeWithText("共有済みのすべて").assertIsDisplayed()
+        rule.onNodeWithText("名前を変更").performClick()
+        rule.onNodeWithTag("nickname").performTextInput("旅行")
+        rule.onNodeWithText("保存").performClick()
+        rule.runOnIdle {
+            assertEquals("session.name", sent.single().text("type"))
+            assertEquals("s7", sent.single().text("sessionId"))
+            assertEquals("旅行", sent.single().text("name"))
+            r.receive(message("session.named", "sessionId" to "s7", "muteId" to binding, "name" to "旅行"))
+        }
+        rule.onNodeWithText("旅行").assertIsDisplayed()
+    }
+
+    @Test fun homeNamesTheAuthorizedDestinationWhenSomeoneElseSpeaks() {
+        val grant = Grant("s1", "a".repeat(32), "Work · codex")
+        val feed = Feed(online = true, allShared = true, grant = grant, playing = "s2",
+            caption = Caption("s2", "進捗です"), sessions = listOf(
+                Conversation("s1", grant.label, "stop", nickname = "旅行"),
+                Conversation("s2", "build · agy", "post_tool", nickname = "ビルド")))
+        var id: String? = null
+        controller.get().setContent {
+            CompanionTheme { HomeScreen(feed, LinkState(Phase.ONLINE), {}, {}, {}, {}, {}, {}, { id = it }) {} }
+        }
+        rule.onNodeWithText("ビルド").assertIsDisplayed()
+        rule.onNodeWithText("2 件を聴く").assertIsDisplayed()
+        rule.onNodeWithText("旅行に返信").performClick()
+        rule.runOnIdle { assertEquals("s1", id) }
     }
 
     @Test fun homeKeepsTheReplyActionOnTheCaptionOwner() {

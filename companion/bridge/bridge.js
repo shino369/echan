@@ -194,6 +194,7 @@ export async function startCompanionBridge({
    *   seenReq: Set<string>,
    *   slowDropped: Set<string>,
    *   muted: Set<string>,
+   *   names: Map<string,string>,
    *   audioQueue: QueuedAudioItem[],
    *   burstRemaining: Map<number, number>,
    *   paceTimer: ReturnType<typeof setTimeout> | null,
@@ -572,12 +573,13 @@ export async function startCompanionBridge({
     const key = sessionIdToKey.get(sessionId);
     const muteId = sessionStates.get(sessionId)?.muteId;
     return key && muteId && keyToSessionId.get(key) === sessionId
-      ? { muteId, muted: peer.muted.has(key) }
+      ? { muteId, muted: peer.muted.has(key), nickname: peer.names.get(key) ?? '' }
       : {};
   }
 
-  /** @param {PeerConn} peer @param {import('./protocol.js').MuteMsg} msg */
-  function setMute(peer, { sessionId, muteId, muted }) {
+  /** @param {PeerConn} peer @param {import('./protocol.js').MuteMsg|import('./protocol.js').NameMsg} msg */
+  function setSessionPreference(peer, msg) {
+    const { sessionId, muteId } = msg;
     const key = sessionIdToKey.get(sessionId);
     // s1 can be recycled after a daemon restart. A tap on an old row
     // must never affect the session that inherited the same opaque ID.
@@ -590,6 +592,28 @@ export async function startCompanionBridge({
       sendControl(peer, { type: 'error', error: 'unknown or unshared session' });
       return;
     }
+    if (msg.type === 'session.name') {
+      const names = new Map(peer.names);
+      if (msg.name) names.set(key, msg.name);
+      else names.delete(key);
+      try {
+        if (!auth.saveNames(peer.deviceId, names)) throw Error('device revoked');
+      } catch {
+        sendControl(peer, { type: 'error', error: 'cannot save name' });
+        return;
+      }
+      peer.names = names;
+      if (
+        !sendControl(
+          peer,
+          { type: 'session.named', sessionId, muteId, name: msg.name },
+          { bypassBackpressure: true }
+        )
+      )
+        peer.ws.terminate('session name unavailable');
+      return;
+    }
+    const { muted } = msg;
     const next = new Set(peer.muted);
     if (muted) next.add(key);
     else next.delete(key);
@@ -874,8 +898,9 @@ export async function startCompanionBridge({
         });
         sendSnapshot(peer);
         break;
+      case 'session.name':
       case 'session.mute':
-        setMute(peer, msg);
+        setSessionPreference(peer, msg);
         break;
       case 'subscribe': {
         /** @type {Partial<import('../../src/daemon/companion.js').CompanionPolicy>} */
@@ -1080,6 +1105,7 @@ export async function startCompanionBridge({
       deviceId: dev.id,
       deviceName: dev.name,
       muted: auth.muted(dev.id),
+      names: auth.names(dev.id),
       ws,
       seq: 0,
       seenReq: new Set(),

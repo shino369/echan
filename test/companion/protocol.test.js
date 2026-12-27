@@ -11,6 +11,28 @@ import {
 } from '../../companion/bridge/protocol.js';
 
 describe('companion protocol codec (2a)', () => {
+  test('session names need a binding and a short single line without direction overrides', () => {
+    const cmd = {
+      v: 1,
+      type: 'session.name',
+      sessionId: 's3',
+      muteId: 'f'.repeat(32),
+      name: 'Test',
+    };
+    const parse = (/** @type {Record<string,unknown>} */ more) =>
+      parseClientMessage(JSON.stringify({ ...cmd, ...more }));
+    for (const name of ['Tech', '工作', '旅行', '']) expect(parse({ name }).ok).toBe(true);
+    for (const patch of [
+      { name: 5 },
+      { name: 'x'.repeat(33) },
+      { name: 'a\nb' },
+      { name: 'xx\u202eerr' },
+      { sessionId: 'agy:raw' },
+      { muteId: null },
+    ])
+      expect(parse(patch).ok).toBe(false);
+  });
+
   test('only accepts explicit mute states for a bound opaque session', () => {
     const command = {
       v: 1,

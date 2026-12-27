@@ -49,6 +49,23 @@ internal class Receiver(
             "sessionId" to session)
     }
 
+    fun nameSession(session: Conversation, value: String) {
+        val binding = session.muteId ?: return
+        if (session.nickname == null || !validNickname(value) ||
+            view.sessions.none { it.id == session.id && it.muteId == binding }) return
+        if (!request("session.name", "sessionId" to session.id, "muteId" to binding, "name" to value.trim()))
+            notice("表示名を保存できませんでした")
+    }
+
+    private fun nameChanged(msg: JSONObject) {
+        val id = msg.sessionId() ?: return
+        val binding = msg.text("muteId") ?: return
+        val name = (msg.opt("name") as? String)?.takeIf(::validNickname) ?: return
+        view = view.copy(sessions = view.sessions.map {
+            if (it.id == id && it.muteId == binding) it.copy(nickname = name) else it
+        })
+    }
+
     fun muteSession(session: Conversation, muted: Boolean) {
         val id = session.muteId ?: return
         if (view.sessions.none { it.id == session.id && it.muteId == id && it.muted != muted }) return
@@ -341,6 +358,7 @@ internal class Receiver(
             "route" -> route(msg)
             "session.retired" -> msg.sessionId()?.let(::retire)
             "session.muted" -> muteChanged(msg)
+            "session.named" -> nameChanged(msg)
             "inbox.page" -> view = view.copy(inbox = msg.optJSONArray("items").clips(view.captions))
             "unavailable" -> {
                 val id = msg.text("itemId") ?: return
