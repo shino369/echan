@@ -37,8 +37,8 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  * @typedef {import('../voice/hook.js').Job} Job
  * @typedef {import('./companion.js').CompanionPolicy} CompanionPolicy
  * @typedef {import('./companion.js').TargetDecision} TargetDecision
- * @typedef {import('./companion.js').PublicSession & { key: string, audience?:string[] }} SessionEntry
- * @typedef {{policy: CompanionPolicy,audience?:string[]}} Admission
+ * @typedef {import('./companion.js').PublicSession & {key:string,audience?:string[],shareId?:string,captionsAtAdmission?:boolean}} SessionEntry
+ * @typedef {{policy:CompanionPolicy, audience?:string[], shareId?:string, orderedPlayback?:boolean, connected?:boolean}} Admission
  * @typedef {{
  *   getPolicy: () => CompanionPolicy,
  *   isConnected?: () => boolean,
@@ -56,9 +56,11 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  *     captions: boolean,
  *     inboxOnly?: boolean,
  *     audience?: string[],
+ *     shareId?:string,
  *     onDrop: (reason: Error) => void,
  *   }) => import('./sinks.js').Sink,
  *   sendState?: (event: {
+ *     shareId?:string,
  *     sessionId: string,
  *     sessionKey?: string | null,
  *     codexTurn?: string,
@@ -70,6 +72,7 @@ export const ENGINE_RETRY_MS = 60 * 1000;
  *     at: number,
  *   }) => void | Promise<void>,
  *   sendCaption?: (event: {
+ *     shareId?:string,
  *     inboxOnly?: boolean,
  *     sessionId: string,
  *     sessionKey?: string | null,
@@ -290,6 +293,7 @@ export function createDaemon(deps) {
     const kind = toolHook(input);
     Promise.resolve(
       deps.companion.sendState({
+        ...(entry.shareId && { shareId: entry.shareId }),
         sessionId: entry.id,
         sessionKey: entry.key,
         daemonId,
@@ -318,9 +322,10 @@ export function createDaemon(deps) {
   function emitRemoteCaptions(lines, reason, decision, entry) {
     if (!deps.companion?.sendCaption || !decision || !entry) return;
     if (!decision.playRemote && !decision.showRemoteAvatar) return;
-    const captionsOn = getPolicy().captions;
+    const captionsOn = getPolicy().captions && entry.captionsAtAdmission !== false;
     Promise.resolve(
       deps.companion.sendCaption({
+        ...(entry.shareId && { shareId: entry.shareId }),
         ...(decision.action === 'inbox' ? { inboxOnly: true } : {}),
         sessionId: entry.id,
         sessionKey: entry.key,
@@ -358,10 +363,11 @@ export function createDaemon(deps) {
       remote = deps.companion.makeRemoteSink({
         ...(decision.action === 'inbox' ? { inboxOnly: true } : {}),
         ...(entry.audience && { audience: entry.audience }),
+        ...(entry.shareId && { shareId: entry.shareId }),
         sessionId: entry.id,
         sessionKey: entry.key,
         routeGen: decision.routeGen,
-        captions: getPolicy().captions,
+        captions: getPolicy().captions && entry.captionsAtAdmission !== false,
         onDrop: (reason) => {
           onRemoteDrop?.();
           if (holdOnDrop) deps.companion?.onHold?.(reason.message, decision.routeGen);
@@ -693,7 +699,15 @@ export function createDaemon(deps) {
     const switches = deps.loadSwitches();
     if (switches.control || (!switches.voice && !switches.avatar)) return;
     const row = sessions.observe(input, now());
-    const entry = row && admission?.audience ? { ...row, audience: admission.audience } : row;
+    const entry =
+      row && (admission || delayed)
+        ? {
+            ...row,
+            audience: admission?.audience,
+            shareId: admission?.shareId,
+            captionsAtAdmission: arrival.captions,
+          }
+        : row;
     // Discovery belongs to admission. Re-observing a queued private message
     // after automatic sharing was enabled can publish work retroactively.
     await refreshCompanion(admission ? null : entry);
@@ -810,10 +824,10 @@ export function createDaemon(deps) {
       // Serialize synthesis. The bridge queues output per phone, so a
       // paused device does not hold up a muted reply or another listener.
       if (decision.playRemote && !buffering) {
-        if (runner.busy || orderedPlayback(policy)) await refreshCompanion();
+        if (runner.busy || orderedPlayback(getPolicy())) await refreshCompanion();
         if (
           runner.busy &&
-          (orderedPlayback(policy) ||
+          (orderedPlayback(getPolicy()) ||
             muted(decision.sessionKey) ||
             muted(activeCompanion?.sessionKey))
         ) {
@@ -821,7 +835,7 @@ export function createDaemon(deps) {
           await refreshCompanion();
         }
         while (
-          orderedPlayback(policy) &&
+          orderedPlayback(getPolicy()) &&
           decision.sessionKey &&
           deps.companion?.playbackBusy?.(decision.sessionKey) &&
           !deps.companion.canQueuePlayback?.()
@@ -1067,37 +1081,61 @@ export function createDaemon(deps) {
         const event = await selected;
         if (!event) return;
         try {
-          const admitted = admission ? await admission : null;
+          let admitted = admission ? await admission : null;
           if (generation !== playbackGeneration) return;
-          if (admission && !admitted && delayed && arrival.route !== 'pc') return;
+          if (admission && !admitted) {
+            // A failed discovery carries no right to forward or rediscover
+            // this hook. Preserve PC-only output when still on the same route.
+            if (arrival.route !== 'pc') return;
+            admitted = {
+              policy: { ...arrival, sharedSessions: [], autoShareNew: false },
+              audience: [],
+            };
+          }
           await handle(event, admitted?.policy ?? arrival, generation, delayed, admitted);
         } finally {
           void releaseWriter(event.writerId);
         }
       }
       if (input.event === 'approval') {
-        const prioritize = () => {
-          queuedApprovals.add(runEvent);
-          interruptReply?.();
-        };
-        if (!arrival.enabled || arrival.route === 'pc') prioritize();
-        else if (queued > 0 && (arrival.route === 'phone' || arrival.route === 'both')) {
-          // Discover first-hook approvals while earlier events may still be
-          // refreshing. The pending check prevents late priority or duplicate delivery.
-          void refreshCompanion(sessions.observe(input, now())).then(() => {
-            if (!pending || generation !== playbackGeneration) return;
-            const target = decideTarget(input, getPolicy(), {
-              phoneConnected: deps.companion?.isConnected?.() ?? true,
-            });
+        /** @param {CompanionPolicy} p @param {boolean} ordered @param {boolean} connected */
+        const considerPriority = (p, ordered, connected) => {
+          if (!pending || generation !== playbackGeneration) return;
+          if (p.enabled && p.route !== 'pc') {
+            if (!delayed || p.route === 'hold') return;
+            const target = decideTarget(input, p, { phoneConnected: connected });
             if (
               !(target.playRemote || target.playLocal) ||
-              (target.playRemote && orderedPlayback(getPolicy())) ||
+              (target.playRemote && ordered && p.selectionMode === 'all-shared') ||
               muted(target.sessionKey) ||
               muted(pendingReplyKey)
             )
               return;
-            prioritize();
+          }
+          queuedApprovals.add(runEvent);
+          interruptReply?.();
+        };
+        if (admission) {
+          // A cached PC route can outlive a completed handoff. Resolve the
+          // same admission as the reply before allowing any interruption.
+          void admission.then((a) => {
+            if (a)
+              considerPriority(
+                a.policy,
+                a.orderedPlayback ?? Boolean(deps.companion?.orderedPlayback?.()),
+                a.connected ?? true
+              );
           });
+        } else if (!arrival.enabled || arrival.route === 'pc')
+          considerPriority(arrival, false, false);
+        else if (delayed && (arrival.route === 'phone' || arrival.route === 'both')) {
+          void refreshCompanion(sessions.observe(input, now())).then(() =>
+            considerPriority(
+              getPolicy(),
+              Boolean(deps.companion?.orderedPlayback?.()),
+              deps.companion?.isConnected?.() ?? true
+            )
+          );
         }
       }
       // Codex can append a final reply or start another turn as soon as this event is acknowledged.

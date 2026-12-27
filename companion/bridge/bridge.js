@@ -204,6 +204,7 @@ export async function startCompanionBridge({
    *   muted: Set<string>,
    *   names: Map<string,string>,
    *   orderedPlayback: boolean,
+   *   listenIds: Map<string,string>,
    *   playback: {streamId:number, routeGen:number, sessionId:string, replay:boolean, sent:number,heard:number} | null,
    *   audioQueue: QueuedAudioItem[],
    *   burstRemaining: Map<number, number>,
@@ -219,6 +220,19 @@ export async function startCompanionBridge({
   // bridge edits the current allow-list, even when a menu is already open.
   /** @type {Map<string,string>} */
   const candidates = new Map();
+  // These identifiers stay inside private IPC. Re-enabling an old key or
+  // unmuting one device must never revive a previously admitted delivery.
+  /** @type {Map<string,string>} */
+  const shareIds = new Map();
+  /** @param {PeerConn} peer @param {string} key */
+  const listener = (peer, key) => peer.listenIds.get(key) ?? peer.id;
+  /** @param {{sessionKey?:unknown,shareId?:string}} msg */
+  function currentShare(msg) {
+    return (
+      msg.shareId === undefined ||
+      (typeof msg.sessionKey === 'string' && shareIds.get(msg.sessionKey) === msg.shareId)
+    );
+  }
 
   /** @param {import('../../src/daemon/companion.js').ShareCandidate} entry */
   function observeSession({ key, label }) {
@@ -320,8 +334,9 @@ export async function startCompanionBridge({
     liveStreams.clear();
     for (const peer of peers) stopPeerPacer(peer);
   }
-  /** @param {{sessionKey?:unknown,routeGen?:number,inboxOnly?:boolean}} msg */
+  /** @param {{sessionKey?:unknown,routeGen?:number,inboxOnly?:boolean,shareId?:string}} msg */
   function acceptsSpeech(msg) {
+    if (!currentShare(msg)) return false;
     if (typeof msg.sessionKey === 'string' && !policy.sharedSessions.includes(msg.sessionKey))
       return false;
     if (msg.inboxOnly) return msg.routeGen !== undefined && mayRetain(msg.sessionKey, msg.routeGen);
@@ -361,6 +376,7 @@ export async function startCompanionBridge({
         !sendControl(peer, { type: 'inbox.page', items: publicInbox() })
       )
         peer.ws.terminate('stale session mapping');
+      else pumpPeerAudio(peer);
     }
   }
 
@@ -451,7 +467,11 @@ export async function startCompanionBridge({
 
   /** @param {PeerConn} peer @param {number} streamId */
   function clearPeerStream(peer, streamId) {
-    if (peer.playback?.streamId === streamId) peer.playback = null;
+    if (peer.playback?.streamId === streamId) {
+      peer.playback = null;
+      if (peer.paceTimer) clearTimeout(peer.paceTimer);
+      peer.paceTimer = null;
+    }
     peer.burstRemaining.delete(streamId);
     for (let i = peer.audioQueue.length - 1; i >= 0; i--) {
       if (peer.audioQueue[i].streamId === streamId) peer.audioQueue.splice(i, 1);
@@ -505,7 +525,9 @@ export async function startCompanionBridge({
 
   /** @param {PeerConn} peer @param {QueuedAudioItem} item */
   function enqueueAudio(peer, item) {
-    if (peer.audioQueue.length >= MAX_PACER_ITEMS) {
+    // The largest replay fills every PCM slot before the first pump.
+    const limit = MAX_PACER_ITEMS + (item.kind === 'end' ? 1 : 0);
+    if (peer.audioQueue.length >= limit) {
       peer.ws.terminate('audio queue full');
       return;
     }
@@ -678,6 +700,7 @@ export async function startCompanionBridge({
     }
     peer.muted = next;
     if (muted) {
+      peer.listenIds.set(key, randomBytes(12).toString('hex'));
       // Do not stop another session's pacer or a user-requested replay.
       // Once silenced a stream stays silent, even if unmuted mid-sentence.
       for (const st of liveStreams.values()) {
@@ -786,6 +809,8 @@ export async function startCompanionBridge({
     // raw keys and mapped opaque session IDs (s1, s2, ...).
     for (const removed of prevShared) {
       if (!nextShared.has(removed)) {
+        shareIds.delete(removed);
+        for (const peer of peers) peer.listenIds.delete(removed);
         inbox.purgeSession(removed);
         sessionStates.delete(removed);
         const allIds = keyToAllSessionIds.get(removed);
@@ -1206,6 +1231,7 @@ export async function startCompanionBridge({
       muted: auth.muted(dev.id),
       names: auth.names(dev.id),
       orderedPlayback: false,
+      listenIds: new Map(),
       playback: null,
       ws,
       seq: 0,
@@ -1288,7 +1314,11 @@ export async function startCompanionBridge({
     token: ipcToken,
     handlers: {
       getPolicy: (candidate) => {
-        if (candidate) observeSession(candidate);
+        if (candidate) {
+          observeSession(candidate);
+          if (policy.sharedSessions.includes(candidate.key) && !shareIds.has(candidate.key))
+            shareIds.set(candidate.key, randomBytes(12).toString('hex'));
+        }
         // Only the private producer sees session keys. A quiet delivery to
         // a busy phone needs no playback slot on that phone.
         const listeners = [...peers].filter((p) => p.orderedPlayback);
@@ -1299,7 +1329,10 @@ export async function startCompanionBridge({
             (p) => p.audioQueue.length < MAX_PACER_ITEMS / 2 && p.burstRemaining.size < 64
           ),
           ...(candidate && {
-            audience: [...peers].filter((p) => !p.muted.has(candidate.key)).map((p) => p.id),
+            shareId: shareIds.get(candidate.key),
+            audience: [...peers]
+              .filter((p) => !p.muted.has(candidate.key))
+              .map((p) => listener(p, candidate.key)),
           }),
           busyKeys: playing.length
             ? policy.sharedSessions.filter((key) => playing.some((p) => !p.muted.has(key)))
@@ -1317,6 +1350,7 @@ export async function startCompanionBridge({
         };
       },
       onState: (ev) => {
+        if (!currentShare(ev)) return;
         // The daemon owns the entire session registry, not just this event's ID.
         if (typeof ev.daemonId === 'string' && ev.daemonId && ev.daemonId !== activeDaemon) {
           activeDaemon = ev.daemonId;
@@ -1387,6 +1421,7 @@ export async function startCompanionBridge({
         }
         const safeEv = { ...ev };
         delete safeEv.sessionKey;
+        delete safeEv.shareId;
         broadcastControl({
           type: 'speech.caption',
           ...safeEv,
@@ -1427,7 +1462,7 @@ export async function startCompanionBridge({
           // A late unmute or a replacement socket cannot widen the audience.
           if (
             peer.muted.has(meta.sessionKey) ||
-            (meta.audience && !meta.audience.includes(peer.id))
+            (meta.audience && !meta.audience.includes(listener(peer, meta.sessionKey)))
           ) {
             quiet.add(peer.id);
             continue;
@@ -1439,7 +1474,10 @@ export async function startCompanionBridge({
             sessionId: meta.sessionId,
             rate: meta.rate,
           };
-          if (peer.playback && (policy.selectionMode === 'all-shared' || peer.playback.replay)) {
+          if (
+            (peer.playback && (policy.selectionMode === 'all-shared' || peer.playback.replay)) ||
+            peer.audioQueue.some((item) => item.kind === 'begin')
+          ) {
             enqueueAudio(peer, { kind: 'begin', streamId, sessionId: meta.sessionId, info });
           } else {
             stopPeerPacer(peer);

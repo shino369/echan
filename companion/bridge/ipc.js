@@ -46,7 +46,7 @@ async function readJson(req) {
 
 /**
  * @typedef {{
- *   getPolicy: (candidate?:import('../../src/daemon/companion.js').ShareCandidate) => { policy: import('../../src/daemon/companion.js').CompanionPolicy, connected: boolean, bufferOffline?: boolean, mutedKeys?:string[], orderedPlayback?:boolean, busyKeys?:string[], queueAvailable?:boolean, audience?:string[] },
+ *   getPolicy: (candidate?:import('../../src/daemon/companion.js').ShareCandidate) => { policy: import('../../src/daemon/companion.js').CompanionPolicy, connected: boolean, bufferOffline?: boolean, mutedKeys?:string[], orderedPlayback?:boolean, busyKeys?:string[], queueAvailable?:boolean, audience?:string[], shareId?:string },
  *   onState?: (ev: any) => void | Promise<void>,
  *   onCaption?: (ev: any) => void | Promise<void>,
  *   onSpeechBegin?: (meta: any) => void | Promise<void>,
@@ -227,6 +227,9 @@ export function createCompanionIpcClient({
       if (res.status !== 200 || !res.json?.policy) return null;
       return {
         policy: normalizeCompanionPolicy(res.json.policy),
+        connected: res.json.connected === true,
+        orderedPlayback: res.json.orderedPlayback === true,
+        ...(typeof res.json.shareId === 'string' && { shareId: res.json.shareId }),
         ...(Array.isArray(res.json.audience) && { audience: res.json.audience }),
       };
     },
@@ -287,8 +290,17 @@ export function createCompanionIpcClient({
       connected = false;
       void postJson('/v1/hold', { reason, routeGen }).catch(() => {});
     },
-    /** @param {{ sessionId: string, sessionKey?: string | null, routeGen: number, captions: boolean,inboxOnly?:boolean, audience?:string[], onDrop: (err: Error) => void }} meta */
-    makeRemoteSink: ({ sessionId, sessionKey, routeGen, captions, inboxOnly, audience, onDrop }) =>
+    /** @param {{ sessionId: string, sessionKey?: string | null, routeGen: number, captions: boolean,inboxOnly?:boolean, audience?:string[], shareId?:string, onDrop: (err: Error) => void }} meta */
+    makeRemoteSink: ({
+      sessionId,
+      sessionKey,
+      routeGen,
+      captions,
+      inboxOnly,
+      audience,
+      shareId,
+      onDrop,
+    }) =>
       remoteSink({
         sessionId,
         routeGen,
@@ -302,6 +314,7 @@ export function createCompanionIpcClient({
               ...(sessionKey ? { sessionKey } : {}),
               ...(inboxOnly ? { inboxOnly: true } : {}),
               ...(audience && { audience }),
+              ...(shareId && { shareId }),
             }),
           line: (m) => postJson('/v1/speech/line', m),
           audio: async (m) => {

@@ -894,6 +894,138 @@ describe('companion daemon routing (1d)', () => {
     }
   );
 
+  test.each(['timeout', 'missing'])(
+    'a failed admission is never rediscovered for the same private reply (%s)',
+    async (mode) => {
+      const { daemon, setPolicy, remoteOps, states } = setupCompanion(
+        { selectionMode: 'all-shared', selectedSession: null, sharedSessions: ['agy:a'] },
+        {
+          companion: {
+            admit: async () => {
+              setPolicy({ sharedSessions: ['agy:a', 'codex:b'] });
+              if (mode === 'timeout') throw Error('timeout');
+              return null;
+            },
+            refreshPolicy: async () => true,
+          },
+        }
+      );
+      open.push(daemon);
+      daemon.event(stopEvent('非公開だった文', 'b', 'codex'));
+      await flush(daemon);
+      expect(states).toEqual([]);
+      expect(remoteOps).toEqual([]);
+    }
+  );
+
+  test('the first ordered approval after a PC handoff cannot discard the preceding reply', async () => {
+    const live = normalizeCompanionPolicy({
+      enabled: true,
+      route: 'phone',
+      routeGen: 2,
+      selectionMode: 'all-shared',
+      sharedSessions: ['agy:a', 'codex:b'],
+    });
+    const { daemon, setPolicy, remoteOps, states } = setupCompanion(
+      { route: 'pc' },
+      {
+        app: { ensure: async () => true },
+        companion: {
+          orderedPlayback: () => true,
+          admit: async () => ({ policy: live, orderedPlayback: true, connected: true }),
+          refreshPolicy: async () => {
+            setPolicy(live);
+            return true;
+          },
+        },
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('先に受け取った返事'));
+    daemon.event(approvalEvent());
+    await flush(daemon);
+    expect(states.map((s) => s.sessionKey)).toEqual(['agy:a', 'codex:b']);
+    expect(remoteOps.filter(([op]) => op === 'end').map(([, m]) => m.sessionId)).toEqual([
+      's1',
+      's2',
+    ]);
+  });
+
+  test.each(['speech', 'fallback'])(
+    'text disabled at admission stays hidden for later %s',
+    async (mode) => {
+      const prior = normalizeCompanionPolicy({
+        enabled: true,
+        route: 'phone',
+        routeGen: 1,
+        selectedSession: 'agy:a',
+        sharedSessions: ['agy:a'],
+        captions: false,
+      });
+      const { daemon, remoteOps, captions } = setupCompanion(
+        { captions: true },
+        {
+          loadSwitches: () => ({
+            voice: mode === 'speech',
+            avatar: true,
+            bubble: true,
+            progress: false,
+          }),
+          companion: { admit: async () => ({ policy: prior }), refreshPolicy: async () => true },
+        }
+      );
+      open.push(daemon);
+      daemon.event(stopEvent('字幕を許可する前の本文'));
+      await flush(daemon);
+      if (mode === 'speech') expect(remoteOps.find(([op]) => op === 'line')[1].text).toBeNull();
+      else expect(captions[0].lines[0].text).toBeNull();
+    }
+  );
+
+  test('selection updated while the engine is waiting protects the first ordered stream', async () => {
+    const voice = Promise.withResolvers(),
+      engine = Promise.withResolvers(),
+      entered = Promise.withResolvers();
+    let calls = 0;
+    const speak = vi.fn(async (job, _cfg, { play, onLine, isAlive }) => {
+      onLine(job.requests[0]);
+      play(Buffer.alloc(8), 24000);
+      await voice.promise;
+      return isAlive();
+    });
+    const { daemon, setPolicy, remoteOps } = setupCompanion(
+      {},
+      {
+        speak,
+        engineUp: async () => {
+          if (++calls > 1) {
+            entered.resolve(true);
+            await engine.promise;
+          }
+          return true;
+        },
+        companion: { orderedPlayback: () => true, refreshPolicy: async () => true },
+      }
+    );
+    open.push(daemon);
+    try {
+      daemon.event(stopEvent('一件目'));
+      await vi.waitFor(() => expect(remoteOps.some(([op]) => op === 'audio')).toBe(true));
+      daemon.event(stopEvent('二件目'));
+      await entered.promise;
+      setPolicy({ selectionMode: 'all-shared', selectedSession: null });
+      engine.resolve(true);
+      await new Promise((r) => setImmediate(r));
+      expect(speak).toHaveBeenCalledTimes(1);
+      voice.resolve(true);
+      await flush(daemon);
+      expect(remoteOps.filter(([op]) => op === 'end')).toHaveLength(2);
+    } finally {
+      voice.resolve(true);
+      engine.resolve(true);
+    }
+  });
+
   test('mute is rechecked when a reply finishes waiting for the voice engine', async () => {
     let muted = false;
     const waitA = Promise.withResolvers(),
