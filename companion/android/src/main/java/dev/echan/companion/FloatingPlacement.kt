@@ -5,7 +5,7 @@ import kotlin.math.roundToInt
 internal data class FloatingFrame(val x: Int, val y: Int, val width: Int, val height: Int)
 
 /** Positions are relative to the usable frame, excluding system bars, cutouts and keyboard. */
-internal class FloatingPlacement(initialScale: Float = 1f) {
+internal class FloatingPlacement(initialScale: Float = 1f, x: Float = .97f, y: Float = .28f) {
     private companion object {
         const val MIN_SCALE = 2f / 3f
         const val MAX_SCALE = 2.5f
@@ -19,8 +19,10 @@ internal class FloatingPlacement(initialScale: Float = 1f) {
     private var density = 1f
     private var limit = MAX_SCALE
     private var layoutVersion = 0L
-    private var across = .97f
-    private var down = .28f
+    var across = x.takeIf { it in 0f..1f } ?: .97f
+        private set
+    var down = y.takeIf { it in 0f..1f } ?: .28f
+        private set
     private var rangeX = 0
     private var rangeY = 0
     var frame = FloatingFrame(0, 0, 1, 1)

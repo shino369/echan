@@ -80,12 +80,34 @@ class ScreenTest {
         var id: String? = null
         controller.get().setContent {
             CompanionTheme {
-                HomeScreen(feed, LinkState(Phase.ONLINE), {}, {}, {}, {}, {}, {}, { id = it }, {})
+                HomeScreen(feed, LinkState(Phase.ONLINE), {}, {}, {}, {}, {}, {}, { id = it }) {}
             }
         }
         rule.onNodeWithText("テストが終わったよ。").assertIsDisplayed()
         rule.onNodeWithText("返信").performClick()
         rule.runOnIdle { assertEquals("s7", id) }
+    }
+
+    @Test fun outingRequestsPermissionBeforeAnyAudioAndNeverConfirmsASpeaker() {
+        val owner = Robolectric.buildService(PlaybackService::class.java).create()
+        val service = owner.get()
+        ShadowSettings.setCanDrawOverlays(false)
+        try {
+            service.receiver.state.value = Feed(online = true, route = "pc", sessions =
+                listOf(Conversation("s1", "Work", "stop")), selected = "s1")
+            service.connection.model.value = ModelData("{}".toByteArray(), byteArrayOf(1))
+            controller.get().setContent { CompanionTheme { Connected(service, LinkState(Phase.ONLINE)) } }
+            rule.onNodeWithText("一緒に出かける").assertIsDisplayed().performClick()
+            rule.onNodeWithText("設定を開く").assertIsDisplayed()
+            rule.onNodeWithText("今はしない").performClick()
+            rule.runOnIdle {
+                assertEquals(false, service.receiver.state.value.armed)
+                assertEquals(false, service.floating.active.value)
+            }
+            rule.onNodeWithText("一緒に出かける").assertIsDisplayed()
+        } finally {
+            owner.destroy()
+        }
     }
 
     @Test fun floatingNeedsAPermissionAndANewTapThenReturnsToTheSameSpeech() {

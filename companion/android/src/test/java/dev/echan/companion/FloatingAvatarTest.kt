@@ -200,6 +200,32 @@ class FloatingAvatarTest {
         assertTrue(windows().isEmpty())
     }
 
+    @Test fun draggingPersistsTheRelativePositionForTheNextWindowOwner() {
+        assertTrue(avatar.show())
+        main.idle()
+        val root = windows().single()
+        val p = root.layoutParams as LayoutParams
+        val oldX = p.x
+        touch(root,MotionEvent.ACTION_DOWN, 180f, 130f)
+        touch(root,MotionEvent.ACTION_MOVE, 64f, 180f)
+        touch(root,MotionEvent.ACTION_UP, 64f, 180f)
+        val x = p.x
+        val y = p.y
+        assertNotEquals(oldX, x)
+        avatar.close()
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate)
+        val other = FloatingAvatar(service,scope)
+        try {
+            assertTrue(other.show())
+            val next = windows().single().layoutParams as LayoutParams
+            assertEquals(x, next.x)
+            assertEquals(y, next.y)
+        } finally {
+            other.close()
+            scope.cancel()
+        }
+    }
+
     @Test fun realTwoPointerSequenceResizesWithoutClickingAndSavesOnlySize() {
         assertTrue(avatar.show())
         main.idle()

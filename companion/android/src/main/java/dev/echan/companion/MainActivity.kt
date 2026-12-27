@@ -106,7 +106,8 @@ private enum class Screen { HOME, INBOX, SETTINGS, OUTPUT, SPEAKER, FORGET }
                     output = { screen = Screen.OUTPUT }, pause = { receiver.pause(!feed.paused) },
                     stop = receiver::stop,
                     replay = { feed.repeatId?.let { receiver.replay(it, true) } },
-                    reply = receiver::prepare
+                    reply = receiver::prepare,
+                    outing = { OutingControl(service, feed, link.modelAvailable, model != null) }
                 ) {
                     val data = model
                     if (data == null) {

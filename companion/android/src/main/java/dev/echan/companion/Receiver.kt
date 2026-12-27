@@ -69,13 +69,20 @@ internal class Receiver(
 
     fun captions(value: Boolean) { request("subscribe", "captions" to value) }
 
-    fun arm(headphones: Boolean) {
+    fun arm(headphones: Boolean, phoneOnly: Boolean = false) {
         if (!view.online || recording) return
         disarm()
         if (!audio.arm(headphones)) return notice("イヤホンの接続を確認してください")
-        waitingForPhone = !view.phone
+        waitingForPhone = !view.phone || (phoneOnly && view.route != "phone")
         view = view.copy(armed = true, privateOnly = headphones, notice = null)
-        if (waitingForPhone && !request("route.request", "route" to "phone")) disarm()
+        if (waitingForPhone && !request("route.request", "route" to "phone")) {
+            disarm()
+            notice("PC に接続できません。再生先を確認してください")
+        }
+    }
+
+    fun cancelUnconfirmedRoute() {
+        if (waitingForPhone) routeToPc(hold = true)
     }
 
     fun routeToPc(hold: Boolean) {

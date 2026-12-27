@@ -136,6 +136,14 @@ internal class Connection(
         }
     }
 
+    suspend fun modelForOuting(): Boolean {
+        if (model.value != null) return true
+        val socket = link ?: return false
+        loadModel()
+        fetch?.join()
+        return socket === link && model.value != null
+    }
+
     fun hideModel() { model.value = null }
 
     private fun resetSocket() {

@@ -69,6 +69,7 @@ internal class FloatingView(
             hypot(event.rawX - tapX, event.rawY - tapY) <= tapDistance
         }
         cancelTouch()
+        moved = false
         drag.down(event.rawX, event.rawY, placement.frame)
         if (controls.visibility == VISIBLE) return
         tapX = event.rawX
@@ -84,7 +85,11 @@ internal class FloatingView(
         val first = pressedAction?.repeat
         repeatTap = null
         pressedAction = null
-        if (!drag.up()) return
+        if (!drag.up()) {
+            if (moved) saveScale(placement.scale)
+            moved = false
+            return
+        }
         when {
             repeat != null -> repeat()
             first == null -> performClick()
@@ -95,6 +100,7 @@ internal class FloatingView(
         }
     }
     private var span = 0f
+    private var moved = false
     private var anchor: FloatingPlacement.Pinch? = null
     private var compact = false
     private val icons = mutableMapOf<TextView, Int>()
@@ -250,6 +256,7 @@ internal class FloatingView(
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> cancelTouch()
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                 drag.move(event.rawX, event.rawY) { x, y ->
+                    moved = true
                     removeCallbacks(hold)
                     menu(false)
                     move(placement.move(x, y))

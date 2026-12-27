@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
-private enum class WindowChoice { NORMAL, RECORDING }
+internal enum class WindowChoice { NORMAL, RECORDING, OUTING }
 
 @Composable internal fun BoxScope.FloatingControl(
     active: Boolean, show: () -> Unit, close: () -> Unit,
@@ -85,7 +85,7 @@ private enum class WindowChoice { NORMAL, RECORDING }
     }
 }
 
-@Composable private fun OverlayPermission(choice: WindowChoice, cancel: () -> Unit, show: () -> Unit) {
+@Composable internal fun OverlayPermission(choice: WindowChoice, cancel: () -> Unit, show: () -> Unit) {
     val context = LocalContext.current
     var granted by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var manual by remember { mutableStateOf(false) }
@@ -114,6 +114,7 @@ private enum class WindowChoice { NORMAL, RECORDING }
             }) { Text(when {
                 !granted -> "設定を開く"
                 choice == WindowChoice.RECORDING -> "録画設定に進む"
+                choice == WindowChoice.OUTING -> "一緒に出かける"
                 else -> "小窓を表示"
             }) }
         }, dismissButton = {

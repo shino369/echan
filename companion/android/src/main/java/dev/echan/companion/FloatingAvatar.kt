@@ -32,7 +32,10 @@ internal data class RecordingTarget(val id: String, val epoch: Long, val model: 
 internal class FloatingAvatar(private val service: PlaybackService, private val scope: CoroutineScope) {
     val active = MutableStateFlow(false)
     private val displayPrefs by lazy { service.getSharedPreferences("floating_display", Context.MODE_PRIVATE) }
-    private val placement by lazy { FloatingPlacement(displayPrefs.getFloat("scale", 1f)) }
+    private val placement by lazy {
+        FloatingPlacement(displayPrefs.getFloat("scale", 1f),
+            displayPrefs.getFloat("across", .97f), displayPrefs.getFloat("down", .28f))
+    }
     private var window: AvatarWindow? = null
     private var observer: Job? = null
     private var model: ModelData? = null
@@ -187,7 +190,11 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
             bubble.hide()
             service.receiver.stop()
         }, ::close, ::toggleBubbles) {
-            displayPrefs.edit { putFloat("scale", it) }
+            displayPrefs.edit {
+                putFloat("scale", it)
+                putFloat("across", placement.across)
+                putFloat("down", placement.down)
+            }
         }.apply {
             shortcuts = {
                 fun available() = window === this@AvatarWindow && !recordingDemo && allowed() && unlocked()

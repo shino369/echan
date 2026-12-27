@@ -70,6 +70,7 @@ internal fun stateLabel(kind: String?) = when (kind) {
 @Composable internal fun HomeScreen(
     feed: Feed, link: LinkState, options: () -> Unit, inbox: () -> Unit, output: () -> Unit,
     pause: () -> Unit, stop: () -> Unit, replay: () -> Unit, reply: (String) -> Unit,
+    outing: @Composable () -> Unit = {},
     stage: @Composable BoxScope.() -> Unit
 ) {
     val unread = feed.inbox.count { it.playable && !it.played }
@@ -132,6 +133,7 @@ internal fun stateLabel(kind: String?) = when (kind) {
                     enabled = feed.repeatId != null && feed.online,
                     modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) { Text("もう一度") }
             }
+            outing()
             Surface(onClick = output, enabled = feed.online, shape = RoundedCornerShape(20.dp),
                 color = if (feed.armed) panel else lavender, contentColor = if (feed.armed) lavender else ink) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 18.dp),

@@ -1,5 +1,6 @@
 package dev.echan.companion
 
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -146,6 +147,56 @@ class ReceiverTest {
         r.receive(message("speech.end", "streamId" to 7, "routeGen" to 2, "totalSamples" to 2))
         r.completed(source)
         assertNull(r.state.value.caption)
+    }
+
+    @Test fun outingRoutesPrivatelyBeforeFetchingAndNeverTurnsBothIntoSpeakerConsent() = kotlinx.coroutines.runBlocking {
+        r.receive(snap(route = "both"))
+        var loaded = 0
+        var shown = 0
+        val handoff = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            takeAlong(r, { loaded++; true }) { shown++; true }
+        }
+        assertTrue(r.state.value.privateOnly)
+        assertEquals("phone", sent.single().text("route"))
+        assertEquals(0, loaded)
+        r.receive(message("route", "route" to "phone", "routeGen" to 3))
+        handoff.join()
+        assertTrue(r.state.value.listening)
+        assertEquals(1, loaded)
+        assertEquals(1, shown)
+        r.routeToPc(false)
+        assertFalse(r.state.value.armed)
+        assertEquals("pc", sent.last().text("route"))
+    }
+
+    @Test fun outingRefusesMissingHeadphonesAndTimesOutToHold() = kotlinx.coroutines.runBlocking {
+        val speaker = object : AudioPort by FakeAudio() {
+            override fun arm(headphones: Boolean): Boolean {
+                assertTrue(headphones)
+                return false
+            }
+        }
+        val privateReceiver = Receiver(speaker) { sent.add(it) }
+        privateReceiver.receive(snap(route = "pc"))
+        privateReceiver.state.value = privateReceiver.state.value.copy(privateOnly = false)
+        takeAlong(privateReceiver, { error("no model fetch") }) { error("no overlay") }
+        assertFalse(privateReceiver.state.value.armed)
+        assertTrue(sent.isEmpty())
+        r.receive(snap(route = "pc"))
+        takeAlong(r, { error("route was never confirmed") }, 20) { error("no overlay") }
+        assertFalse(r.state.value.armed)
+        assertEquals(listOf("phone", "hold"), sent.map { it.text("route") })
+        r.receive(message("route", "route" to "phone", "routeGen" to 3))
+        assertFalse(r.state.value.armed)
+    }
+
+    @Test fun aLateModelCanNeverStartFloatingAfterDisconnection() = kotlinx.coroutines.runBlocking {
+        r.receive(snap())
+        takeAlong(r, { r.disconnect(); r.receive(snap()); true }) { error("old request") }
+        assertFalse(r.state.value.armed)
+        takeAlong(r, { false }) { error("no model") }
+        assertTrue(r.state.value.listening)
+        assertTrue(r.state.value.privateOnly)
     }
 
     @Test fun floatingReplayPinsTheClipAndNeverArmsTheSpeakers() {
