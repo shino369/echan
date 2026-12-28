@@ -61,56 +61,68 @@ for (const fail of ['update', 'draw', 'texture load']) {
   });
 }
 
-test('local steps use only supported joints and release them for speech', async ({ page }) => {
-  /** @type {any[]} */
-  const calls = [];
-  await page.route(root + '/**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (['/assets/index.html', '/assets/stage.js', '/assets/stage.css'].includes(path))
-      return route.fulfill({ path: assets + path.slice('/assets'.length) });
-    const scripts = new Map([
-      [
-        '/assets/src/renderer/avatar.js',
-        `export function createAvatar() {
-        return {mixer:{set:{tags:{},cues:{idle:{},smile:{},think:{}}}},run(cmd){console.log(JSON.stringify(cmd))}};
+for (const minimal of [false, true]) {
+  test(`speech interrupts local gestures and steps with ${minimal ? 'minimal' : 'directional'} looks`, async ({
+    page,
+  }) => {
+    /** @type {any[]} */
+    const calls = [];
+    await page.route(root + '/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (['/assets/index.html', '/assets/stage.js', '/assets/stage.css'].includes(path))
+        return route.fulfill({ path: assets + path.slice('/assets'.length) });
+      const scripts = new Map([
+        [
+          '/assets/src/renderer/avatar.js',
+          `export function createAvatar() {
+        const looks=${minimal ? '{}' : '{left:[],right:[],user:[]}'};
+        return {mixer:{baseLook:'cursor',set:{looks,tags:{},cues:{idle:{},smile:{},nod:{clip:'Nod'}}}},run(cmd){
+          if(cmd.look && cmd.look!=='cursor' && !Object.hasOwn(looks,cmd.look)) throw Error('unsupported gaze');
+          console.log(JSON.stringify(cmd))
+        }};
       }`,
-      ],
-      [
-        '/assets/src/shared/lipsync.js',
-        'export class LipSync {} export function pcm16ToFloat() {}',
-      ],
-      [
-        '/assets/player/p2l.js',
-        `export const P2LPlayer={create:async canvas=>({
+        ],
+        [
+          '/assets/src/shared/lipsync.js',
+          'export class LipSync {} export function pcm16ToFloat() {}',
+        ],
+        [
+          '/assets/player/p2l.js',
+          `export const P2LPlayer={create:async canvas=>({
         canvas,view:{},parameters:['ParamKnee','ParamTailX'],width:100,height:200,
         stop(){},dispose(){},gl:{isContextLost:()=>false},update(){},draw(){}
       })}`,
-      ],
+        ],
+      ]);
+      const body = scripts.get(path);
+      return body
+        ? route.fulfill({ contentType: 'text/javascript', body })
+        : route.fulfill({ json: {} });
+    });
+    page.on('console', (msg) => {
+      if (msg.type() === 'log') calls.push(JSON.parse(msg.text()));
+    });
+    await page.goto(root + '/assets/index.html');
+    await expect(page.locator('html')).toHaveAttribute('data-status', 'ready');
+    await page.evaluate(() => {
+      const frame = Reflect.get(window, 'echanFrame');
+      frame(null, 0, null, 'nod');
+      frame(null, 24000, 'smile', null);
+      frame(null, 0, null);
+      frame(null, 0, null, 'walk-left');
+      frame(null, 0, null, 'walk-left');
+      frame(null, 24000, 'smile', null);
+    });
+    await expect(page.locator('html')).toHaveAttribute('data-cue', 'smile');
+    expect(calls.filter((c) => c.op === 'timeline')).toHaveLength(1);
+    expect(calls.some((c) => c.look === 'left')).toBe(!minimal);
+    const firstVoice = calls.findIndex((c) => c.cue === 'smile');
+    expect(calls.slice(0, firstVoice)).toContainEqual({ op: 'clip', id: null });
+    expect(Object.keys(calls.find((c) => c.op === 'timeline').tracks)).toEqual([
+      'ParamKnee',
+      'ParamTailX',
     ]);
-    const body = scripts.get(path);
-    return body
-      ? route.fulfill({ contentType: 'text/javascript', body })
-      : route.fulfill({ json: {} });
+    expect(calls.find((c) => c.op === 'release').params).toEqual(['ParamKnee', 'ParamTailX']);
+    expect(calls.at(-1)).toEqual({ cue: 'smile' });
   });
-  page.on('console', (msg) => {
-    if (msg.type() === 'log') calls.push(JSON.parse(msg.text()));
-  });
-  await page.goto(root + '/assets/index.html');
-  await expect(page.locator('html')).toHaveAttribute('data-status', 'ready');
-  await page.evaluate(() => {
-    const frame = Reflect.get(window, 'echanFrame');
-    frame(null, 0, null, 'think');
-    frame(null, 0, null, 'walk-left');
-    frame(null, 0, null, 'walk-left');
-    frame(null, 24000, 'smile', null);
-  });
-  await expect(page.locator('html')).toHaveAttribute('data-cue', 'smile');
-  expect(calls.filter((c) => c.op === 'timeline')).toHaveLength(1);
-  expect(calls.find((c) => c.look === 'left')).toBeDefined();
-  expect(Object.keys(calls.find((c) => c.op === 'timeline').tracks)).toEqual([
-    'ParamKnee',
-    'ParamTailX',
-  ]);
-  expect(calls.find((c) => c.op === 'release').params).toEqual(['ParamKnee', 'ParamTailX']);
-  expect(calls.at(-1)).toEqual({ cue: 'smile' });
-});
+}

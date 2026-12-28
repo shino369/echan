@@ -35,7 +35,16 @@ function setMotion(next) {
     walkingTracks = [];
   }
   if (motion) {
-    avatar.run({ look: 'user' });
+    const { cues } = avatar.mixer.set;
+    if (Object.hasOwn(cues, motion) && cues[motion].clip) {
+      // A replacement cue with no clip leaves the old clip running. Restore the rig's idle layer.
+      avatar.run({ op: 'clip', id: null });
+      const idle = avatar.mixer.set.idleClip;
+      if (idle && avatar.mixer.flags.idle) avatar.mixer.apply({ kind: 'clip', id: idle });
+    }
+    if (motion === 'walk-left' || motion === 'walk-right') {
+      avatar.run({ look: cues.idle.look ?? 'cursor' });
+    }
     avatar.run({ cue: 'idle' });
   }
   motion = next;
@@ -46,7 +55,8 @@ function setMotion(next) {
     return;
   }
   const direction = next === 'walk-left' ? -1 : 1;
-  avatar.run({ look: direction < 0 ? 'left' : 'right' });
+  const look = direction < 0 ? 'left' : 'right';
+  if (Object.hasOwn(avatar.mixer.set.looks, look)) avatar.run({ look });
   const values = {
     ParamKnee: [0, 0.56, 0, 0.56, 0],
     ParamBodyLean: [0, 1.6, 0, -1.6, 0],

@@ -16,6 +16,7 @@ import android.webkit.WebView
 import android.widget.TextView
 import androidx.core.view.descendants
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -385,12 +386,41 @@ class FloatingAvatarTest {
         assertEquals(held, (root.layoutParams as LayoutParams).x)
         root.performClick()
         button("お散歩　オン").performClick()
+        root.performClick()
+        assertTrue(button("お散歩　オフ").isShown)
+        button("お散歩　オフ").performClick()
         avatar.close()
         assertTrue(avatar.show())
         main.idle()
         assertEquals(initial, (windows().single().layoutParams as LayoutParams).x)
         windows().single().performClick()
         assertTrue(button("お散歩　オフ").isShown)
+    }
+
+    @Test fun resumingAnExistingRendererClearsItsPreviousPose() {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main.immediate)
+        val stage = StageRenderer(service, checkNotNull(service.connection.model.value), service) { fail() }
+        val web = shadowOf(stage.view)
+        stage.view.right = 320
+        stage.view.bottom = 480
+        val state = service.receiver.state
+        state.value = Feed(online = true, allShared = true)
+        try {
+            val first = scope.launch { stage.draw() }
+            web.lastEvaluatedJavascriptCallback.onReceiveValue("\"ready\"")
+            main.idleFor(60, TimeUnit.MILLISECONDS)
+            web.lastEvaluatedJavascriptCallback.onReceiveValue("\"ready\"")
+            service.receiver.receive(message("state", "sessionId" to "s4", "kind" to "pre_tool"))
+            main.idleFor(60, TimeUnit.MILLISECONDS)
+            assertTrue(web.lastEvaluatedJavascript.contains("\"focus\""))
+            first.cancel()
+            state.value = state.value.copy(sessions = emptyList())
+            scope.launch { stage.draw() }
+            assertTrue(web.lastEvaluatedJavascript.contains("echanFrame?.(null,0,null,null)"))
+        } finally {
+            scope.cancel()
+            stage.close()
+        }
     }
 
     @Test fun recoveringAfterLongUseRestoresTheIndicatorAndStartsANewDeadline() {

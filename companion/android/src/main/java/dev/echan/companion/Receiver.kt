@@ -17,8 +17,10 @@ internal class Receiver(
         set(value) {
             // A brief change of source must revoke consent even between two UI frames.
             val previous = state.value
-            state.value = if (previous.demoSource != null && previous.demoSource != value.demoSource)
+            val next = if (previous.demoSource != null && previous.demoSource != value.demoSource)
                 value.copy(demoEpoch = previous.demoEpoch + 1) else value
+            // Discard out-of-scope events immediately, even if selection changes again before a draw.
+            state.value = if (next.activity?.eligible(next) == false) next.copy(activity = null) else next
         }
 
     private var current: Stream? = null
@@ -372,7 +374,7 @@ internal class Receiver(
                     val keep = pinned(view.selected, view.grant)
                     rows.removeAt(rows.indexOfLast { it.id !in keep })
                 }
-                view = view.copy(sessions = listOf(s) + rows, activity = s)
+                view = view.copy(sessions = listOf(s) + rows, activity = AvatarEvent(s))
             }
             "route" -> route(msg)
             "session.retired" -> msg.sessionId()?.let(::retire)

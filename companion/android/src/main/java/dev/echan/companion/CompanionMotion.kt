@@ -9,8 +9,8 @@ import kotlin.random.Random
 
 /** A local expression, never a request to the PC. New surfaces start without replaying old activity. */
 internal class CompanionMotion(private val pick: (Int) -> Int = { Random.nextInt(it) }) {
-    private var observed: Conversation? = null
-    private var owner: Conversation? = null
+    private var observed: AvatarEvent? = null
+    private var owner: AvatarEvent? = null
     private var cue: String? = null
     private var until = 0L
     private var next = -1L
@@ -29,13 +29,11 @@ internal class CompanionMotion(private val pick: (Int) -> Int = { Random.nextInt
             next = now + 14000 + pick(9000)
             return null
         }
-        fun eligible(row: Conversation) = !row.muted && (feed.allShared || feed.selected == row.id) &&
-            feed.sessions.any { it.id == row.id && it.muteId == row.muteId && !it.muted }
-        if (now >= until || owner?.let { !eligible(it) } == true) {
+        if (now >= until || owner?.eligible(feed) == false || (owner != null && event == null)) {
             cue = null
             owner = null
         }
-        if (changed && event != null && eligible(event)) {
+        if (changed && event != null && event.eligible(feed)) {
             quietSince = now
             next = now + 16000 + pick(8000)
             if (cue == null || event.kind == "approval" || event.kind == "post_tool_error") {

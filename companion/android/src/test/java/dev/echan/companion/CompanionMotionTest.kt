@@ -11,12 +11,12 @@ class CompanionMotionTest {
         val motion = CompanionMotion { 0 }
         fun step(time: Long, feed: Feed = online) = motion.pose(time, feed, true)
         assertNull(step(0))
-        val news = online.copy(activity = row)
+        val news = online.copy(activity = AvatarEvent(row))
         assertEquals("focus", step(500, news))
         assertNull(step(650, news.copy(playing = "s1")))
         assertNull(step(720, news))
         val urgent = row.copy(kind = "approval")
-        val update = online.copy(activity = urgent, sessions = listOf(urgent))
+        val update = online.copy(activity = AvatarEvent(urgent), sessions = listOf(urgent))
         assertEquals("surprised", step(900, update))
         assertNull(step(1000, update.copy(sessions = emptyList())))
         assertNull(step(1010, update))
@@ -29,7 +29,7 @@ class CompanionMotionTest {
 
     @Test fun idleGesturesStayOccasionalAndDoNotReplayStaleState() {
         val motion = CompanionMotion { 0 }
-        val initial = online.copy(activity = row)
+        val initial = online.copy(activity = AvatarEvent(row))
         assertNull(motion.pose(0, initial, true))
         assertNull(motion.pose(5000, initial, true))
         val first = motion.pose(24000, initial, true)

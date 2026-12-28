@@ -10,6 +10,15 @@ internal data class Conversation(
 ) {
     val title get() = nickname?.takeIf { it.isNotBlank() } ?: label
 }
+// Each incoming event is distinct even if its fields compare equal in a StateFlow.
+internal class AvatarEvent(row: Conversation) {
+    val id = row.id
+    val muteId = row.muteId
+    val kind = row.kind
+    fun eligible(feed: Feed) = (feed.allShared || feed.selected == id) &&
+        feed.sessions.any { it.id == id && it.muteId == muteId && !it.muted }
+}
+
 internal data class Clip(
     val id: String, val session: String, val title: String?,
     val playable: Boolean, val played: Boolean, val time: Long, val samples: Int = 0
@@ -33,7 +42,7 @@ internal data class Feed(
     val selected: String? = null,
     val allShared: Boolean = false,
     val sessions: List<Conversation> = emptyList(),
-    val activity: Conversation? = null,
+    val activity: AvatarEvent? = null,
     val captions: Boolean = false,
     val captionEpoch: Long = 0,
     val demoEpoch: Long = 0,

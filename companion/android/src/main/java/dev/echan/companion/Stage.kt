@@ -123,6 +123,8 @@ internal class StageRenderer(
         val motion = CompanionMotion()
         var lastMotion: String? = null
         var lastCue: String? = null
+        // The WebView can retain a pose across lifecycle pauses. Resend even a neutral first frame.
+        var syncFrame = true
         var sentAudio = false
         var inFlight = false
         var width = 0
@@ -151,7 +153,9 @@ internal class StageRenderer(
                         1 -> "walk-right"
                         else -> pose
                     }
-                    val command = if (ready && (window != null || sentAudio || cue != lastCue || action != lastMotion)) {
+                    val command = if (ready && (syncFrame || window != null || sentAudio ||
+                            cue != lastCue || action != lastMotion)) {
+                        syncFrame = false
                         lastMotion = action
                         sentAudio = window != null
                         lastCue = cue
@@ -178,6 +182,7 @@ internal class StageRenderer(
                                     ready = rendered
                                     lastCue = null
                                     lastMotion = null
+                                    syncFrame = true
                                     sentAudio = false
                                     onLoading(!ready)
                                 }

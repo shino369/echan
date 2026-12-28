@@ -32,6 +32,32 @@ class ReceiverTest {
             .put(JSONObject().put("sessionId", "s2").put("label", "語音 · agy")
                 .put("muteId", muteId).put("muted", muted)))
 
+    @Test fun aLaterSelectionCannotAdmitAnEarlierEventBetweenFrames() {
+        val motion = CompanionMotion { 0 }
+        r.receive(snap(null))
+        motion.pose(0, r.state.value, true)
+        val approval = message("state", "sessionId" to "s2", "kind" to "approval", "muteId" to muteId)
+        r.receive(approval)
+        r.receive(shared(false))
+        assertNull(motion.pose(60, r.state.value, true))
+        r.receive(approval)
+        r.receive(shared(true))
+        r.receive(shared(false))
+        assertNull(motion.pose(120, r.state.value, true))
+    }
+
+    @Test fun identicalApprovalRequestsAreDistinctEvenWithoutOtherUpdates() {
+        val motion = CompanionMotion { 0 }
+        r.receive(snap(null))
+        motion.pose(0, r.state.value, true)
+        val approval = message("state", "sessionId" to "s1", "kind" to "approval")
+        r.receive(approval)
+        assertEquals("surprised", motion.pose(100, r.state.value, true))
+        assertNull(motion.pose(4000, r.state.value, true))
+        r.receive(approval)
+        assertEquals("surprised", motion.pose(5100, r.state.value, true))
+    }
+
     @Test fun anIncomingStateCannotEvictAnActiveRowBeforeItsMuteAck() {
         val rows = JSONArray()
         for (i in 1..128) rows.put(JSONObject().put("sessionId", "s$i")
