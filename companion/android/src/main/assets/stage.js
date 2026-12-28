@@ -27,6 +27,7 @@ window.echanLayout = (width, height, fullBody = false) => {
 // Sampled tracks use the existing rig. Imported models can omit individual joints.
 let motion = null;
 let walkingTracks = [];
+let walkJoints = new Set();
 
 function setMotion(next) {
   if (next === motion) return;
@@ -68,14 +69,17 @@ function setMotion(next) {
   };
   const tracks = Object.fromEntries(
     Object.entries(values)
-      .filter(([name]) => player.parameters.includes(name))
+      .filter(([name]) => walkJoints.has(name))
       .map(([name, steps]) => [
         name,
         steps.map((v, i) => [i * 0.21, v * (name === 'ParamKnee' ? 1 : direction), 'easeInOut']),
       ])
   );
-  walkingTracks = Object.keys(tracks);
-  if (walkingTracks.length) avatar.run({ op: 'timeline', loop: true, duration: 0.84, tracks });
+  const names = Object.keys(tracks);
+  if (names.length) {
+    avatar.run({ op: 'timeline', loop: true, duration: 0.84, tracks });
+    walkingTracks = names;
+  }
 }
 
 window.echanFrame = (pcm, rate, name, action = null) => {
@@ -159,6 +163,9 @@ async function load() {
     const motions = await (await fetch('./motions.json')).json();
     player = await P2LPlayer.create(canvas, './player/p2l_runtime.wasm', '/model/rig.p2lrt');
     player.stop();
+    // Metadata and the runtime model are fetched separately. Only drive joints shared by both.
+    const metadata = new Set((rig.parameters ?? []).map((joint) => joint.id));
+    walkJoints = new Set((player.parameters ?? []).filter((name) => metadata.has(name)));
     // Texture decoding can yield before the loss listener is registered.
     if (player.gl.isContextLost()) return recover(canvas);
     const noop = () => {};

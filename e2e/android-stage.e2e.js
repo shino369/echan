@@ -71,12 +71,16 @@ for (const minimal of [false, true]) {
       const path = new URL(route.request().url()).pathname;
       if (['/assets/index.html', '/assets/stage.js', '/assets/stage.css'].includes(path))
         return route.fulfill({ path: assets + path.slice('/assets'.length) });
+      if (path === '/model/rig.json') {
+        return route.fulfill({ json: { parameters: [{ id: 'ParamKnee' }, { id: 'ParamTailX' }] } });
+      }
       const scripts = new Map([
         [
           '/assets/src/renderer/avatar.js',
           `export function createAvatar() {
         const looks=${minimal ? '{}' : '{left:[],right:[],user:[]}'};
         return {mixer:{baseLook:'cursor',set:{looks,tags:{},cues:{idle:{},smile:{},nod:{clip:'Nod'}}}},run(cmd){
+          if(cmd.tracks?.ParamHandSwayL || cmd.params?.includes('ParamHandSwayL')) throw Error('joint missing from metadata');
           if(cmd.look && cmd.look!=='cursor' && !Object.hasOwn(looks,cmd.look)) throw Error('unsupported gaze');
           console.log(JSON.stringify(cmd))
         }};
@@ -89,7 +93,7 @@ for (const minimal of [false, true]) {
         [
           '/assets/player/p2l.js',
           `export const P2LPlayer={create:async canvas=>({
-        canvas,view:{},parameters:['ParamKnee','ParamTailX'],width:100,height:200,
+        canvas,view:{},parameters:['ParamKnee','ParamTailX','ParamHandSwayL'],width:100,height:200,
         stop(){},dispose(){},gl:{isContextLost:()=>false},update(){},draw(){}
       })}`,
         ],

@@ -154,6 +154,7 @@ internal class FloatingView(
         visibility = GONE
     }
     var onStroll: (() -> Boolean)? = null
+    var onTouchStart: (() -> Unit)? = null
     private var touching = false
     val occupied get() = touching || pendingTap != null || controls.isVisible || loading.isVisible
     private val walkButton: TextView
@@ -190,7 +191,7 @@ internal class FloatingView(
         val height = minOf(dp(if (onStroll == null) 104 else 150),
             MeasureSpec.getSize(heightMeasureSpec) * 3 / 4).coerceAtLeast(1)
         controls.layoutParams.height = height
-        val short = height < dp(if (onStroll == null) 136 else 138)
+        val short = height < dp(if (onStroll == null) 92 else 138)
         if (compact != short) {
             compact = short
             for ((button, icon) in icons) {
@@ -265,6 +266,8 @@ internal class FloatingView(
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // A complete drag can arrive between two walk ticks.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) onTouchStart?.invoke()
         // Watch the entire sequence even when one finger starts on a menu button.
         touching = event.actionMasked != MotionEvent.ACTION_CANCEL && event.actionMasked != MotionEvent.ACTION_UP
         pinch(event)

@@ -206,6 +206,7 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
             }
         }.apply {
             if (!recordingDemo) {
+                onTouchStart = stroll::pause
                 onStroll = {
                     strolling = !strolling
                     scheduleWalk()

@@ -354,6 +354,32 @@ class FloatingAvatarTest {
         return shadowOf(view)
     }
 
+    @Test fun aDragBetweenTwoAnimationTicksOverridesTheWalk() {
+        val state = service.receiver.state
+        state.value = state.value.copy(playing = null, caption = null)
+        assertTrue(avatar.show())
+        main.idle()
+        val root = windows().single()
+        val web = measuredWebView()
+        val params = root.layoutParams as LayoutParams
+        val start = params.x
+        root.performClick()
+        button("お散歩　オフ").performClick()
+        for (step in 1..110) {
+            main.idleFor(100, TimeUnit.MILLISECONDS)
+            web.lastEvaluatedJavascriptCallback.onReceiveValue("\"ready\"")
+            if (params.x < start - 4) break
+        }
+        assertTrue(params.x < start - 4)
+        val before = params.x
+        touch(root, MotionEvent.ACTION_DOWN, 200f)
+        touch(root, MotionEvent.ACTION_MOVE, 120f)
+        touch(root, MotionEvent.ACTION_UP, 120f)
+        assertEquals(before - 80, params.x)
+        main.idleFor(300, TimeUnit.MILLISECONDS)
+        assertEquals(before - 80, params.x)
+    }
+
     @Test fun strollRequiresAnExplicitChoiceAndPausesForTouchAndSpeech() {
         val state = service.receiver.state
         state.value = state.value.copy(playing = null, caption = null)
@@ -735,6 +761,8 @@ class FloatingAvatarTest {
         demoWindow.performClick()
         assertFalse(button("お散歩　オフ").isShown)
         assertNull(demoWindow.onStroll)
+        measuredWebView()
+        assertNotNull(button("停止").compoundDrawables[1])
         assertEquals(deny, capturePolicy("s5"))
         assertEquals(deny, capturePolicy(item = "replay"))
         caption("new sample")

@@ -374,7 +374,9 @@ internal class Receiver(
                     val keep = pinned(view.selected, view.grant)
                     rows.removeAt(rows.indexOfLast { it.id !in keep })
                 }
-                view = view.copy(sessions = listOf(s) + rows, activity = AvatarEvent(s))
+                val next = view.copy(sessions = listOf(s) + rows)
+                val event = AvatarEvent(s)
+                view = if (event.eligible(next)) next.copy(activity = event) else next
             }
             "route" -> route(msg)
             "session.retired" -> msg.sessionId()?.let(::retire)

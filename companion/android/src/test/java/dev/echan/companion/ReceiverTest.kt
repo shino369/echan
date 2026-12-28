@@ -46,6 +46,17 @@ class ReceiverTest {
         assertNull(motion.pose(120, r.state.value, true))
     }
 
+    @Test fun aMutedStateCannotInterruptAnotherSessionsReaction() {
+        val motion = CompanionMotion { 0 }
+        r.receive(shared(true))
+        motion.pose(0, r.state.value, true)
+        r.receive(message("state", "sessionId" to "s1", "kind" to "approval"))
+        assertEquals("surprised", motion.pose(100, r.state.value, true))
+        r.receive(message("state", "sessionId" to "s2", "kind" to "post_tool",
+            "muted" to true, "muteId" to muteId))
+        assertEquals("surprised", motion.pose(200, r.state.value, true))
+    }
+
     @Test fun identicalApprovalRequestsAreDistinctEvenWithoutOtherUpdates() {
         val motion = CompanionMotion { 0 }
         r.receive(snap(null))
