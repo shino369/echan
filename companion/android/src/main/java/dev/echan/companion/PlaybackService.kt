@@ -1,6 +1,10 @@
 package dev.echan.companion
 
 import android.app.PendingIntent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
@@ -30,6 +34,13 @@ class PlaybackService : MediaSessionService() {
         private set
     internal val receiver get() = connection.receiver
     internal val floating = FloatingAvatar(this, scope)
+    internal var gestures by mutableStateOf(true)
+        private set
+
+    internal fun enableGestures(enabled: Boolean) {
+        gestures = enabled
+        getSharedPreferences("floating_display", MODE_PRIVATE).edit { putBoolean("gestures", enabled) }
+    }
     internal lateinit var output: PcmOutput
         private set
 
@@ -37,6 +48,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        gestures = getSharedPreferences("floating_display", MODE_PRIVATE).getBoolean("gestures", true)
         output = PcmOutput(this, { receiver.interrupted() },
             { s, head -> receiver.heard(s, head) }, { receiver.completed(it) }, floating::canRecordSample)
         connection = Connection(scope, SessionStore(this), output)

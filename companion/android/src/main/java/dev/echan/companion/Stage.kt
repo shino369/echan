@@ -1,5 +1,6 @@
 package dev.echan.companion
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
@@ -71,6 +72,8 @@ internal class StageRenderer(
     private val service: PlaybackService,
     private val floating: Boolean = false,
     private val onLoading: (Boolean) -> Unit = {},
+    private val walking: () -> Int = { 0 },
+    private val interacting: () -> Boolean = { false },
     private val failure: () -> Unit
 ) {
     private val content = StageContent(context.applicationContext, model)
@@ -117,6 +120,8 @@ internal class StageRenderer(
         view.onResume()
         // Each recovery gets a fresh deadline. A hung renderer can also stop replying after ready.
         var lastProgress = SystemClock.elapsedRealtime()
+        val motion = CompanionMotion()
+        var lastMotion: String? = null
         var lastCue: String? = null
         var sentAudio = false
         var inFlight = false
@@ -135,13 +140,26 @@ internal class StageRenderer(
                     val h = view.height
                     val layout = if (!ready || w != width || h != height)
                         "window.echanLayout?.($w,$h,$floating);" else ""
-                    val command = if (ready && (window != null || sentAudio || cue != lastCue)) {
+                    val flow = service.receiver.state.value
+                    val active = ready && flow.online && flow.playing == null && flow.form == null &&
+                        !service.floating.recordingDemo && !interacting() && ValueAnimator.areAnimatorsEnabled()
+                    val direction = if (active) walking() else 0
+                    val pose = motion.pose(SystemClock.uptimeMillis(), flow,
+                        active && direction == 0 && service.gestures)
+                    val action = when (direction) {
+                        -1 -> "walk-left"
+                        1 -> "walk-right"
+                        else -> pose
+                    }
+                    val command = if (ready && (window != null || sentAudio || cue != lastCue || action != lastMotion)) {
+                        lastMotion = action
                         sentAudio = window != null
                         lastCue = cue
                         val bytes = window?.let { Base64.encodeToString(it.second, Base64.NO_WRAP) }
                         val pcm = bytes?.let { JSONObject.quote(it) } ?: "null"
                         val name = cue?.let { JSONObject.quote(it) } ?: "null"
-                        "window.echanFrame?.($pcm,${window?.first ?: 0},$name);"
+                        val move = action?.let { JSONObject.quote(it) } ?: "null"
+                        "window.echanFrame?.($pcm,${window?.first ?: 0},$name,$move);"
                     } else ""
                     inFlight = true
                     view.evaluateJavascript(layout + command + "document.documentElement?.dataset.status") {
@@ -159,6 +177,7 @@ internal class StageRenderer(
                                 if (rendered != ready) {
                                     ready = rendered
                                     lastCue = null
+                                    lastMotion = null
                                     sentAudio = false
                                     onLoading(!ready)
                                 }

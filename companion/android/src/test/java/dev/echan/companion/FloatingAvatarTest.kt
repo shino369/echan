@@ -353,6 +353,46 @@ class FloatingAvatarTest {
         return shadowOf(view)
     }
 
+    @Test fun strollRequiresAnExplicitChoiceAndPausesForTouchAndSpeech() {
+        val state = service.receiver.state
+        state.value = state.value.copy(playing = null, caption = null)
+        assertTrue(avatar.show())
+        main.idle()
+        val root = windows().single()
+        val web = measuredWebView()
+        fun waitFor(seconds: Int) {
+            repeat(seconds * 5) {
+                main.idleFor(200, TimeUnit.MILLISECONDS)
+                web.lastEvaluatedJavascriptCallback.onReceiveValue("\"ready\"")
+            }
+        }
+        waitFor(1)
+        val initial = (root.layoutParams as LayoutParams).x
+        waitFor(10)
+        assertEquals(initial, (root.layoutParams as LayoutParams).x)
+        root.performClick()
+        button("お散歩　オフ").performClick()
+        assertFalse(button("お散歩　オン").isShown)
+        waitFor(10)
+        assertTrue((root.layoutParams as LayoutParams).x < initial)
+        touch(root, MotionEvent.ACTION_DOWN)
+        val held = (root.layoutParams as LayoutParams).x
+        waitFor(2)
+        assertEquals(held, (root.layoutParams as LayoutParams).x)
+        touch(root, MotionEvent.ACTION_CANCEL)
+        state.value = state.value.copy(playing = "s4")
+        waitFor(10)
+        assertEquals(held, (root.layoutParams as LayoutParams).x)
+        root.performClick()
+        button("お散歩　オン").performClick()
+        avatar.close()
+        assertTrue(avatar.show())
+        main.idle()
+        assertEquals(initial, (windows().single().layoutParams as LayoutParams).x)
+        windows().single().performClick()
+        assertTrue(button("お散歩　オフ").isShown)
+    }
+
     @Test fun recoveringAfterLongUseRestoresTheIndicatorAndStartsANewDeadline() {
         assertTrue(avatar.show())
         main.idle()
@@ -661,6 +701,10 @@ class FloatingAvatarTest {
         main.idle()
         assertEquals(0, (windows().single().layoutParams as LayoutParams).flags and LayoutParams.FLAG_SECURE)
         assertEquals(allow, capturePolicy())
+        val demoWindow = windows().single()
+        demoWindow.performClick()
+        assertFalse(button("お散歩　オフ").isShown)
+        assertNull(demoWindow.onStroll)
         assertEquals(deny, capturePolicy("s5"))
         assertEquals(deny, capturePolicy(item = "replay"))
         caption("new sample")

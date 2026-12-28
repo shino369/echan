@@ -31,6 +31,7 @@ internal class FloatingBubble(
     private val recordDemo: Boolean = false
 ) {
     private var visible: SpeechBalloon? = null
+    val showing get() = visible != null
     private var expiry: Job? = null
 
     @SuppressLint("RtlHardcoded") // Match the actor's physical display coordinates.

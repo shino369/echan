@@ -60,3 +60,57 @@ for (const fail of ['update', 'draw', 'texture load']) {
     expect(await status()).toBe('error');
   });
 }
+
+test('local steps use only supported joints and release them for speech', async ({ page }) => {
+  /** @type {any[]} */
+  const calls = [];
+  await page.route(root + '/**', async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (['/assets/index.html', '/assets/stage.js', '/assets/stage.css'].includes(path))
+      return route.fulfill({ path: assets + path.slice('/assets'.length) });
+    const scripts = new Map([
+      [
+        '/assets/src/renderer/avatar.js',
+        `export function createAvatar() {
+        return {mixer:{set:{tags:{},cues:{idle:{},smile:{},think:{}}}},run(cmd){console.log(JSON.stringify(cmd))}};
+      }`,
+      ],
+      [
+        '/assets/src/shared/lipsync.js',
+        'export class LipSync {} export function pcm16ToFloat() {}',
+      ],
+      [
+        '/assets/player/p2l.js',
+        `export const P2LPlayer={create:async canvas=>({
+        canvas,view:{},parameters:['ParamKnee','ParamTailX'],width:100,height:200,
+        stop(){},dispose(){},gl:{isContextLost:()=>false},update(){},draw(){}
+      })}`,
+      ],
+    ]);
+    const body = scripts.get(path);
+    return body
+      ? route.fulfill({ contentType: 'text/javascript', body })
+      : route.fulfill({ json: {} });
+  });
+  page.on('console', (msg) => {
+    if (msg.type() === 'log') calls.push(JSON.parse(msg.text()));
+  });
+  await page.goto(root + '/assets/index.html');
+  await expect(page.locator('html')).toHaveAttribute('data-status', 'ready');
+  await page.evaluate(() => {
+    const frame = Reflect.get(window, 'echanFrame');
+    frame(null, 0, null, 'think');
+    frame(null, 0, null, 'walk-left');
+    frame(null, 0, null, 'walk-left');
+    frame(null, 24000, 'smile', null);
+  });
+  await expect(page.locator('html')).toHaveAttribute('data-cue', 'smile');
+  expect(calls.filter((c) => c.op === 'timeline')).toHaveLength(1);
+  expect(calls.find((c) => c.look === 'left')).toBeDefined();
+  expect(Object.keys(calls.find((c) => c.op === 'timeline').tracks)).toEqual([
+    'ParamKnee',
+    'ParamTailX',
+  ]);
+  expect(calls.find((c) => c.op === 'release').params).toEqual(['ParamKnee', 'ParamTailX']);
+  expect(calls.at(-1)).toEqual({ cue: 'smile' });
+});

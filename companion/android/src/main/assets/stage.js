@@ -23,8 +23,54 @@ window.echanLayout = (width, height, fullBody = false) => {
   document.documentElement.style.height = px + 'px';
 };
 
-window.echanFrame = (pcm, rate, name) => {
+// Only local actions from the visible Android surface can drive a walk.
+// Sampled tracks use the existing rig. Imported models can omit individual joints.
+let motion = null;
+let walkingTracks = [];
+
+function setMotion(next) {
+  if (next === motion) return;
+  if (walkingTracks.length) {
+    avatar.run({ op: 'release', params: walkingTracks, fade: 0.22 });
+    walkingTracks = [];
+  }
+  if (motion) {
+    avatar.run({ look: 'user' });
+    avatar.run({ cue: 'idle' });
+  }
+  motion = next;
+  status.motion = motion || 'idle';
+  if (!next) return;
+  if (next !== 'walk-left' && next !== 'walk-right') {
+    if (Object.hasOwn(avatar.mixer.set.cues, next)) avatar.run({ cue: next });
+    return;
+  }
+  const direction = next === 'walk-left' ? -1 : 1;
+  avatar.run({ look: direction < 0 ? 'left' : 'right' });
+  const values = {
+    ParamKnee: [0, 0.56, 0, 0.56, 0],
+    ParamBodyLean: [0, 1.6, 0, -1.6, 0],
+    ParamBodyAngleZ: [0, -2.1, 0, 2.1, 0],
+    ParamHandSwayL: [0, 0.62, 0, -0.62, 0],
+    ParamHandSwayR: [0, -0.62, 0, 0.62, 0],
+    ParamHemSwing: [-0.25, 0.12, 0.25, -0.12, -0.25],
+    ParamTailX: [0.16, -0.12, -0.16, 0.12, 0.16],
+  };
+  const tracks = Object.fromEntries(
+    Object.entries(values)
+      .filter(([name]) => player.parameters.includes(name))
+      .map(([name, steps]) => [
+        name,
+        steps.map((v, i) => [i * 0.21, v * (name === 'ParamKnee' ? 1 : direction), 'easeInOut']),
+      ])
+  );
+  walkingTracks = Object.keys(tracks);
+  if (walkingTracks.length) avatar.run({ op: 'timeline', loop: true, duration: 0.84, tracks });
+}
+
+window.echanFrame = (pcm, rate, name, action = null) => {
   if (!avatar) return;
+  setMotion(pcm || name ? null : action);
   const now = performance.now();
   if (pcm) {
     if (!lip || lip.rate !== rate) lip = new LipSync(rate);
@@ -84,7 +130,9 @@ function recover(canvas) {
   cancelAnimationFrame(animation);
   status.status = 'loading';
   player.dispose();
-  player = avatar = speech = lip = lastCue = null;
+  player = avatar = speech = lip = lastCue = motion = null;
+  walkingTracks = [];
+  status.motion = 'idle';
   if (++losses > 2) {
     status.status = 'error';
     return;
@@ -121,6 +169,7 @@ async function load() {
       { once: true }
     );
     status.recovered = String(losses > 0);
+    status.motion = 'idle';
     if (!document.hidden) animation = requestAnimationFrame(tick);
   } catch {
     player?.dispose();

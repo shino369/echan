@@ -1,6 +1,7 @@
 package dev.echan.companion
 
 import android.annotation.SuppressLint
+import android.animation.ValueAnimator
 import android.app.AppOpsManager
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
@@ -10,6 +11,7 @@ import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Display
 import android.view.Gravity
@@ -21,6 +23,8 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
@@ -32,10 +36,10 @@ internal data class RecordingTarget(val id: String, val epoch: Long, val model: 
 internal class FloatingAvatar(private val service: PlaybackService, private val scope: CoroutineScope) {
     val active = MutableStateFlow(false)
     private val displayPrefs by lazy { service.getSharedPreferences("floating_display", Context.MODE_PRIVATE) }
-    private val placement by lazy {
-        FloatingPlacement(displayPrefs.getFloat("scale", 1f),
-            displayPrefs.getFloat("across", .97f), displayPrefs.getFloat("down", .28f))
-    }
+    private var strolling = false
+    private fun savedPlacement() = FloatingPlacement(displayPrefs.getFloat("scale", 1f),
+        displayPrefs.getFloat("across", .97f), displayPrefs.getFloat("down", .28f))
+    private var placement = FloatingPlacement()
     private var window: AvatarWindow? = null
     private var observer: Job? = null
     private var model: ModelData? = null
@@ -88,6 +92,8 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
             sample = target
             bubbleEpoch = feed.captionEpoch
         }
+        placement = savedPlacement()
+        strolling = false
         model = data
         active.value = true
         try {
@@ -186,6 +192,9 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
         private val bubble = FloatingBubble(context, manager, placement, avoid, scope, recordingDemo)
         // A new window, including after unlock, must not replay the last visible caption.
         private var observed = service.receiver.state.value.caption
+        private val stroll = Stroll()
+        private var walking: Job? = null
+        private var keyboard = false
         val root = FloatingView(context, placement, ::move, ::refit, { openApp() }, {
             bubble.hide()
             service.receiver.stop()
@@ -196,6 +205,14 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
                 putFloat("down", placement.down)
             }
         }.apply {
+            if (!recordingDemo) {
+                onStroll = {
+                    strolling = !strolling
+                    scheduleWalk()
+                    strolling
+                }
+                walking(strolling)
+            }
             shortcuts = {
                 fun available() = window === this@AvatarWindow && !recordingDemo && allowed() && unlocked()
                 if (!available()) AvatarShortcuts() else {
@@ -207,10 +224,35 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
                 }
             }
         }
-        private val renderer = StageRenderer(context, data, service, floating = true, onLoading = root::loading) {
+        private val renderer = StageRenderer(context, data, service, floating = true,
+            onLoading = root::loading, walking = { stroll.direction },
+            interacting = { root.occupied || keyboard }) {
             if (window === this) failed()
         }
         private var drawing: Job? = null
+
+        private fun scheduleWalk() {
+            walking?.cancel()
+            stroll.pause()
+            if (!strolling || recordingDemo || window !== this) return
+            walking = scope.launch {
+                while (isActive && window === this@AvatarWindow) {
+                    val feed = service.receiver.state.value
+                    val free = root.isShown && !root.occupied && !keyboard && !bubble.showing &&
+                        feed.playing == null && feed.form == null && feed.online &&
+                        ValueAnimator.areAnimatorsEnabled()
+                    val frame = stroll.tick(SystemClock.uptimeMillis(), placement, free)
+                    if (frame != null) {
+                        if (!allowed() || !unlocked()) {
+                            stroll.pause()
+                            continue
+                        }
+                        move(frame)
+                    }
+                    delay(if (stroll.direction == 0) 250L else 16L)
+                }
+            }
+        }
 
         private fun toggleBubbles() {
             val feed = service.receiver.state.value
@@ -243,15 +285,18 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
             refit()
             manager.addView(root, params)
             drawing = scope.launch { renderer.draw() }
+            scheduleWalk()
         }
 
         private fun refit() {
             if (window !== this) return
             val metrics = manager.currentWindowMetrics
             val insets = metrics.windowInsets.getInsets(avoid)
-            move(placement.refit(metrics.bounds.width() - insets.left - insets.right,
-                metrics.bounds.height() - insets.top - insets.bottom, root.resources.displayMetrics.density,
-                bubble::reposition))
+            val w = metrics.bounds.width() - insets.left - insets.right
+            val h = metrics.bounds.height() - insets.top - insets.bottom
+            keyboard = metrics.windowInsets.isVisible(WindowInsets.Type.ime())
+            if (keyboard || w != placement.areaWidth || h != placement.areaHeight) stroll.pause()
+            move(placement.refit(w, h, root.resources.displayMetrics.density, bubble::reposition))
         }
 
         private fun move(frame: FloatingFrame) {
@@ -273,6 +318,7 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
 
         fun dispose() {
             bubble.hide()
+            walking?.cancel()
             drawing?.cancel()
             if (root.parent != null) runCatching { manager.removeViewImmediate(root) }
             root.removeView(renderer.view)

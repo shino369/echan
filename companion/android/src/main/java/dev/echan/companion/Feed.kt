@@ -33,6 +33,7 @@ internal data class Feed(
     val selected: String? = null,
     val allShared: Boolean = false,
     val sessions: List<Conversation> = emptyList(),
+    val activity: Conversation? = null,
     val captions: Boolean = false,
     val captionEpoch: Long = 0,
     val demoEpoch: Long = 0,

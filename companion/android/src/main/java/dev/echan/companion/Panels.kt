@@ -245,6 +245,12 @@ import kotlin.math.abs
         Text("字幕の設定は PC の共有設定にも反映されます。", color = dim, fontSize = 13.sp)
         HorizontalDivider()
         Text("アバター", color = lavender)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("自発的なしぐさ", Modifier.weight(1f))
+            Switch(service.gestures, service::enableGestures)
+        }
+        Text("作業や待ち時間に合わせて表情が変わります。小窓の移動はエーちゃんをタップして「お散歩」をオンにしたときだけです。",
+            color = dim, fontSize = 13.sp, lineHeight = 19.sp)
         if (!hasModel && !link.modelAvailable) Text("PC 側に対応モデルがありません。", color = dim)
         else {
             Text("表示時に PC からモデルを読み込みます。音声のみにすると描画を止めます。",
