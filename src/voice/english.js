@@ -21,12 +21,17 @@ export function kittenPaths() {
   return { python, cache };
 }
 
+export function dramaPath() {
+  return (
+    process.env.ECHAN_ENGLISH_DRAMA ||
+    path.join(os.homedir(), 'Models', 'drama-3', 'Drama-35B-A3B-v3-Q4_K.gguf')
+  );
+}
+
 /** @param {string} speech @param {boolean} whisper @param {string|null} [device] */
 export function workerCommand(speech, whisper, device) {
   if (whisper) {
-    const model =
-      process.env.ECHAN_ENGLISH_DRAMA ||
-      path.join(os.homedir(), 'Models', 'drama-3', 'Drama-35B-A3B-v3-Q4_K.gguf');
+    const model = dramaPath();
     return [
       speech,
       'worker',
@@ -301,9 +306,15 @@ export async function warmVoice(config) {
   worker.armIdle();
 }
 
-export function stopEnglish() {
+/** Setup must not release its lock before the child exits. Normal daemon
+ * interruptions stay nonblocking. @param {{wait?:boolean}} [options] */
+export function stopEnglish(options) {
   generation++;
   worker?.stop();
+  // The close handler clears worker. Register only if it hasn't fired yet.
+  const child = worker?.child;
+  if (options?.wait && child)
+    return new Promise((resolve) => child.once('close', () => resolve(undefined)));
 }
 
 /**

@@ -39,6 +39,9 @@ Voice and avatar (single config.json in the data folder; on also records this cl
 copied out of it, such as the kyoten plugin)
   voice on                        Turn voice on and start the engine
   voice off                       Turn voice off, stop speaking, and stop the engine
+  voice language [ja|en|zh]       Select a voice language (en/zh ask before downloading; --yes approves)
+  voice setup en|zh|en-whisper [--yes]
+                                  Prepare optional speech without changing the selected language
   voice install [--version <v>] [--no-modify-path]
                                   Install speech.cpp with its official installer script (latest,
                                   or <v>); the installer checks SHA-256 and adds it to PATH unless

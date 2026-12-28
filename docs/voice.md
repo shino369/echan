@@ -23,13 +23,13 @@ translation. Use text in the language you select.
 
 ```sh
 node cli/echan.js voice language       # show current selection
-node cli/echan.js voice language en    # English, after setup below
-node cli/echan.js voice language zh    # Mandarin, after setup below
+node cli/echan.js voice language en    # English
+node cli/echan.js voice language zh    # Mandarin
 node cli/echan.js voice language ja    # return to Japanese
 ```
 
 Switching stops playback and cancels pending manual lines and previews, including those waiting
-for the engine to start. It keeps the voice switch, Japanese model and voice settings. Prepare optional models separately. English and Mandarin read
+for the engine to start. It keeps the voice switch, Japanese model and voice settings. English and Mandarin read
 cleaned text up to the reply or progress limit. Local expression rules run
 without the Japanese writer or tagger. Both voices receive standard digits
 and percent signs for full-width numbers. For large counts, Kitten can
@@ -59,6 +59,48 @@ interrupt progress. The first sentence of a longer automatic reply may
 play while the rest is generated. Long English sentences can also start
 at a comma before a connecting word such as "and" or "so".
 
+### First use
+
+Start with a working Japanese voice installation. The optional voices use the existing
+speech.cpp engine for ASR. With **Voice** on, select **Voice language** in the tray
+or avatar menu, or run one of the language commands above. With **Voice** off,
+language selection stays offline for captions. The setup runs when you turn **Voice** on.
+Japanese does not run this setup.
+
+1. Review the missing files and download sizes. Approve to install them. English uses
+   a private Python 3.12 environment, PyTorch and KittenML (several GB, depending on
+   the platform), plus about 2.1 GB of weights. Mandarin uses llama.cpp and two
+   VoxCPM2 files (4.95 GB total). The bundled reference voices need no download.
+2. Follow the setup window or terminal. The first check synthesizes a short, fixed line
+   locally. On first use, the menu offers **Play sample** and **Use voice**.
+   Cancel or close to keep your current selection. Completed downloads can be reused.
+   You can toggle **Speech bubble** and **Progress notes** during setup. A newer
+   voice selection or an explicit **Voice** off takes priority.
+3. Use the same menu or CLI to switch back. Normal speech, hooks and warm-up never
+   install these dependencies. If setup fails, check disk space, network connectivity
+   and any custom paths below, then retry.
+
+To prepare files without changing your language or enabling voice, run one command.
+Add `--yes` to approve that download in a noninteractive terminal. The same flag on
+`voice language en` or `voice language zh` prepares the voice even with speech off.
+
+```sh
+node cli/echan.js voice setup en
+node cli/echan.js voice setup zh
+node cli/echan.js voice setup en-whisper   # optional, about 20.79 GB
+```
+
+Automatic runtime installation supports Windows x64, Apple Silicon and Linux x64.
+E-chan checks SHA-256 before unpacking the pinned GitHub releases of uv and
+llama.cpp under the app data folder. English packages come from PyTorch and PyPI,
+and model files from Hugging Face. An existing interpreter, model cache or
+llama-server can be reused. Custom paths and manual installation are described below.
+
+Automatic VoxCPM2 and Drama 3 downloads check for hard link support before
+transferring model data. If the check fails, choose a writable location that
+supports hard links with `ECHAN_VOX_DIR` or `ECHAN_ENGLISH_DRAMA`, or place the
+completed files manually. Setup never overwrites an existing model file.
+
 ### Experimental Mandarin
 
 Mandarin uses VoxCPM2 with the bundled Sugar and Air references. Traditional and
@@ -74,7 +116,9 @@ when verification is enabled. Pronunciation can vary for names and technical
 terms. The checker accepts common spoken forms of Arabic numerals,
 percentages and temperatures.
 
-1. Set up Japanese speech as described below. Install a llama.cpp build with
+For manual setup or custom paths:
+
+1. Install a llama.cpp build with
    VoxCPM2 support in `llama-server` (tested with b13494). Set `ECHAN_VOX_SERVER`
    to the executable or use `~/.local/share/llama.cpp/b<build>/` or PATH.
 2. Place `VoxCPM2-BF16.gguf` and `mmproj-VoxCPM2-BF16.gguf` from
@@ -128,7 +172,7 @@ It limits the test process's PyTorch allocator to 6 GiB and skips when
 there is insufficient headroom for a 2 GiB safety margin or when CUDA
 graphs are disabled.
 
-#### Setup
+#### Manual English setup
 
 First set up Japanese speech below. Run `node cli/echan.js voice english` to see
 the interpreter and cache paths. Use a dedicated Python 3.12 environment.
@@ -155,8 +199,9 @@ node cli/echan.js voice test "Hey, Shino! How's your morning going?"
 node cli/echan.js voice english off
 ```
 
-`voice english on` downloads missing weights without loading another model before
-selecting English. It leaves the master voice switch unchanged.
+`voice english on` now uses the same setup and local voice check before
+selecting English. It leaves the master voice switch unchanged. For unattended
+setup and selection, use `voice language en --yes`.
 Subsequent Kitten synthesis runs offline. `voice english off` returns
 English to Japanese and leaves Mandarin selected if already active.
 Legacy `tts.english: true` selects English until you set `tts.language`.
@@ -169,7 +214,11 @@ The other E-chan tags (including `[gentle]` for `[優しく]`) select avatar cue
 with the normal Kitten voice. Use one leading tag. The Kitten clone alone
 does not produce a reliable whisper.
 
-For whispers only, install speech.cpp with worker protocol 4 (tested with
+The first explicit English whisper in control mode asks before downloading the
+separate model. Use `voice setup en-whisper --yes` before unattended sessions.
+The first check also loads Drama 3 to verify a short whisper, including when you
+provide your own file. Changing settings during setup cancels the pending line.
+For manual installation, use speech.cpp with worker protocol 4 (tested with
 0.20.0) and download [Drama 3 Q4_K](https://huggingface.co/sakasegawa/drama-3-GGUF)
 to `~/Models/drama-3/Drama-35B-A3B-v3-Q4_K.gguf` or set
 `ECHAN_ENGLISH_DRAMA` to its absolute path. Built with Fish Audio.

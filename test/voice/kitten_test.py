@@ -3,6 +3,7 @@ import contextlib
 import os
 from pathlib import Path
 import runpy
+import tempfile
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -35,6 +36,19 @@ def cuda_test_budget(cuda):
 
 
 class KittenTest(unittest.TestCase):
+    def test_temp_fallback_only_when_system_paths_are_unwritable(self):
+        with tempfile.TemporaryDirectory() as cache:
+            normal = tempfile.gettempdir()
+            worker["ensure_temp"](cache)
+            self.assertEqual(tempfile.gettempdir(), normal)
+            self.assertFalse((Path(cache) / "tmp").exists())
+            with patch.object(tempfile, "tempdir", None), patch.object(
+                tempfile, "_get_default_tempdir", side_effect=FileNotFoundError
+            ):
+                worker["ensure_temp"](cache)
+                self.assertEqual(Path(tempfile.gettempdir()), Path(cache) / "tmp")
+                self.assertTrue(Path(tempfile.gettempdir()).is_dir())
+
     def test_manual_retry_and_disabled_use_default_decoder(self):
         model = Mock(generate=Mock(return_value=[0.5]))
         synth = worker["synthesizer"](model, None)

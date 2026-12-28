@@ -226,7 +226,7 @@ export function loadFlags(file) {
  * Atomically updates `<dataDir>/config.json` under the config lock.
  * @param {string} file
  * @param {(current: Record<string, any>) => Record<string, any>} updater
- * @param {LockOptions} [options]
+ * @param {LockOptions & {afterSave?:()=>void,voiceIntent?:boolean}} [options]
  * @returns {Record<string, any>}
  */
 export function updateConfig(file, updater, options) {
@@ -235,7 +235,14 @@ export function updateConfig(file, updater, options) {
     () => {
       const current = loadRawConfig(file);
       const next = updater({ ...current });
+      // Repeating a command (even "off" while already off) supersedes a
+      // pending setup. UI preferences share config.json but have no such intent.
+      if (options?.voiceIntent || current.voice !== next.voice)
+        saveJson(file + '.voice-revision', randomUUID());
       saveJson(file, next);
+      // An activation with model options must recognize its own write before
+      // another process can save a newer voice-off request.
+      options?.afterSave?.();
       return next;
     },
     options
@@ -253,7 +260,10 @@ export function updateConfig(file, updater, options) {
 export function setFlag(file, name, on, options) {
   if (!FLAGS.includes(name)) throw new Error(`unknown flag "${name}"`);
   if (typeof on !== 'boolean') throw new Error(`flag "${name}" must be a boolean`);
-  updateConfig(file, (cur) => ({ ...cur, [name]: on }), options);
+  updateConfig(file, (cur) => ({ ...cur, [name]: on }), {
+    ...options,
+    voiceIntent: name === 'voice',
+  });
   return loadFlags(file);
 }
 
@@ -261,7 +271,7 @@ export function setFlag(file, name, on, options) {
  * Atomically updates `config.tts` without modifying top-level feature flags.
  * @param {string} file
  * @param {(currentTts: Record<string, any>) => Record<string, any>} updater
- * @param {LockOptions} [options]
+ * @param {LockOptions & {afterSave?:()=>void}} [options]
  * @returns {Record<string, any>}
  */
 export function updateTtsConfig(file, updater, options) {
@@ -272,7 +282,7 @@ export function updateTtsConfig(file, updater, options) {
       const nextTts = updater({ ...prevTts });
       return { ...cur, tts: nextTts };
     },
-    options
+    { ...options, voiceIntent: true }
   );
   return next.tts;
 }

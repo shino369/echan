@@ -187,6 +187,8 @@ Right-click E-chan or click the tray / menu bar icon to open the avatar menu.
   progress notes.
 - **Summary settings…** opens the reply-summary window shown below.
 - **Model** changes the avatar. **Voice language** selects Japanese, English or Mandarin.
+  With voice on, the first English or Mandarin selection offers [guided setup](docs/voice.md#first-use).
+  Japanese stays the default. Caption-only use needs no voice downloads.
 - **Voice model** and **Speaking voice** follow the selected language. In Japanese,
   choose a downloaded model and a compatible voice. In English and Mandarin, these
   menus show the fixed model and voice for speech and for

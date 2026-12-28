@@ -5,6 +5,16 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { dataDir } from '../shared/paths.js';
+
+export function managedServer() {
+  return path.join(
+    dataDir(),
+    'voice-tools',
+    'llama-b13494',
+    process.platform === 'win32' ? 'llama-server.exe' : 'llama-server'
+  );
+}
 
 /** @type {((s:string)=>string)|undefined} */
 let toSimplified;
@@ -20,6 +30,7 @@ export function simplifyMandarin(text) {
 
 function serverPath() {
   if (process.env.ECHAN_VOX_SERVER) return process.env.ECHAN_VOX_SERVER;
+  if (existsSync(managedServer())) return managedServer();
   const exe = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
   const root = path.join(os.homedir(), '.local', 'share', 'llama.cpp');
   if (existsSync(root)) {

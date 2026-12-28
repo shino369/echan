@@ -68,6 +68,7 @@ import { createReadiness } from './readiness.js';
 import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
 import { openSummarySettings } from './summary-window.js';
+import { showVoiceSetup } from './voice-setup-window.js';
 import { readCatalog, voiceChoices } from './voices.js';
 import { loadConfig, VOICE_LANGUAGES } from '../voice/config.js';
 
@@ -1087,15 +1088,19 @@ function runVoice(args) {
   if (voiceBusy || importBusy) return;
   voiceBusy = true;
   buildMenu();
+  const setup =
+    (args[0] === 'language' && args[1] !== 'ja' && loadFlags(settingsPath()).voice) ||
+    (args[0] === 'on' && currentVoices().language !== 'ja');
   const child = spawn(
     process.execPath,
     [path.join(REPO_DIR, 'cli', 'echan.js'), 'voice', ...args],
     {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-      stdio: 'ignore',
+      stdio: setup ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
       windowsHide: true,
     }
   );
+  if (setup) showVoiceSetup(child, HIDDEN);
   let finished = false;
   const done = () => {
     if (finished) return;

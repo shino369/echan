@@ -123,6 +123,8 @@ Claude Code または Codex が `PermissionRequest` を送信すると、エー�
 - **Voice**・**Speech bubble**・**Progress notes** — 音声、セリフ枠、作業中の進捗通知をオン・オフします。
 - **Summary settings…** — 下に示す要約モデルの設定画面を開きます。
 - **Model** — アバターを切り替えます。**Voice language** で読み上げ言語を日本語、英語、中国語（普通話）から選べます。
+  音声がオンのとき、英語・中国語を初めて選ぶと[セットアップ](docs/voice.md#first-use)を案内します。
+  初期設定は日本語です。吹き出しだけなら音声モデルは不要です。
 - **Voice model**・**Speaking voice** — 選択した言語に応じてメニューの内容が変わります。日本語では、ダウンロード済みのモデルと、そのモデルに対応する声を選べます。英語と中国語では、通常の読み上げと[手動で指定した囁き](docs/voice.md#voice-language)にそれぞれ使う固定のモデルと声が表示されます。言語を切り替えても、日本語のモデルと声の設定は保持されます。
 - **Hook reactions**・**Mute**・**Follow cursor**・**Outfit**・**Size** — リアクションや見た目を調整します。**Hide E-chan** でウィンドウを隠せます。
 - **Lock position**・**Always click through**・**Reset position** — ウィンドウの位置と操作を制御します。

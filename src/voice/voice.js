@@ -46,6 +46,7 @@ const STATE_DIR = path.join(DIR, 'state');
 const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 /** @typedef {import('./config.js').VoiceConfig} VoiceConfig */
+/** @typedef {{check:()=>void,saved:()=>void}} ActivationGuard */
 
 /**
  * @param {VoiceConfig} config
@@ -817,10 +818,19 @@ function readRawConfigMock(configPath, files) {
  * @param {string} configPath
  * @param {(currentTts: Record<string, any>) => Record<string, any>} updater
  * @param {Pick<typeof fs, 'readFileSync' | 'writeFileSync'>} [files]
+ * @param {ActivationGuard} [guard]
  * @returns {Record<string, any>}
  */
-function updateVoiceTts(configPath, updater, files) {
-  if (!files) return updateTtsConfig(configPath, updater);
+function updateVoiceTts(configPath, updater, files, guard) {
+  if (!files)
+    return updateTtsConfig(
+      configPath,
+      (current) => {
+        guard?.check();
+        return updater(current);
+      },
+      { afterSave: guard?.saved }
+    );
   const raw = readRawConfigMock(configPath, files);
   const prevTts = isObject(raw.tts) ? raw.tts : {};
   const nextTts = updater({ ...prevTts });
@@ -1061,7 +1071,7 @@ export function voicePresetLines(config, deps = {}) {
  * @param {{
  *   model?: string, device?: string, steps?: number | null, codecDecoder?: string | null
  * }} update
- * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'>, configFile?: string }} [deps]
+ * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'>, configFile?: string, guard?:ActivationGuard }} [deps]
  * @returns {{
  *   preset: string | null,
  *   model: string,
@@ -1210,7 +1220,8 @@ export function applyModelConfig(_dir, update, deps = {}) {
       };
       return next;
     },
-    deps.fs
+    deps.fs,
+    deps.guard
   );
   return result;
 }
@@ -1375,8 +1386,9 @@ function restoreTts(file, previous, saved) {
  * @param {ReturnType<typeof parseModelOptions>} opts
  * @param {string} configFile
  * @param {'model' | 'on'} command
+ * @param {ActivationGuard} [guard]
  */
-async function changeModel(prev, opts, configFile, command) {
+async function changeModel(prev, opts, configFile, command, guard) {
   const model = opts.model === undefined ? prev.model : resolveModelPreset(opts.model).model;
   if (isPddModel(model)) {
     const version = spawnSync(prev.speech, ['--version'], {
@@ -1390,7 +1402,7 @@ async function changeModel(prev, opts, configFile, command) {
     }
   }
   const previous = loadRawConfig(configFile).tts ?? {};
-  const applied = applyModelConfig(DIR, opts, { configFile });
+  const applied = applyModelConfig(DIR, opts, { configFile, guard });
   const config = loadConfig(configFile, { voiceDir: DIR });
   printModel(command === 'model' ? 'config.json updated' : 'model', applied);
   const changed = modelChanged(prev, config);
@@ -1504,8 +1516,49 @@ function ensureWav(inputPath, sampleRate = 44100) {
   };
 }
 
-async function main() {
-  const argv = process.argv.slice(2);
+/**
+ * Keep ownership of newly spawned services until the language and voice flag
+ * are committed. Never stop a pre-existing Japanese engine on cancellation.
+ * @param {string[]} args @param {ActivationGuard} guard @param {()=>void} commit
+ * @param {AbortSignal} [signal]
+ * @param {(argv:string[], own:(child:SpawnedChild)=>void, guard:ActivationGuard)=>Promise<number>} [start]
+ * @param {string} [stateDir]
+ */
+export function activatePrepared(args, guard, commit, signal, start = main, stateDir = STATE_DIR) {
+  return withEngineLock(stateDir, async () => {
+    const children = new Set(/** @type {SpawnedChild[]} */ ([]));
+    const cancel = () => {
+      for (const child of children) child.kill?.('SIGKILL');
+      children.clear();
+    };
+    signal?.throwIfAborted();
+    guard.check();
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      const code = await start(
+        ['on', ...args],
+        (child) => {
+          children.add(child);
+          child.once?.('exit', () => children.delete(child));
+          signal?.throwIfAborted();
+        },
+        guard
+      );
+      signal?.throwIfAborted();
+      if (code === 0) {
+        commit();
+        children.clear();
+      }
+      return code;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+      cancel();
+    }
+  });
+}
+
+/** @param {string[]} [argv] @param {(child:SpawnedChild)=>void} [own] @param {ActivationGuard} [guard] */
+async function main(argv = process.argv.slice(2), own, guard) {
   let [command, ...rest] = argv;
   if (command && (command === '--model' || command.startsWith('--model='))) {
     command = 'model';
@@ -1602,16 +1655,25 @@ async function main() {
       opts.steps !== undefined ||
       opts.codecDecoder !== undefined
     ) {
-      ({ config, reloaded } = await changeModel(config, opts, configFile, 'on'));
+      ({ config, reloaded } = await changeModel(config, opts, configFile, 'on', guard));
+    }
+    const services = engineDeps(config);
+    if (own) {
+      const spawn = services.spawn;
+      services.spawn = (cmd, args, opts) => {
+        const child = spawn(cmd, args, opts);
+        own(child);
+        return child;
+      };
     }
     if (!reloaded) {
-      const started = await startEngine(config, engineDeps(config));
+      const started = await startEngine(config, services);
       console.log(started.message);
       if (!started.ok) failed = true;
     }
     if (config.style?.tagger === 'local' && loadRawConfig(configFile).control !== true) {
       const started = await startLocalTagger(config, {
-        ...engineDeps(config),
+        ...services,
         up: () => serverUp(config.tagger.local.url),
       });
       console.log(started.message);
@@ -1653,7 +1715,7 @@ async function main() {
       const { python, cache } = kittenPaths();
       if ((path.isAbsolute(python) && !fs.existsSync(python)) || !fs.existsSync(cache)) {
         lines.push(
-          "Setup needed: check Kitten Python and cache with 'voice english'. See docs/voice.md."
+          "Setup needed: run 'echan voice setup en' or check Kitten Python and cache with 'voice english'. See docs/voice.md."
         );
       }
     } else if (config.language === 'zh') {
@@ -1663,7 +1725,9 @@ async function main() {
         !fs.existsSync(model) ||
         !fs.existsSync(projector)
       ) {
-        lines.push('Setup needed: check ECHAN_VOX_SERVER and ECHAN_VOX_DIR. See docs/voice.md.');
+        lines.push(
+          "Setup needed: run 'echan voice setup zh' or check ECHAN_VOX_SERVER and ECHAN_VOX_DIR. See docs/voice.md."
+        );
       }
     }
     console.log(lines.join('\n'));

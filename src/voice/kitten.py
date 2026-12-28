@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 
 MODEL = "KittenML/kitten-tts-2"
 REFERENCE = Path(__file__).parent / "voices" / "echan-en-ref34.wav"
@@ -166,8 +167,19 @@ def trim_cuda_cache(torch, device):
             torch.cuda.empty_cache()
 
 
+def ensure_temp(cache):
+    """Restricted desktop sessions may not have a writable system temp directory."""
+    try:
+        tempfile.gettempdir()
+    except FileNotFoundError:
+        folder = Path(cache) / "tmp"
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tempfile.tempdir = str(folder)
+
+
 def main():
     cache = str(Path(sys.argv[1]))
+    ensure_temp(cache)
     if "--prepare" in sys.argv[2:]:
         return prepare(cache)
     os.environ["HF_HUB_OFFLINE"] = "1"

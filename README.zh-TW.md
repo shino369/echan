@@ -123,6 +123,8 @@ Hook 會將每個事件交給輕量級背景處理程序（常駐程式 daemon�
 - **Voice**、**Speech bubble**、**Progress notes** — 切換語音、對話框，以及工作中顯示的進度通知。
 - **Summary settings…** — 開啟下方所示的摘要模型設定視窗。
 - **Model** — 切換角色。**Voice language** 可將朗讀語言設為日語、英語或中文（普通話）。
+  開啟語音後，首次選擇英語或中文時，會引導你[完成設定](docs/voice.md#first-use)。
+  預設語言仍為日語。只顯示對話框時，無須下載語音模型。
 - **Voice model**、**Speaking voice** — 選單內容會隨所選語言變更。選用日語時，可選擇已下載的模型和該模型支援的聲音。選用英語或華語時，選單會顯示一般朗讀和[手動指定的耳語](docs/voice.md#voice-language)各自使用的固定模型和聲音。切換語言後，系統仍會保留日語的模型和聲音設定。
 - **Hook reactions**、**Mute**、**Follow cursor**、**Outfit**、**Size** — 調整反應與外觀；**Hide E-chan** 可隱藏視窗。
 - **Lock position**、**Always click through**、**Reset position** — 控制視窗位置與操作方式。

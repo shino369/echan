@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; media-src data:"
+    />
+    <title>Voice setup</title>
+    <style>
+      :root {
+        font:
+          15px/1.45 system-ui,
+          sans-serif;
+        color: #312737;
+        background: #faf8fb;
+        accent-color: #754093;
+      }
+      body {
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+        padding: 26px 30px;
+        margin: 0;
+      }
+      header {
+        color: #754093;
+        font-size: 13px;
+        font-weight: 650;
+        letter-spacing: 0.05em;
+      }
+      h1 {
+        font-size: 23px;
+        margin: 9px 0 13px;
+      }
+      #detail {
+        white-space: pre-line;
+        overflow-wrap: anywhere;
+      }
+      #note {
+        font-size: 13px;
+        color: #64596b;
+        margin: 16px 0 20px;
+      }
+      progress {
+        width: 100%;
+        margin-top: 14px;
+        height: 9px;
+      }
+      footer {
+        margin-top: auto;
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      button {
+        font: inherit;
+        cursor: pointer;
+        background: white;
+        border: 1px solid #cec3d6;
+        color: inherit;
+        border-radius: 9px;
+        padding: 8px 15px;
+      }
+      button:hover {
+        box-shadow: 0 2px 6px #451a5a20;
+      }
+      #next {
+        background: #703994;
+        color: white;
+        border-color: #703994;
+      }
+      button:disabled {
+        opacity: 0.6;
+        cursor: wait;
+      }
+      #sample {
+        margin-right: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <header>E-chan · Voice setup</header>
+    <h1 id="heading"></h1>
+    <div id="detail" role="status"></div>
+    <progress id="progress" max="100" hidden></progress>
+    <p id="note"></p>
+    <footer>
+      <button id="sample" hidden>Play sample</button><button id="cancel">Cancel</button
+      ><button id="next" hidden></button>
+    </footer>
+  </body>
+</html>
