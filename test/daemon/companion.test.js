@@ -19,7 +19,7 @@ describe('sessionKey and sessionLabel', () => {
     expect(
       sessionLabel({
         harness: 'agy',
-        raw: { cwd: 'C:\\Users\\nakag\\Documents\\Github\\kyoten' },
+        raw: { cwd: 'C:\\Users\\fixture\\Documents\\Github\\kyoten' },
       })
     ).toBe('kyoten · agy');
     expect(

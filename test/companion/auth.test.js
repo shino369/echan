@@ -17,7 +17,7 @@ describe('companion pairing auth and revocation (2b)', () => {
     const file = path.join(fresh('auth-'), 'companion-devices.json');
     const auth = createAuthStore(file, { now: () => clock });
 
-    const pairing = auth.startPairing({ hostLabel: 'shino-5090' });
+    const pairing = auth.startPairing({ hostLabel: 'desktop-fixture' });
     expect(pairing.code).toMatch(/^[0-9a-f]{32,}$/);
     expect(pairing.confirmCode).toMatch(/^\d{3}-\d{3}$/);
 
@@ -69,14 +69,14 @@ describe('companion pairing auth and revocation (2b)', () => {
     const file = path.join(fresh('auth-exp-'), 'companion-devices.json');
     const auth = createAuthStore(file, { now: () => clock });
 
-    const p1 = auth.startPairing({ hostLabel: 'shino-5090' });
+    const p1 = auth.startPairing({ hostLabel: 'desktop-fixture' });
     clock += PAIRING_TTL_MS + 1;
     expect(auth.claimPairing({ code: p1.code, deviceName: 'Pixel 8a' })).toMatchObject({
       ok: false,
       error: expect.stringMatching(/expired/),
     });
 
-    const p2 = auth.startPairing({ hostLabel: 'shino-5090' });
+    const p2 = auth.startPairing({ hostLabel: 'desktop-fixture' });
     for (let i = 0; i < 5; i++) {
       expect(auth.claimPairing({ code: 'f'.repeat(32), deviceName: 'Bad' }).ok).toBe(false);
     }

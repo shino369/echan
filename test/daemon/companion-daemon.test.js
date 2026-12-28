@@ -918,6 +918,59 @@ describe('companion daemon routing (1d)', () => {
     }
   );
 
+  test('failed discovery preserves local playback without sharing PC captions', async () => {
+    const { daemon, states, captions, remoteOps, makeSink } = setupCompanion(
+      { route: 'pc', avatarTarget: 'both' },
+      { companion: { admit: async () => null, refreshPolicy: async () => true } }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('ローカルで再生'));
+    await flush(daemon);
+    expect(makeSink).toHaveBeenCalledTimes(1);
+    expect(states).toEqual([]);
+    expect(captions).toEqual([]);
+    expect(remoteOps).toEqual([]);
+  });
+
+  test.each(['en', 'zh'])(
+    'keeps the original phone permissions on %s speech and fallback',
+    async (language) => {
+      const policy = normalizeCompanionPolicy({
+        enabled: true,
+        route: 'phone',
+        routeGen: 1,
+        avatarTarget: 'phone',
+        selectedSession: 'agy:a',
+        sharedSessions: ['agy:a'],
+        captions: true,
+      });
+      const admitted = { policy, shareId: 'first-share', audience: ['phone-a'] };
+      const { daemon, companion, states, captions, remoteOps, makeSink } = setupCompanion(policy, {
+        loadVoiceConfig: () => ({ ...voiceConfig, language }),
+        companion: { admit: async () => admitted, refreshPolicy: async () => true },
+        speak: vi.fn(async () => false),
+      });
+      open.push(daemon);
+      daemon.event(stopEvent(language === 'zh' ? '工作完成了。' : 'The check is complete.'));
+      await flush(daemon);
+      expect(states[0]).toMatchObject({ shareId: admitted.shareId, sessionId: 's1' });
+      expect(companion.makeRemoteSink).toHaveBeenCalledWith(
+        expect.objectContaining({
+          shareId: admitted.shareId,
+          audience: admitted.audience,
+          captions: true,
+        })
+      );
+      expect(captions[0]).toMatchObject({
+        shareId: admitted.shareId,
+        sessionId: 's1',
+        reason: 'tts-failed',
+      });
+      expect(remoteOps).toEqual([]);
+      expect(makeSink).not.toHaveBeenCalled();
+    }
+  );
+
   test('the first ordered approval after a PC handoff cannot discard the preceding reply', async () => {
     const live = normalizeCompanionPolicy({
       enabled: true,
