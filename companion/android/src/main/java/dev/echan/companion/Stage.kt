@@ -72,7 +72,6 @@ internal class StageRenderer(
     private val service: PlaybackService,
     private val floating: Boolean = false,
     private val onLoading: (Boolean) -> Unit = {},
-    private val walking: () -> Int = { 0 },
     private val interacting: () -> Boolean = { false },
     private val failure: () -> Unit
 ) {
@@ -145,14 +144,7 @@ internal class StageRenderer(
                     val flow = service.receiver.state.value
                     val active = ready && flow.online && flow.playing == null && flow.form == null &&
                         !service.floating.recordingDemo && !interacting() && ValueAnimator.areAnimatorsEnabled()
-                    val direction = if (active) walking() else 0
-                    val pose = motion.pose(SystemClock.uptimeMillis(), flow,
-                        active && direction == 0 && service.gestures)
-                    val action = when (direction) {
-                        -1 -> "walk-left"
-                        1 -> "walk-right"
-                        else -> pose
-                    }
+                    val action = motion.pose(SystemClock.uptimeMillis(), flow, active && service.gestures)
                     val command = if (ready && (syncFrame || window != null || sentAudio ||
                             cue != lastCue || action != lastMotion)) {
                         syncFrame = false

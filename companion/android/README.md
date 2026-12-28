@@ -61,11 +61,11 @@ A disconnect discards queued audio and requires a fresh output choice. Replays a
 
 Only the small avatar rectangle takes touches, including transparent pixels inside it. The window does not take keyboard focus. Android can hide it on protected screens. Locking the phone suspends the window until unlock without changing playback. Disconnecting, hiding the model, revoking access, opening the reply editor or removing the task ends floating. It does not restart on a new connection. You can revoke the permission in Android's **他のアプリの上に重ねて表示** settings.
 
-### Gestures and walking
+### In-place gestures
 
 **設定 → 自発的なしぐさ** controls local reactions and occasional idle expressions. A newly received event for a selected, unmuted session can prompt a glance, nod or surprised expression. Gestures yield to voice playback. No additional message text, network request or microphone access is needed.
 
-Tap E-chan and switch **お散歩** on to let the ordinary floating window take short walks after a quiet interval. Walking starts off each time the overlay opens. Tap again and switch it off to stop. Touch, playback, visible caption bubbles and the keyboard pause movement. A walk never saves a new home position. Drag or resize to set the preferred position. The separate sample recording mode has no walking control.
+The avatar stays where you place her, including while she reacts or speaks. Drag or pinch to change the saved position and size.
 
 ## Reply
 

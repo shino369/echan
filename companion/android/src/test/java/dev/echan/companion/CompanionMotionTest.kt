@@ -39,29 +39,4 @@ class CompanionMotionTest {
         assertNull(motion.pose(53100, initial.copy(online = false), true))
         assertNull(motion.pose(80000, initial, false))
     }
-
-    @Test fun strollWaitsBetweenTripsAndNeverLeavesTheUsableFrame() {
-        val p = FloatingPlacement()
-        val start = p.fit(410, 750, 1f)
-        val stroll = Stroll { 0 }
-        fun frame(ms: Long, enabled: Boolean = true) = stroll.tick(ms, p, enabled)
-        assertNull(frame(0))
-        assertNull(frame(3000))
-        frame(9000)
-        val midway = checkNotNull(frame(10200))
-        assertTrue(midway.x < start.x)
-        assertTrue(stroll.direction < 0)
-        assertNull(frame(10300, false))
-        assertEquals(0, stroll.direction)
-        assertEquals(midway, p.frame)
-        assertNull(frame(10800))
-        repeat(500) {
-            val rect = frame(12000L + it * 120) ?: p.frame
-            assertTrue(rect.x in 0..p.areaWidth-rect.width)
-            assertTrue(rect.y in 0..p.areaHeight-rect.height)
-        }
-        p.fit(86, 130, 1f)
-        assertNull(frame(80000))
-        assertEquals(0, stroll.direction)
-    }
 }

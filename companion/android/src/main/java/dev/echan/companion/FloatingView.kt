@@ -153,11 +153,8 @@ internal class FloatingView(
         background = panel()
         visibility = GONE
     }
-    var onStroll: (() -> Boolean)? = null
-    var onTouchStart: (() -> Unit)? = null
     private var touching = false
     val occupied get() = touching || pendingTap != null || controls.isVisible || loading.isVisible
-    private val walkButton: TextView
     private val stopButton: TextView
     private val bubbleButton: TextView
 
@@ -167,12 +164,6 @@ internal class FloatingView(
         val top = row()
         action(top, "開く", "アプリを開く", R.drawable.ic_open_companion, open)
         bubbleButton = action(top, "吹き出し\nオフ", "吹き出しをオン", 0, toggleBubble)
-        walkButton = action(row(), "お散歩　オフ", "お散歩をオン", 0) {
-            val enabled = onStroll?.invoke() == true
-            walking(enabled)
-            menu(false)
-        }
-        (walkButton.parent as View).visibility = GONE
         val bottom = row()
         stopButton = action(bottom, "停止", "読み上げを停止", R.drawable.ic_stop_speech, stop)
         action(bottom, "閉じる", "小窓を閉じる", R.drawable.ic_dismiss_avatar, close)
@@ -188,10 +179,10 @@ internal class FloatingView(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         controls.layoutParams.width = minOf(dp(164), MeasureSpec.getSize(widthMeasureSpec))
         // Keep a draggable strip above the controls when an IME leaves very little height.
-        val height = minOf(dp(if (onStroll == null) 104 else 150),
+        val height = minOf(dp(104),
             MeasureSpec.getSize(heightMeasureSpec) * 3 / 4).coerceAtLeast(1)
         controls.layoutParams.height = height
-        val short = height < dp(if (onStroll == null) 92 else 138)
+        val short = height < dp(92)
         if (compact != short) {
             compact = short
             for ((button, icon) in icons) {
@@ -238,14 +229,6 @@ internal class FloatingView(
         bubbleButton.stateDescription = state
     }
 
-    fun walking(enabled: Boolean) {
-        (walkButton.parent as View).isVisible = onStroll != null
-        walkButton.text = if (enabled) "お散歩　オン" else "お散歩　オフ"
-        walkButton.contentDescription = if (enabled) "お散歩をオフ" else "お散歩をオン"
-        walkButton.stateDescription = if (enabled) "オン" else "オフ"
-        walkButton.setTextColor(if (enabled) 0xff87f0ce.toInt() else 0xfff5f0ff.toInt())
-    }
-
     fun playing(active: Boolean) {
         stopButton.isEnabled = active
         stopButton.alpha = if (active) 1f else .48f
@@ -266,8 +249,6 @@ internal class FloatingView(
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        // A complete drag can arrive between two walk ticks.
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) onTouchStart?.invoke()
         // Watch the entire sequence even when one finger starts on a menu button.
         touching = event.actionMasked != MotionEvent.ACTION_CANCEL && event.actionMasked != MotionEvent.ACTION_UP
         pinch(event)

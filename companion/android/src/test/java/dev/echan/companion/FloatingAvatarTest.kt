@@ -354,73 +354,52 @@ class FloatingAvatarTest {
         return shadowOf(view)
     }
 
-    @Test fun aDragBetweenTwoAnimationTicksOverridesTheWalk() {
+    private fun assertCompactMenu() {
+        val controls = button("停止").parent.parent as android.view.ViewGroup
+        assertEquals(2, controls.childCount)
+        assertTrue(button("開く").isShown)
+        assertTrue(button("閉じる").isShown)
+        assertTrue(controls.descendants.filterIsInstance<TextView>().none { it.text.startsWith("お散歩") })
+    }
+
+    @Test fun ordinaryMenuContainsOnlyTheTwoControlRows() {
+        assertTrue(avatar.show())
+        main.idle()
+        val root = windows().single()
+        root.performClick()
+        measuredWebView()
+        assertCompactMenu()
+        assertNotNull(button("停止").compoundDrawables[1])
+    }
+
+    @Test fun idleGesturesAndSpeechKeepTheDraggedPosition() {
         val state = service.receiver.state
         state.value = state.value.copy(playing = null, caption = null)
         assertTrue(avatar.show())
         main.idle()
         val root = windows().single()
         val web = measuredWebView()
-        val params = root.layoutParams as LayoutParams
-        val start = params.x
-        root.performClick()
-        button("お散歩　オフ").performClick()
-        for (step in 1..110) {
-            main.idleFor(100, TimeUnit.MILLISECONDS)
-            web.lastEvaluatedJavascriptCallback.onReceiveValue("\"ready\"")
-            if (params.x < start - 4) break
-        }
-        assertTrue(params.x < start - 4)
-        val before = params.x
+        val p = root.layoutParams as LayoutParams
+        val start = p.x
         touch(root, MotionEvent.ACTION_DOWN, 200f)
         touch(root, MotionEvent.ACTION_MOVE, 120f)
         touch(root, MotionEvent.ACTION_UP, 120f)
-        assertEquals(before - 80, params.x)
-        main.idleFor(300, TimeUnit.MILLISECONDS)
-        assertEquals(before - 80, params.x)
-    }
-
-    @Test fun strollRequiresAnExplicitChoiceAndPausesForTouchAndSpeech() {
-        val state = service.receiver.state
-        state.value = state.value.copy(playing = null, caption = null)
-        assertTrue(avatar.show())
-        main.idle()
-        val root = windows().single()
-        val web = measuredWebView()
-        fun waitFor(seconds: Int) {
-            repeat(seconds * 5) {
-                main.idleFor(200, TimeUnit.MILLISECONDS)
-                web.lastEvaluatedJavascriptCallback.onReceiveValue("\"ready\"")
-            }
+        assertEquals(start - 80, p.x)
+        val position = p.x to p.y
+        var gesture = false
+        repeat(190) { tick ->
+            if (tick == 150) state.value = state.value.copy(playing = "s4")
+            main.idleFor(200, TimeUnit.MILLISECONDS)
+            if (web.lastEvaluatedJavascript.contains("echanFrame?.(null,0,null,\"")) gesture = true
+            web.lastEvaluatedJavascriptCallback.onReceiveValue("\"ready\"")
+            assertEquals(position, p.x to p.y)
         }
-        waitFor(1)
-        val initial = (root.layoutParams as LayoutParams).x
-        waitFor(10)
-        assertEquals(initial, (root.layoutParams as LayoutParams).x)
-        root.performClick()
-        button("お散歩　オフ").performClick()
-        assertFalse(button("お散歩　オン").isShown)
-        waitFor(10)
-        assertTrue((root.layoutParams as LayoutParams).x < initial)
-        touch(root, MotionEvent.ACTION_DOWN)
-        val held = (root.layoutParams as LayoutParams).x
-        waitFor(2)
-        assertEquals(held, (root.layoutParams as LayoutParams).x)
-        touch(root, MotionEvent.ACTION_CANCEL)
-        state.value = state.value.copy(playing = "s4")
-        waitFor(10)
-        assertEquals(held, (root.layoutParams as LayoutParams).x)
-        root.performClick()
-        button("お散歩　オン").performClick()
-        root.performClick()
-        assertTrue(button("お散歩　オフ").isShown)
-        button("お散歩　オフ").performClick()
+        assertTrue(gesture)
         avatar.close()
         assertTrue(avatar.show())
         main.idle()
-        assertEquals(initial, (windows().single().layoutParams as LayoutParams).x)
-        windows().single().performClick()
-        assertTrue(button("お散歩　オフ").isShown)
+        val next = windows().single().layoutParams as LayoutParams
+        assertEquals(position, next.x to next.y)
     }
 
     @Test fun resumingAnExistingRendererClearsItsPreviousPose() {
@@ -759,8 +738,7 @@ class FloatingAvatarTest {
         assertEquals(allow, capturePolicy())
         val demoWindow = windows().single()
         demoWindow.performClick()
-        assertFalse(button("お散歩　オフ").isShown)
-        assertNull(demoWindow.onStroll)
+        assertCompactMenu()
         measuredWebView()
         assertNotNull(button("停止").compoundDrawables[1])
         assertEquals(deny, capturePolicy("s5"))

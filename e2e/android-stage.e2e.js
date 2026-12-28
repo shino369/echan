@@ -61,8 +61,8 @@ for (const fail of ['update', 'draw', 'texture load']) {
   });
 }
 
-for (const minimal of [false, true]) {
-  test(`speech interrupts local gestures and steps with ${minimal ? 'minimal' : 'directional'} looks`, async ({
+for (const hasNod of [false, true]) {
+  test(`speech interrupts in-place gestures ${hasNod ? 'with' : 'without'} a nod clip`, async ({
     page,
   }) => {
     /** @type {any[]} */
@@ -71,17 +71,13 @@ for (const minimal of [false, true]) {
       const path = new URL(route.request().url()).pathname;
       if (['/assets/index.html', '/assets/stage.js', '/assets/stage.css'].includes(path))
         return route.fulfill({ path: assets + path.slice('/assets'.length) });
-      if (path === '/model/rig.json') {
-        return route.fulfill({ json: { parameters: [{ id: 'ParamKnee' }, { id: 'ParamTailX' }] } });
-      }
       const scripts = new Map([
         [
           '/assets/src/renderer/avatar.js',
           `export function createAvatar() {
-        const looks=${minimal ? '{}' : '{left:[],right:[],user:[]}'};
-        return {mixer:{baseLook:'cursor',set:{looks,tags:{},cues:{idle:{},smile:{},nod:{clip:'Nod'}}}},run(cmd){
-          if(cmd.tracks?.ParamHandSwayL || cmd.params?.includes('ParamHandSwayL')) throw Error('joint missing from metadata');
-          if(cmd.look && cmd.look!=='cursor' && !Object.hasOwn(looks,cmd.look)) throw Error('unsupported gaze');
+        const cues = {idle:{},smile:{},nod:${hasNod ? "{clip:'Nod'}" : '{}'}};
+        return {mixer:{set:{tags:{},cues}},run(cmd){
+          if(cmd.look || cmd.tracks) throw Error('unexpected movement');
           console.log(JSON.stringify(cmd))
         }};
       }`,
@@ -93,7 +89,7 @@ for (const minimal of [false, true]) {
         [
           '/assets/player/p2l.js',
           `export const P2LPlayer={create:async canvas=>({
-        canvas,view:{},parameters:['ParamKnee','ParamTailX','ParamHandSwayL'],width:100,height:200,
+        canvas,view:{},parameters:[],width:100,height:200,
         stop(){},dispose(){},gl:{isContextLost:()=>false},update(){},draw(){}
       })}`,
         ],
@@ -112,21 +108,10 @@ for (const minimal of [false, true]) {
       const frame = Reflect.get(window, 'echanFrame');
       frame(null, 0, null, 'nod');
       frame(null, 24000, 'smile', null);
-      frame(null, 0, null);
-      frame(null, 0, null, 'walk-left');
-      frame(null, 0, null, 'walk-left');
-      frame(null, 24000, 'smile', null);
     });
     await expect(page.locator('html')).toHaveAttribute('data-cue', 'smile');
-    expect(calls.filter((c) => c.op === 'timeline')).toHaveLength(1);
-    expect(calls.some((c) => c.look === 'left')).toBe(!minimal);
-    const firstVoice = calls.findIndex((c) => c.cue === 'smile');
-    expect(calls.slice(0, firstVoice)).toContainEqual({ op: 'clip', id: null });
-    expect(Object.keys(calls.find((c) => c.op === 'timeline').tracks)).toEqual([
-      'ParamKnee',
-      'ParamTailX',
-    ]);
-    expect(calls.find((c) => c.op === 'release').params).toEqual(['ParamKnee', 'ParamTailX']);
+    expect(calls.filter((c) => c.op === 'clip')).toEqual(hasNod ? [{ op: 'clip', id: null }] : []);
+    expect(calls.map((c) => c.cue).filter(Boolean)).toEqual(['nod', 'idle', 'smile']);
     expect(calls.at(-1)).toEqual({ cue: 'smile' });
   });
 }
