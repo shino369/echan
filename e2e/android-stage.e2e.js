@@ -71,6 +71,8 @@ for (const hasNod of [false, true]) {
       const path = new URL(route.request().url()).pathname;
       if (['/assets/index.html', '/assets/stage.js', '/assets/stage.css'].includes(path))
         return route.fulfill({ path: assets + path.slice('/assets'.length) });
+      if (path === '/assets/src/shared/lipsync.js')
+        return route.fulfill({ path: 'src/shared/lipsync.js' });
       const scripts = new Map([
         [
           '/assets/src/renderer/avatar.js',
@@ -81,10 +83,6 @@ for (const hasNod of [false, true]) {
           console.log(JSON.stringify(cmd))
         }};
       }`,
-        ],
-        [
-          '/assets/src/shared/lipsync.js',
-          'export class LipSync {} export function pcm16ToFloat() {}',
         ],
         [
           '/assets/player/p2l.js',
@@ -104,11 +102,18 @@ for (const hasNod of [false, true]) {
     });
     await page.goto(root + '/assets/index.html');
     await expect(page.locator('html')).toHaveAttribute('data-status', 'ready');
-    await page.evaluate(() => {
+    const pcm = Buffer.alloc(2048);
+    for (let i = 0; i < pcm.length / 2; i++) {
+      pcm.writeInt16LE(Math.round(10000 * Math.sin((2 * Math.PI * i) / 100)), 2 * i);
+    }
+    const open = await page.evaluate((samples) => {
       const frame = Reflect.get(window, 'echanFrame');
       frame(null, 0, null, 'nod');
-      frame(null, 24000, 'smile', null);
-    });
+      frame(samples, 24000, 'smile', null);
+      return Number(document.documentElement.dataset.open);
+    }, pcm.toString('base64'));
+    expect(open).toBeGreaterThan(0);
+    await expect(page.locator('html')).toHaveAttribute('data-motion', 'idle');
     await expect(page.locator('html')).toHaveAttribute('data-cue', 'smile');
     expect(calls.filter((c) => c.op === 'clip')).toEqual(hasNod ? [{ op: 'clip', id: null }] : []);
     expect(calls.map((c) => c.cue).filter(Boolean)).toEqual(['nod', 'idle', 'smile']);

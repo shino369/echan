@@ -249,7 +249,7 @@ import kotlin.math.abs
             Text("自発的なしぐさ", Modifier.weight(1f))
             Switch(service.gestures, service::enableGestures)
         }
-        Text("作業や待ち時間に合わせて表情が変わります。小窓の移動はエーちゃんをタップして「お散歩」をオンにしたときだけです。",
+        Text("小窓の位置はそのままで、作業や待ち時間に合わせて表情やしぐさが変わります。",
             color = dim, fontSize = 13.sp, lineHeight = 19.sp)
         if (!hasModel && !link.modelAvailable) Text("PC 側に対応モデルがありません。", color = dim)
         else {
