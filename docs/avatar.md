@@ -186,6 +186,9 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   On Emma r123, sustained vowels target the five shapes from the Lily demo. The renderer
   adjusts the open mouth's width, height, corners and rounding after the rig updates.
   Quiet syllables and transitions between sounds still follow the speech signal.
+  A timed line containing only one Japanese vowel (for example, `いー`) identifies that
+  vowel until the next line of the same stream. Volume and silence still come from the
+  audio. Mixed lines and audio without matching line timing use the acoustic estimate.
 - A new stream replaces the old one. Mute in the tray keeps lip sync and sets the output gain to 0.
 
 ### 3.4 Dialogue box

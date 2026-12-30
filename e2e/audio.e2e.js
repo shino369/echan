@@ -113,6 +113,45 @@ async function addCubism(name, mouthId) {
   });
 }
 
+test('uses a held kana only for the matching samples of the spoken line', async () => {
+  // This ambiguous O-like signal is intentionally the same throughout.
+  const generation = 'kana';
+  for (const [offset, text] of [
+    [0, 'ふつう'],
+    [RATE, '[優しく]いーーーーっ！'],
+    [RATE * 2, 'おはよう'],
+  ]) {
+    await request({
+      socketPath: ctx.sock,
+      token: ctx.token,
+      method: 'POST',
+      path: '/v1/chunk',
+      json: { generation, offset, text },
+    });
+  }
+  const { exited } = playPcm(vowelPcm(3, 550, 980), generation);
+  const sequence = /** @type {string[]} */ ([]);
+  let ended = false;
+  void exited.then(() => {
+    ended = true;
+  });
+  while (!ended) {
+    const { values, speaking } = await state();
+    if (speaking) {
+      const vowel =
+        values.ParamI > 0.8 && values.ParamMouthOpenY < 0.35
+          ? 'I'
+          : values.ParamO > 0.65
+            ? 'O'
+            : '';
+      if (vowel && sequence.at(-1) !== vowel) sequence.push(vowel);
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  expect(await exited).toEqual({ status: 200 });
+  expect(sequence).toEqual(['O', 'I', 'O']);
+});
+
 test('keeps the jaw shallow during a sustained voiced i', async () => {
   // At this pitch a 300 Hz resonator puts the measured first formant near
   // 350 Hz, clear of the boundary with E. Sample throughout the voiced segment.

@@ -130,7 +130,11 @@ export function createAudio({ muted, onChunk, onEnd }) {
     if (!stream || !ctx) return null;
     if (gain) gain.gain.value = muted() ? 0 : 1;
     const heard = ctx.currentTime - (ctx.outputLatency || 0);
-    for (const chunk of chunks.due(stream.generation, stream.clock.position(heard))) onChunk(chunk);
+    for (const chunk of chunks.due(stream.generation, stream.clock.position(heard))) {
+      if (stream.generation && stream.generation === chunk.generation)
+        stream.lip.setLine(chunk.text);
+      onChunk(chunk);
+    }
     const at = stream.clock.sampleAt(heard);
     // Before the first sample (lead) or in an underrun gap the window is silent.
     const window = new Float32Array(WINDOW);
