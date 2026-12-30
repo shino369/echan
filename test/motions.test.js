@@ -262,6 +262,7 @@ describe('minimalMotions', () => {
     expect(raw).toEqual({
       schema: 1,
       idleClip: 'Idle',
+      looks: { user: [0, 0] },
       cues: {
         idle: { description: 'rest, eyes on the cursor', look: 'cursor' },
         happy_face: {
@@ -275,12 +276,31 @@ describe('minimalMotions', () => {
     expect(Object.keys(loadMotionSet(raw, OTHER).cues)).toEqual(['idle', 'happy_face', 'wink']);
     expect(minimalMotions({ ...OTHER, clips: [], expressions: [] })).toEqual({
       schema: 1,
+      looks: { user: [0, 0] },
       cues: { idle: { description: 'rest, eyes on the cursor', look: 'cursor' } },
     });
   });
 });
 
 describe('motionSet', () => {
+  it('enables a fixed look and all three tray outfits for Emma without a local motion file', () => {
+    const emma = {
+      ...OTHER,
+      expressions: ['emma_B3_Lily', 'emma_C1_Nightfall', 'emma_D6_Nidone'],
+      parameters: [...OTHER.parameters, { id: 'ParamOutfit', min: 0, max: 2, default: 0 }],
+    };
+    const set = loadMotionSet(minimalMotions(emma), emma);
+    expect(set.looks.user).toEqual([0, 0]);
+    expect(set.cues.idle.look).toBe('cursor');
+    for (const [value, outfit] of ['lily', 'nightfall', 'nidone'].entries()) {
+      expect(stateParams(set, applyState(set, defaultState(set), { outfit }))).toEqual({
+        ParamOutfit: value,
+      });
+    }
+    const noSlot = { ...emma, parameters: OTHER.parameters };
+    expect(loadMotionSet(minimalMotions(noSlot), noSlot).states).toEqual({});
+    expect(loadMotionSet(minimalMotions(OTHER), OTHER).states).toEqual({});
+  });
   it("uses E-chan's set when the rig plays it, else the minimal one", () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
