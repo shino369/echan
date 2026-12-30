@@ -50,7 +50,7 @@ node cli/echan.js install        # hooks and skills for Claude Code, Codex, agy
 
 `fetch` はエーちゃん（`model-v2.3`）と Emma（`v0.3.9`）のうち、未導入のモデルだけをインストールします。ダウンロードしたファイルのサイズと SHA-256 を [assets.json](assets.json) と照合します。既存のモデルフォルダーと現在のモデル選択はそのままです。
 
-Emma に切り替えるには `node cli/echan.js model Emma` を実行するか、トレイの **Model → Emma** を選びます。初期衣装は **Lily** です。**Outfit** で **Nightfall** や **Nidone** に着替えられます。**Follow cursor** をオンにすると、Emma がカーソルを目で追います。
+Emma に切り替えるには `node cli/echan.js model Emma` を実行するか、トレイの **Model → Emma** を選びます。初期衣装は **lily** です。**Outfit** で **nightfall** や **nidone** に着替えられます。**Follow cursor** で、Emma がカーソルを目で追うかどうかを切り替えられます。初期設定はオンです。
 
 片方だけをインストールするには `fetch --model emma` または `fetch --model echan` を使います。`--model` を省略した場合、`--file` と `--force` はエーちゃんだけが対象です。
 

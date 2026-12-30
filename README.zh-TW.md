@@ -50,7 +50,7 @@ node cli/echan.js install        # hooks and skills for Claude Code, Codex, agy
 
 `fetch` 會安裝 E-chan（`model-v2.3`）和 Emma（`v0.3.9`），並略過已安裝的模型。下載後會依 [assets.json](assets.json) 核對檔案大小與 SHA-256 雜湊值。現有的模型資料夾和目前選用的模型都會維持不變。
 
-要切換到 Emma，請執行 `node cli/echan.js model Emma`，或從系統匣選擇 **Model → Emma**。Emma 的預設服裝是 **Lily**，可在 **Outfit** 選單中換成 **Nightfall** 或 **Nidone**。開啟 **Follow cursor** 後，Emma 的視線會跟著游標移動。
+要切換到 Emma，請執行 `node cli/echan.js model Emma`，或從系統匣選擇 **Model → Emma**。Emma 的預設服裝是 **lily**，可在 **Outfit** 選單中換成 **nightfall** 或 **nidone**。**Follow cursor** 開關可控制 Emma 的視線是否跟著游標移動，預設為開啟。
 
 若只想安裝其中一個模型，請使用 `fetch --model emma` 或 `fetch --model echan`。省略 `--model` 時，`--file` 和 `--force` 只適用於 E-chan。
 

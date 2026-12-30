@@ -71,8 +71,8 @@ checks each download’s size and SHA-256 against [assets.json](assets.json) and
 model folders and your current selection unchanged.
 
 To switch to Emma, run `node cli/echan.js model Emma` or choose **Model → Emma** in the tray.
-She starts in **Lily**. Choose **Nightfall** or **Nidone** under **Outfit**, and turn on
-**Follow cursor** to have her look at the pointer.
+Her default outfit is **lily**. Choose **nightfall** or **nidone** under **Outfit** to change it.
+The **Follow cursor** toggle controls whether Emma watches the pointer. It’s on by default.
 
 To install just one model, use `fetch --model emma` or `fetch --model echan`. Without `--model`,
 `--file` and `--force` apply only to E-chan.
