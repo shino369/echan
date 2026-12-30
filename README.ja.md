@@ -218,7 +218,7 @@ pnpm test:e2e # Playwright against Electron; needs an imported model (or ECHAN_E
 ### モデルのリリース手順（メンテナー向け）
 
 ```bash
-node cli/echan.js pack-model --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
+node cli/echan.js pack-model --model echan --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
 gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
 node cli/echan.js pack-model --model Emma --version 0.3.9 --out /tmp
 ```

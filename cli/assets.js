@@ -235,9 +235,12 @@ export async function download(model, file, fetchImpl = fetch) {
   }
   if (!res || !res.ok || !res.body) {
     const status = res?.status ?? 0;
-    throw new Error(
-      `download failed (HTTP ${status}) from ${url}${status === 404 ? '; a private repo needs: gh release download ' + model.tag + ' -R ' + REPO + ' -p ' + model.name + ', then echan fetch --file <it>' : ''}`
-    );
+    const selector = model.name.startsWith('emma-model-') ? ' --model emma' : '';
+    const recovery =
+      status === 404
+        ? `\nFor a private release, run gh release download ${model.tag} -R ${REPO} -p ${model.name}, then echan fetch${selector} --file ${model.name}`
+        : '';
+    throw new Error(`download failed (HTTP ${status}) from ${url}${recovery}`);
   }
   const limit = Math.min(model.bytes, MAX_ASSET_BYTES);
   const out = createWriteStream(file, { mode: 0o600 });

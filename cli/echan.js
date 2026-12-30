@@ -869,7 +869,8 @@ async function runPackModel(args, deps) {
     }
   }
   const { file, model } = await packModel({
-    emma: values.model?.toLowerCase() === 'emma',
+    // The active model or ECHAN_MODEL can select Emma even without an explicit flag.
+    emma: /^emma(?:-r\d+)?$/i.test(path.basename(source)),
     modelDir: source,
     licenseFile: path.join(root, 'LICENSE'),
     outDir: path.resolve(values.out ?? '.'),

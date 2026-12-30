@@ -457,6 +457,7 @@ describe('echan fetch and pack-model', () => {
       fetch: /** @type {typeof fetch} */ (fetchImpl),
     });
     expect(await main(['fetch'], t.deps)).toBe(1);
+    expect(t.err.join(' ')).toContain('echan fetch --model emma --file');
     expect(existsSync(path.join(home, 'model', 'rig.p2lrt'))).toBe(true);
     expect(existsSync(avatar)).toBe(false);
     offline = false;
@@ -475,6 +476,20 @@ describe('echan fetch and pack-model', () => {
       assetsFile: w.assets,
     });
     expect(pinnedModel(w.assets, 'emma')).toEqual(model);
+  });
+
+  it('preserves the E-chan pin when packing the active Emma without --model', async () => {
+    const w = await packed();
+    const home = fresh(),
+      settingsFile = path.join(home, 'config.json');
+    const dir = path.join(home, 'models', 'avatars', 'Emma');
+    mkdirSync(dir, { recursive: true });
+    for (const f of REQUIRED_FILES) writeFileSync(path.join(dir, f), f);
+    writeFileSync(settingsFile, JSON.stringify({ model: 'Emma' }));
+    const t = captureIo({ root: w.root, env: { ECHAN_HOME: home }, settingsFile });
+    expect(await main(['pack-model', '--version', '0.3.9', '--out', w.root], t.deps)).toBe(0);
+    expect(pinnedModel(w.assets)).toEqual(w.pin);
+    expect(pinnedModel(w.assets, 'emma').name).toBe('emma-model-0.3.9.tar.gz');
   });
 
   it('packs, then fetches from a file', async () => {

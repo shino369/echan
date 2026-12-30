@@ -335,7 +335,7 @@ run locally after `node cli/echan.js fetch` (or with `ECHAN_E2E_MODEL`).
 ### Releasing the model (maintainer)
 
 ```bash
-node cli/echan.js pack-model --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
+node cli/echan.js pack-model --model echan --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
 gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
 node cli/echan.js pack-model --model Emma --version 0.3.9 --out /tmp
 ```
