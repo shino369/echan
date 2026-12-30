@@ -131,6 +131,7 @@ test('uses a held kana only for the matching samples of the spoken line', async 
   }
   const { exited } = playPcm(vowelPcm(3, 550, 980), generation);
   const sequence = /** @type {string[]} */ ([]);
+  let sentLate = false;
   let ended = false;
   void exited.then(() => {
     ended = true;
@@ -145,11 +146,23 @@ test('uses a held kana only for the matching samples of the spoken line', async 
             ? 'O'
             : '';
       if (vowel && sequence.at(-1) !== vowel) sequence.push(vowel);
+      if (!sentLate && sequence.length === 3) {
+        const delayed = await request({
+          socketPath: ctx.sock,
+          token: ctx.token,
+          method: 'POST',
+          path: '/v1/chunk',
+          json: { generation, offset: RATE, text: 'いー' },
+        });
+        expect(delayed.status).toBe(200);
+        sentLate = true;
+      }
     }
     await new Promise((r) => setTimeout(r, 40));
   }
   expect(await exited).toEqual({ status: 200 });
   expect(sequence).toEqual(['O', 'I', 'O']);
+  expect(sentLate).toBe(true);
 });
 
 test('keeps the jaw shallow during a sustained voiced i', async () => {

@@ -80,6 +80,7 @@ describe('LipSync', () => {
       ['「あー！」', 'A'],
       ['いーーーーっ！', 'I'],
       ['ウウー', 'U'],
+      ['『いー！』', 'I'],
       ['えぇ…', 'E'],
       ['お～', 'O'],
     ]) {
@@ -98,6 +99,17 @@ describe('LipSync', () => {
       lip.setLine(line);
       expect(run(lip, tone).vowels.ParamA).toBeGreaterThan(0.7);
     }
+  });
+
+  it('keeps a known sustained U when high frequencies obscure the formants', () => {
+    const lip = new LipSync(RATE);
+    lip.setLine('うーーーー！');
+    const noisy = Float32Array.from(
+      { length: RATE / 2 },
+      (_, i) => 0.16 * Math.sin((2 * Math.PI * 4150 * i) / RATE)
+    );
+    expect(run(lip, noisy).vowels.ParamU).toBeGreaterThan(0.9);
+    expect(run(lip, new Float32Array(RATE)).vowels.ParamU).toBe(0);
   });
 
   it('keeps the mouth closed on silence', () => {

@@ -11,7 +11,7 @@ const WINDOW = 2048;
  * @typedef {{
  *   id: number, rate: number, generation: string | null, clock: StreamClock, lip: LipSync, carry: Uint8Array,
  *   chunks: { start: number, samples: Float32Array }[], sources: AudioBufferSourceNode[],
- *   ended: boolean, finish: () => void, done: Promise<void>
+ *   lineOffset: number, ended: boolean, finish: () => void, done: Promise<void>
  * }} Stream
  */
 
@@ -73,6 +73,7 @@ export function createAudio({ muted, onChunk, onEnd }) {
       generation,
       clock: new StreamClock(rate, LEAD),
       lip: new LipSync(rate),
+      lineOffset: -1,
       carry: new Uint8Array(0),
       chunks: [],
       sources: [],
@@ -131,8 +132,12 @@ export function createAudio({ muted, onChunk, onEnd }) {
     if (gain) gain.gain.value = muted() ? 0 : 1;
     const heard = ctx.currentTime - (ctx.outputLatency || 0);
     for (const chunk of chunks.due(stream.generation, stream.clock.position(heard))) {
-      if (stream.generation && stream.generation === chunk.generation)
+      if (stream.generation && stream.generation === chunk.generation) {
+        // Line requests can arrive out of order, even across frames.
+        if (chunk.offset < stream.lineOffset) continue;
+        stream.lineOffset = chunk.offset;
         stream.lip.setLine(chunk.text);
+      }
       onChunk(chunk);
     }
     const at = stream.clock.sampleAt(heard);

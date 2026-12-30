@@ -96,7 +96,7 @@ export class LipSync {
   setLine(text) {
     const kana = text
       .normalize('NFKC')
-      .replace(/[\sー~〜。、!?.…「」]/gu, '')
+      .replace(/[\sー~〜。、!?.…「」『』]/gu, '')
       .replace(/[っッ]$/u, '');
     this.held = VOWELS[KANA.findIndex((pattern) => pattern.test(kana))];
   }
@@ -121,10 +121,12 @@ export class LipSync {
 
     let f1 = 0;
     let f2 = 0;
-    const voicedFrame = level > 0.03 && zcr < 3000;
-    if (voicedFrame && !this.held) [f1, f2] = this.formantPair(samples);
+    // High crossing rates make LPC unreliable, but don't invalidate an
+    // explicit timed vowel. Both paths still release when the audio fades.
+    const audible = level > 0.03;
+    if (audible && zcr < 3000 && !this.held) [f1, f2] = this.formantPair(samples);
     const k = 1 - Math.exp(-dt / 0.06);
-    if (voicedFrame && this.held) {
+    if (audible && this.held) {
       for (const v of VOWELS) this.w[v] += (Number(v === this.held) - this.w[v]) * k;
     } else if (f1 > 0 && f2 > 0) {
       this.f1 += (f1 - this.f1) * (this.f1 ? 0.5 : 1);
