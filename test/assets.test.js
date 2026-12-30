@@ -425,6 +425,58 @@ describe('echan fetch and pack-model', () => {
   /** @param {string} root @param {string} model */
   const io = (root, model, extra = {}) => captureIo({ root, modelDir: model, ...extra });
 
+  it('fetches both pins, keeps existing models and selection, and installs just the missing model on retry', async () => {
+    const w = await packed();
+    const home = fresh();
+    const config = path.join(home, 'config.json');
+    writeFileSync(config, JSON.stringify({ model: 'mine' }));
+    const avatar = path.join(home, 'models', 'avatars', 'Emma');
+    const { file, model } = await packModel({
+      modelDir: w.model,
+      licenseFile: path.join(w.root, 'LICENSE'),
+      outDir: w.root,
+      version: '0.3.9',
+      assetsFile: w.assets,
+      emma: true,
+    });
+    expect(pinnedModel(w.assets)).toEqual(w.pin);
+    expect(pinnedModel(w.assets, 'emma')).toEqual(model);
+    expect(model.name).toBe('emma-model-0.3.9.tar.gz');
+    /** @type {string[]} */
+    const downloads = [];
+    let offline = true;
+    const fetchImpl = async (url = '') => {
+      downloads.push(url);
+      if (url.endsWith(model.name) && offline) return new Response('', { status: 404 });
+      return new Response(new Uint8Array(readFileSync(url.endsWith(model.name) ? file : w.file)));
+    };
+    const t = captureIo({
+      root: w.root,
+      env: { ECHAN_HOME: home },
+      settingsFile: config,
+      fetch: /** @type {typeof fetch} */ (fetchImpl),
+    });
+    expect(await main(['fetch'], t.deps)).toBe(1);
+    expect(existsSync(path.join(home, 'model', 'rig.p2lrt'))).toBe(true);
+    expect(existsSync(avatar)).toBe(false);
+    offline = false;
+    expect(await main(['fetch'], t.deps)).toBe(0);
+    expect(readFileSync(path.join(avatar, 'rig.json'), 'utf8')).toBe('content of rig.json');
+    expect(await main(['fetch'], t.deps)).toBe(0);
+    expect(downloads).toHaveLength(3);
+    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ model: 'mine' });
+    expect(await main(['fetch', '--model', 'emma', '--file', file, '--force'], t.deps)).toBe(0);
+    expect(await main(['fetch', '--model', 'unknown'], t.deps)).toBe(2);
+    await packModel({
+      modelDir: w.model,
+      licenseFile: path.join(w.root, 'LICENSE'),
+      outDir: w.root,
+      version: '2.4',
+      assetsFile: w.assets,
+    });
+    expect(pinnedModel(w.assets, 'emma')).toEqual(model);
+  });
+
   it('packs, then fetches from a file', async () => {
     const w = world();
     const t = io(w.root, w.model);

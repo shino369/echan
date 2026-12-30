@@ -78,9 +78,9 @@ Setup
                                   DSH setup, use --harness dsh --scope global
   uninstall [--harness …] [--scope …] [--project <dir>]
                                   Remove exactly what install added
-  fetch [--file <archive>] [--force]
-                                  Install the E-chan model release (personal-use terms in LICENSE),
-                                  checked against the SHA-256 pinned in assets.json
+  fetch [--model echan|emma] [--file <archive>] [--force]
+                                  Install missing E-chan and Emma models, preserving the selection.
+                                  --file and --force default to E-chan. See LICENSE for personal use.
   pack-model --version <v> [--model <name>] [--out <dir>]
                                   Maintainer: pack the active model (or --model <name>) as a release
                                   asset and pin it

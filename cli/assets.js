@@ -34,7 +34,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 
 /**
  * @typedef {{ version: string, name: string, tag: string, sha256: string, bytes: number }} ModelAsset
- * @typedef {{ schema: 1, model: ModelAsset | { [K in keyof ModelAsset]: null } }} Assets
+ * @typedef {{ schema: 1, model: ModelAsset | { [K in keyof ModelAsset]: null }, emma?: ModelAsset }} Assets
  */
 
 /** @param {string} file @returns {Promise<string>} */
@@ -138,11 +138,17 @@ function extractSafeTarGz(archive, dest) {
 }
 
 /**
- * Packs [modelDir] and LICENSE into `echan-model-<version>.tar.gz` in [outDir] and pins it in
- * [assetsFile].
- * @param {{ modelDir: string, licenseFile: string, outDir: string, version: string, assetsFile: string }} o
+ * Pack only the allowed runtime files and LICENSE. Preserve the other model pin.
+ * @param {{ modelDir: string, licenseFile: string, outDir: string, version: string, assetsFile: string, emma?:boolean }} o
  */
-export async function packModel({ modelDir, licenseFile, outDir, version, assetsFile }) {
+export async function packModel({
+  modelDir,
+  licenseFile,
+  outDir,
+  version,
+  assetsFile,
+  emma = false,
+}) {
   if (!VERSION_RE.test(version)) throw new Error(`version must look like 2.2, got "${version}"`);
   for (const f of REQUIRED_FILES) {
     if (!existsSync(path.join(modelDir, f)))
@@ -153,29 +159,32 @@ export async function packModel({ modelDir, licenseFile, outDir, version, assets
     const files = MODEL_FILES.filter((f) => existsSync(path.join(modelDir, f)));
     for (const f of files) copyFileSync(path.join(modelDir, f), path.join(stage, f));
     copyFileSync(licenseFile, path.join(stage, 'LICENSE'));
-    const name = `echan-model-${version}.tar.gz`;
+    const name = `${emma ? 'emma' : 'echan'}-model-${version}.tar.gz`;
     const out = path.join(outDir, name);
     tar(['-czf', out, ...files, 'LICENSE'], stage);
     /** @type {ModelAsset} */
     const model = {
       version,
       name,
-      tag: `model-v${version}`,
+      tag: emma ? `v${version}` : `model-v${version}`,
       sha256: await sha256File(out),
       bytes: statSync(out).size,
     };
-    writeFileSync(assetsFile, JSON.stringify({ schema: 1, model }, null, 2) + '\n');
+    const pins = existsSync(assetsFile) ? JSON.parse(readFileSync(assetsFile, 'utf8')) : {};
+    pins.schema = 1;
+    pins[emma ? 'emma' : 'model'] = model;
+    writeFileSync(assetsFile, JSON.stringify(pins, null, 2) + '\n');
     return { file: out, model };
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
 }
 
-/** @param {string} assetsFile @returns {ModelAsset} */
-export function pinnedModel(assetsFile) {
+/** @param {string} assetsFile @param {'model'|'emma'} [key] @returns {ModelAsset} */
+export function pinnedModel(assetsFile, key = 'model') {
   /** @type {Assets} */
   const assets = JSON.parse(readFileSync(assetsFile, 'utf8'));
-  const m = assets.model;
+  const m = assets[key];
   if (!m?.sha256 || !m.name || !m.tag || !m.version || !m.bytes) {
     throw new Error(
       'no model release is pinned in assets.json yet\nFix: git pull for a newer assets.json, or bring your own model: echan import <Model.html>'
