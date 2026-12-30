@@ -3,6 +3,7 @@
 // the main process's requests (commands, state, rig, cues, snapshot).
 import { parseChunk } from '../shared/chunks.js';
 import { Mixer } from '../shared/mixer.js';
+import { emmaMouthIndex, emmaSpeech, shapeEmmaMouth } from '../shared/emma-vowels.js';
 import {
   MotionError,
   clipChoices,
@@ -52,10 +53,12 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
   const loaded = mergeUserCues(motionSet(config, rig), config.userMotions, rig);
   for (const error of loaded.errors) console.warn('motions.user.json:', error);
   const saved = config.saved ?? {};
+  const mouthIndex = emmaMouthIndex(player, rig);
   const mixer = new Mixer({
     set: loaded.set,
     rig,
     mouth: mouthParameters(player),
+    mapVowels: mouthIndex >= 0 ? emmaSpeech : undefined,
     state: saved.state,
     ui: saved.ui,
     look: saved.look,
@@ -100,6 +103,23 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
     apply(mixer.tick(dt, { cursor, speech: audio ? audio.speech(dt) : null }));
     update(dt);
     const v = player.parameterValues();
+    if (
+      mouthIndex >= 0 &&
+      mixer.vowelJaw &&
+      mixer.speechWeight &&
+      mixer.lastSpeech?.vowels &&
+      value(v, 'ParamMouthOpenY') >= 0.05 &&
+      !['ParamMouthOpenY', 'ParamA', 'ParamI', 'ParamU', 'ParamE', 'ParamO'].some((id) =>
+        mixer.direct.has(id)
+      )
+    ) {
+      shapeEmmaMouth(
+        player.meshVertices(mouthIndex),
+        (value(v, 'ParamAngleZ') * Math.PI) / 180,
+        mixer.lastSpeech.vowels,
+        mixer.speechWeight
+      );
+    }
     bodyBase = body.step(dt, {
       X: value(v, 'ParamAngleX'),
       Y: value(v, 'ParamAngleY'),

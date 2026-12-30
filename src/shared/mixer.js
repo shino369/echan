@@ -93,12 +93,22 @@ export function compose(lower, upper) {
 
 export class Mixer {
   /**
-   * @param {{ set: MotionSet, rig: Rig, mouth?: string[], state?: Record<string, string>, ui?: Record<string, boolean>, look?: string }} options
+   * @param {{ set: MotionSet, rig: Rig, mouth?: string[], state?: Record<string, string>, ui?: Record<string, boolean>, look?: string,
+   *   mapVowels?: (speech: Speech, dt: number, previous: Speech|null) => Speech }} options
    */
-  constructor({ set, rig, mouth = ['ParamMouthOpenY'], state = {}, ui = {}, look }) {
+  constructor({
+    set,
+    rig,
+    mouth = ['ParamMouthOpenY'],
+    state = {},
+    ui = {},
+    look,
+    mapVowels = articulate,
+  }) {
     this.set = set;
     this.rig = rig;
     this.mouth = mouth;
+    this.mapVowels = mapVowels;
     this.vowelJaw =
       mouth.length === 1 &&
       mouth[0] === 'ParamMouthOpenY' &&
@@ -320,8 +330,10 @@ export class Mixer {
       lay(id, { value, weight: overlay });
 
     if (inputs.speech) {
+      this.lastSpeech = this.vowelJaw
+        ? this.mapVowels(inputs.speech, dt, this.speechWeight > 0 ? this.lastSpeech : null)
+        : inputs.speech;
       this.speechWeight = 1;
-      this.lastSpeech = this.vowelJaw ? articulate(inputs.speech) : inputs.speech;
     } else {
       this.speechWeight = Math.max(0, this.speechWeight - dt / SPEECH_FADE);
     }

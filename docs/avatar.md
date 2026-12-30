@@ -183,6 +183,9 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   varies jaw travel with the vowel. A loud “i” stays narrower vertically than a loud “a”.
   It blends neighboring vowels, drives the corresponding U/O rounding controls when available,
   and fades uncertain shapes. Other rigs keep their original volume and parameter mapping.
+  On Emma r123, sustained vowels target the five shapes from the Lily demo. The renderer
+  adjusts the open mouth's width, height, corners and rounding after the rig updates.
+  Quiet syllables and transitions between sounds still follow the speech signal.
 - A new stream replaces the old one. Mute in the tray keeps lip sync and sets the output gain to 0.
 
 ### 3.4 Dialogue box
