@@ -178,9 +178,11 @@ CEXT ROLE EXPR HITA POSE UDAT META` and companions: `motion3.json` → `CLIP`/`C
   `AudioBufferSourceNode` back to back after a 100 ms lead (a `StreamClock` keeps where every
   sample plays), and the analyser reads the 2048 samples ending at the one heard now.
 - The request returns once the last sample was heard, so the daemon knows when the reply ends.
-- Lip sync: RMS → `lipSync(level)`; LPC formants → `ParamA/I/U/E/O` weights (the viewer's
-  `BASE_FORMANTS` and `VOWEL_OPEN`). Analysis runs on the played samples, so the mouth matches what
-  the user hears.
+- The analyser measures volume and estimates vowel weights from the audio being played. On rigs
+  with a single `ParamMouthOpenY` jaw and all five normalized `ParamA/I/U/E/O` controls, the mixer
+  varies jaw travel with the vowel. A loud “i” stays narrower vertically than a loud “a”.
+  It blends neighboring vowels, drives the corresponding U/O rounding controls when available,
+  and fades uncertain shapes. Other rigs keep their original volume and parameter mapping.
 - A new stream replaces the old one. Mute in the tray keeps lip sync and sets the output gain to 0.
 
 ### 3.4 Dialogue box

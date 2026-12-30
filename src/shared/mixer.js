@@ -18,6 +18,38 @@ export const GAZE = 4;
 /** Parameters the runtime's gaze adds to after overrides; holding one turns gaze off. */
 const GAZE_PARAMS = /^Param(Angle[XYZ]|EyeBall[XY]|BodyAngle[XYZ])$/;
 const SPEECH_FADE = 0.15;
+// Jaw travel at full volume for each vowel. The renderer only applies this
+// mapping to a standard jaw with five independent, normalized vowel controls.
+const VOWEL_OPEN = { ParamA: 1, ParamI: 0.23, ParamU: 0.33, ParamE: 0.5, ParamO: 0.78 };
+const VOWELS = /** @type {(keyof typeof VOWEL_OPEN)[]} */ (Object.keys(VOWEL_OPEN));
+
+/** Preserve the analyser's timing and volume, but don't let a loud I or U
+ * open the jaw as far as A. Cubing the smoothed weights emphasizes the
+ * leading vowel without snapping to a winner between sounds.
+ * @param {Speech} speech @returns {Speech} */
+function articulate(speech) {
+  const { open, vowels } = speech;
+  if (!vowels || !VOWELS.every((id) => Number.isFinite(vowels[id]))) return speech;
+  const shaped = { ...vowels };
+  let sum = 0,
+    peak = 0;
+  for (const id of VOWELS) {
+    peak = Math.max(peak, vowels[id]);
+    shaped[id] = vowels[id] ** 3;
+    sum += shaped[id];
+  }
+  // A faint formant at the end of a syllable must not become a full pose.
+  const confidence = Math.min(1, peak / 0.42, open / 0.12);
+  const gain = sum > 0 ? confidence / sum : 0;
+  let jaw = 0.35 * (1 - confidence);
+  for (const id of VOWELS) {
+    shaped[id] *= gain;
+    jaw += shaped[id] * VOWEL_OPEN[id];
+  }
+  shaped.ParamRoundU = shaped.ParamU;
+  shaped.ParamRoundO = shaped.ParamO;
+  return { open: open * jaw, vowels: shaped };
+}
 const LOOK_TIME = 0.15;
 const DEFAULT_RELEASE = 0.3;
 /** Hook cues come at most this often (stop excepted). */
@@ -67,6 +99,12 @@ export class Mixer {
     this.set = set;
     this.rig = rig;
     this.mouth = mouth;
+    this.vowelJaw =
+      mouth.length === 1 &&
+      mouth[0] === 'ParamMouthOpenY' &&
+      [...mouth, ...VOWELS].every((id) =>
+        rig.parameters.some((p) => p.id === id && p.min === 0 && p.max === 1 && p.default === 0)
+      );
     /** @type {Record<string, string>} */
     this.states = defaultState(set);
     try {
@@ -283,7 +321,7 @@ export class Mixer {
 
     if (inputs.speech) {
       this.speechWeight = 1;
-      this.lastSpeech = inputs.speech;
+      this.lastSpeech = this.vowelJaw ? articulate(inputs.speech) : inputs.speech;
     } else {
       this.speechWeight = Math.max(0, this.speechWeight - dt / SPEECH_FADE);
     }
