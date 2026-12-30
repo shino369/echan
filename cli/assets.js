@@ -8,7 +8,6 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -363,26 +362,10 @@ export async function installModel({
     if (existsSync(modelDir)) {
       checkInstallTarget(target);
       const name = `${path.basename(modelDir)}.old-${now().toISOString().replace(/[:.]/g, '-')}`;
-      // Keep ordinary backups outside avatars. Relative links and separately
-      // mounted libraries need a sibling, hidden from the model picker by its dot.
-      const sibling = path.join(parent, '.' + name);
-      kept = !library
-        ? path.join(parent, name)
-        : lstatSync(modelDir).isSymbolicLink()
-          ? sibling
-          : path.join(path.dirname(parent), name);
-      try {
-        renameSync(modelDir, kept);
-      } catch (error) {
-        if (
-          !library ||
-          kept === sibling ||
-          /** @type {NodeJS.ErrnoException} */ (error).code !== 'EXDEV'
-        )
-          throw error;
-        renameSync(modelDir, sibling);
-        kept = sibling;
-      }
+      // A sibling keeps relative links valid and stays on the same volume.
+      // The model picker excludes dot-prefixed library entries.
+      kept = path.join(parent, library ? '.' + name : name);
+      renameSync(modelDir, kept);
     }
     try {
       renameSync(ready, modelDir);

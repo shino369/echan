@@ -23,11 +23,6 @@ import { main } from '../cli/echan.js';
 import { modelChoices } from '../src/shared/models.js';
 import { captureIo, fresh } from './support.js';
 
-vi.mock(import('node:fs'), async (original) => {
-  const fs = await original();
-  return { ...fs, renameSync: vi.fn(fs.renameSync) };
-});
-
 /** A fake imported model and a repo root with LICENSE and assets.json. */
 function world() {
   const root = fresh();
@@ -116,16 +111,13 @@ describe('pinnedModel', () => {
 });
 
 describe('installModel', () => {
-  it('keeps a runnable backup hidden on a separately mounted model library', async () => {
+  it('keeps backups inside the writable volume and out of the model picker', async () => {
     const w = await packed();
     const home = fresh(),
       parent = path.join(home, 'models', 'avatars'),
       target = path.join(parent, 'Emma');
     mkdirSync(target, { recursive: true });
     for (const f of REQUIRED_FILES) writeFileSync(path.join(target, f), 'original');
-    vi.mocked(renameSync).mockImplementationOnce(() => {
-      throw Object.assign(new Error('cross-device'), { code: 'EXDEV' });
-    });
     const result = await installModel({
       archive: w.file,
       model: w.pin,
@@ -140,6 +132,34 @@ describe('installModel', () => {
     expect(modelChoices({ ctx: { env: { ECHAN_HOME: home } } }).map((m) => m.name)).toEqual([
       'Emma',
     ]);
+  });
+
+  it('preserves relative references inside a model backup', async (ctx) => {
+    const w = await packed();
+    const parent = path.join(fresh(), 'models', 'avatars');
+    const target = path.join(parent, 'Emma'),
+      shared = path.join(parent, 'Base');
+    mkdirSync(target, { recursive: true });
+    mkdirSync(shared);
+    writeFileSync(path.join(shared, 'rig.p2lrt'), 'original');
+    try {
+      symlinkSync('../Base/rig.p2lrt', path.join(target, 'rig.p2lrt'), 'file');
+    } catch (error) {
+      if (
+        process.platform === 'win32' &&
+        /** @type {NodeJS.ErrnoException} */ (error).code === 'EPERM'
+      )
+        return ctx.skip();
+      throw error;
+    }
+    const result = await installModel({
+      archive: w.file,
+      model: w.pin,
+      modelDir: target,
+      force: true,
+      library: true,
+    });
+    expect(readFileSync(path.join(result.kept ?? '', 'rig.p2lrt'), 'utf8')).toBe('original');
   });
 
   it('installs only the known files from a matching archive', async () => {
@@ -502,9 +522,9 @@ describe('echan fetch and pack-model', () => {
     expect(await main(['fetch', '--model', 'emma', '--file', file, '--force'], t.deps)).toBe(0);
     const ctx = { env: { ECHAN_HOME: home } };
     expect(modelChoices({ ctx }).map((entry) => entry.name)).toEqual(['echan', 'Emma']);
-    const backup = readdirSync(path.join(home, 'models')).find((f) => f.startsWith('Emma.old-'));
+    const backup = readdirSync(path.dirname(avatar)).find((f) => f.startsWith('.Emma.old-'));
     expect(backup).toBeDefined();
-    expect(readFileSync(path.join(home, 'models', String(backup), 'rig.json'), 'utf8')).toBe(
+    expect(readFileSync(path.join(path.dirname(avatar), String(backup), 'rig.json'), 'utf8')).toBe(
       'content of rig.json'
     );
     expect(await main(['fetch', '--model', 'unknown'], t.deps)).toBe(2);
@@ -544,8 +564,10 @@ describe('echan fetch and pack-model', () => {
     expect(await main(['fetch', '--model', 'emma', '--force'], t.deps)).toBe(0);
     expect(existsSync(path.join(dir, 'rig.p2lrt'))).toBe(true);
     expect(readdirSync(home).some((f) => f.startsWith('model.old-'))).toBe(false);
-    const kept = readdirSync(path.join(home, 'models')).find((f) => f.startsWith('Emma.old-'));
-    expect(readFileSync(path.join(home, 'models', String(kept), 'local.txt'), 'utf8')).toBe('keep');
+    const kept = readdirSync(path.dirname(dir)).find((f) => f.startsWith('.Emma.old-'));
+    expect(readFileSync(path.join(path.dirname(dir), String(kept), 'local.txt'), 'utf8')).toBe(
+      'keep'
+    );
   });
 
   it('skips empty optional Emma pins but rejects a broken release entry', async () => {
