@@ -58,6 +58,19 @@ describe('Emma r123 vowel poses', () => {
     expect(emmaSpeech(partial, 1, null)).toBe(partial);
   });
 
+  it('fades just the affected contour when direct overrides blend in', () => {
+    const { vowels } = input('U');
+    const width = (id = '', weight = 0) => {
+      const points = new Float32Array([-5, 0, 0, 3, 5, 0, 0, -3]);
+      shapeEmmaMouth(points, 0, vowels, 1, new Map([[id, { out: { weight } }]]));
+      return points[4] - points[0];
+    };
+    expect(width('ParamA', 1)).toBe(width());
+    expect(width('ParamU', 1)).toBeCloseTo(10);
+    expect(width('ParamU', 0.5)).toBeCloseTo((width() + 10) / 2);
+    expect(width('ParamMouthOpenY', 0.5)).toBeCloseTo((width() + 10) / 2);
+  });
+
   it('follows head roll in local axes and leaves a released or collapsed mouth alone', () => {
     const { vowels } = input('I');
     const flat = new Float32Array([-5, 0, 0, 3, 5, 0]);

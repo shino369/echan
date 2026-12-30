@@ -66,7 +66,7 @@ const HOOK_GAP = 2;
  *   behaviors: number, play?: string | null, expression?: string | null,
  *   text?: { text: string, seconds: number }
  * }} Frame
- * @typedef {{ open: number, vowels?: Record<string, number> }} Speech
+ * @typedef {{ open: number, vowels?: Record<string, number>, minOpen?:number }} Speech
  * @typedef {{ cursor?: [number, number], speech?: Speech | null }} Inputs
  * @typedef {{ tracks: Record<string, import('./timeline.js').Key[]>, duration: number, loop: boolean, t: number }} Timeline
  * @typedef {{
@@ -337,15 +337,8 @@ export class Mixer {
     } else {
       this.speechWeight = Math.max(0, this.speechWeight - dt / SPEECH_FADE);
     }
-    if (this.lastSpeech && this.speechWeight > 0) {
-      const mouth = { ...this.lastSpeech.vowels };
-      for (const id of this.mouth) mouth[id] = this.lastSpeech.open;
-      for (const [id, value] of Object.entries(mouth)) {
-        if (this.rig.parameters.some((p) => p.id === id))
-          lay(id, { value, weight: this.speechWeight });
-      }
-    }
-
+    // Evaluate direct controls first so speech knows when the jaw is
+    // being held shut. Their values still take priority at composition.
     let gazeHeld = false;
     const timelines = new Set(
       [...this.direct.values()].map((e) => e.timeline).filter((tl) => tl !== undefined)
@@ -358,8 +351,23 @@ export class Mixer {
         continue;
       }
       if (GAZE_PARAMS.test(id)) gazeHeld = true;
-      lay(id, out);
     }
+
+    if (this.lastSpeech && this.speechWeight > 0) {
+      // A vowel alone can expose the open drawing. Close the whole pose
+      // at the rig's safe minimum without losing interpolation history.
+      const { open, minOpen = 0, vowels } = this.lastSpeech;
+      const level = open * this.speechWeight;
+      const jaw = this.direct.get('ParamMouthOpenY')?.out;
+      const closed = level < minOpen || (jaw && level + (jaw.value - level) * jaw.weight < minOpen);
+      const mouth = { ...vowels };
+      for (const id of this.mouth) mouth[id] = open;
+      for (const [id, value] of Object.entries(mouth)) {
+        if (this.rig.parameters.some((p) => p.id === id))
+          lay(id, { value: closed ? 0 : value, weight: this.speechWeight });
+      }
+    }
+    for (const [id, entry] of this.direct) lay(id, entry.out);
 
     const mode = this.lookMode();
     const target = gazeHeld ? [0, 0] : mode === 'cursor' ? this.cursor : this.set.looks[mode];

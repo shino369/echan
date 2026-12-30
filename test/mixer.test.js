@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { emmaSpeech } from '../src/shared/emma-vowels.js';
 import { BLINK, BREATH, GAZE, Mixer, compose } from '../src/shared/mixer.js';
 import { loadMotionSet } from '../src/shared/motions.js';
 import { parseCommand } from '../src/shared/protocol.js';
@@ -284,6 +285,35 @@ describe('Mixer', () => {
       const vowels = Object.fromEntries(letters.map((l, i) => ['Param' + l, weights[i]]));
       return mixer.tick(1 / 60, { speech: { open, vowels } }).overrides;
     };
+    it('closes Emma’s jaw and vowel drawings together on quiet I and stream fade', () => {
+      const mixer = new Mixer({ set: loadMotionSet(RAW, rig), rig, mapVowels: emmaSpeech });
+      const i = [0, 1, 0, 0, 0];
+      pose(mixer, i, 0.2);
+      for (let n = 1; n < 30; n++) {
+        const quiet = pose(mixer, i, 0.2);
+        expect(quiet.ParamMouthOpenY.value).toBe(0);
+        expect(quiet.ParamI.value).toBe(0);
+      }
+      expect(pose(mixer, i).ParamI.value).toBeCloseTo(1);
+      for (let n = 0; n < 8; n++) {
+        const fade = mixer.tick(1 / 60).overrides;
+        const jaw = fade.ParamMouthOpenY.value * fade.ParamMouthOpenY.weight;
+        expect(jaw === 0 || jaw >= 0.07).toBe(true);
+        if (jaw === 0) expect(fade.ParamI.value).toBe(0);
+      }
+      mixer.hold('ParamMouthOpenY', 0, 0, null);
+      const held = pose(mixer, i);
+      expect(held.ParamMouthOpenY.value).toBe(0);
+      expect(held.ParamI.value).toBe(0);
+    });
+    it('passes full speech through untouched for a rig with only two vowel controls', () => {
+      const partial = new Mixer({
+        set: loadMotionSet(RAW, RIG_WITH_MOUTH),
+        rig: RIG_WITH_MOUTH,
+        mapVowels: emmaSpeech,
+      });
+      expect(pose(partial, [0, 1, 0, 0, 0], 0.91).ParamMouthOpenY.value).toBe(0.91);
+    });
     it('separates vowels even when the volume envelope saturates', () => {
       const mixer = create();
       const [a, i, u, e, o] = letters.map((l) =>

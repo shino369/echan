@@ -103,21 +103,20 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
     apply(mixer.tick(dt, { cursor, speech: audio ? audio.speech(dt) : null }));
     update(dt);
     const v = player.parameterValues();
+    const speech = mixer.lastSpeech;
     if (
       mouthIndex >= 0 &&
-      mixer.vowelJaw &&
-      mixer.speechWeight &&
-      mixer.lastSpeech?.vowels &&
-      value(v, 'ParamMouthOpenY') >= 0.05 &&
-      !['ParamMouthOpenY', 'ParamA', 'ParamI', 'ParamU', 'ParamE', 'ParamO'].some((id) =>
-        mixer.direct.has(id)
-      )
+      speech?.vowels &&
+      speech.minOpen &&
+      speech.open * mixer.speechWeight >= speech.minOpen &&
+      value(v, 'ParamMouthOpenY') >= speech.minOpen
     ) {
       shapeEmmaMouth(
         player.meshVertices(mouthIndex),
         (value(v, 'ParamAngleZ') * Math.PI) / 180,
-        mixer.lastSpeech.vowels,
-        mixer.speechWeight
+        speech.vowels,
+        mixer.speechWeight,
+        mixer.direct
       );
     }
     bodyBase = body.step(dt, {

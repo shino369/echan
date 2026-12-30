@@ -38,22 +38,27 @@ export function emmaSpeech(speech, dt, previous) {
     weights[id] = Math.abs(next - to) < 1e-7 ? to : next;
     jaw += weights[id] * (target - 0.35);
   }
-  // The open drawing appears at .05, but its corner folds below .066.
+  // A vowel can expose the open drawing even with the jaw shut. Its
+  // corner folds below .066, including during the mixer's speech fade.
   const level = Math.min(1, open / 0.85) * jaw;
-  return { open: level < 0.07 ? 0 : level, vowels: weights };
+  const minOpen = 0.07;
+  return { open: level < minOpen ? 0 : level, vowels: weights, minOpen };
 }
 
 /** Project the evaluated mouth into its unrolled axes. The player rebuilds
  * the vertex buffer on every update, so this runs exactly once after posing.
  * @param {Float32Array} pts @param {number} roll radians
- * @param {Record<string,number>} weights @param {number} fade */
-export function shapeEmmaMouth(pts, roll, weights, fade) {
+ * @param {Record<string,number>} weights @param {number} fade
+ * @param {ReadonlyMap<string, {out:{weight:number}}>} [direct] */
+export function shapeEmmaMouth(pts, roll, weights, fade, direct) {
   let sx = 1,
     sy = 1,
     lift = 0,
     round = 0;
+  // Direct overrides blend out only the speech contribution they cover.
+  const jaw = fade * (1 - (direct?.get('ParamMouthOpenY')?.out.weight ?? 0));
   for (const [id, , x, y, curve, radius] of poses) {
-    const w = (weights[id] ?? 0) * fade;
+    const w = (weights[id] ?? 0) * jaw * (1 - (direct?.get(id)?.out.weight ?? 0));
     sx += (x - 1) * w;
     sy += (y - 1) * w;
     lift += curve * w;
