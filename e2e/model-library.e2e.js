@@ -254,6 +254,24 @@ test('switches model from the tray menu and reloads the avatar', async () => {
       })
     )
     .toBeGreaterThan(80);
+  // A bottom-anchored 2x window on a 1040 px work area, at half test scale.
+  await win.evaluate((w) =>
+    w.webContents.send('bubble:area', { x: 0, y: 240, width: 480, height: 520 })
+  );
+  await expect
+    .poll(
+      () =>
+        ctx.page.evaluate(() => {
+          const { bubble } = /** @type {any} */ (window).__echan;
+          bubble.say('Hello', 5);
+          const el = /** @type {HTMLElement} */ (document.getElementById('bubble'));
+          const rect = el.getBoundingClientRect();
+          const eyes = 240 + 97;
+          return rect.bottom < eyes - 12 || rect.top > eyes + 12;
+        }),
+      { timeout: 2000 }
+    )
+    .toBe(true);
   await expect.poll(() => config().model).toBe('beta');
   await expect.poll(async () => (await health()).modelName).toBe('beta');
   expect((await health()).model).toBe(path.join(home, 'models', 'avatars', 'beta'));

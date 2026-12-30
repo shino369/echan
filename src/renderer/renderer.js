@@ -61,7 +61,7 @@ async function load() {
   host.onBubbleArea((/** @type {Parameters<typeof bubble.setArea>[0]} */ area) => {
     const head = area ? frame?.(area.desktop ?? area) : undefined;
     if (head) host.changed({ head });
-    bubble.setArea(area, head?.x);
+    bubble.setArea(area, head);
   });
   /** @type {ReturnType<typeof createAvatar> | null} */
   let ref = null;
