@@ -794,8 +794,12 @@ async function runFetch(args, deps) {
   // A local file and the legacy replacement flag always address one archive.
   const pins = JSON.parse(readFileSync(file, 'utf8'));
   // A missing or all-null optional pin is a placeholder. Partial releases must still validate.
-  const hasEmma = pins.emma != null && Object.values(pins.emma).some((v) => v != null);
-  const both = !selected && !values.file && !values.force && hasEmma;
+  const emptyEmma =
+    pins.emma == null ||
+    (typeof pins.emma === 'object' &&
+      !Array.isArray(pins.emma) &&
+      Object.values(pins.emma).every((v) => v == null));
+  const both = !selected && !values.file && !values.force && !emptyEmma;
   const names = both ? ['echan', 'emma'] : [selected ?? 'echan'];
   for (const name of names) {
     const emma = name === 'emma';
@@ -805,33 +809,37 @@ async function runFetch(args, deps) {
       : (deps.modelDir ?? modelDir(cliCtx(deps)));
     const label = emma ? 'Emma' : 'E-chan';
     if (!values.file && !values.force && isModelDir(target)) {
-      assertModelSpelling(target);
+      if (emma) assertModelSpelling(target);
       deps.out(`Keeping installed ${label} model in ${target}`);
       continue;
     }
-    // Backups of a runnable library model must live outside the watched avatars folder.
-    const backupDir = emma ? modelsDir(cliCtx(deps)) : path.dirname(target);
-    await fetchOne(deps, model, target, label, values.file, values.force, backupDir);
+    await fetchOne(
+      deps,
+      { model, modelDir: target, library: emma, force: values.force },
+      label,
+      values.file
+    );
   }
   deps.out('The model is for personal use only; see LICENSE.');
   return 0;
 }
 
-/** @param {Deps} deps @param {import('./assets.js').ModelAsset} model @param {string} target @param {string} label @param {string|undefined} local @param {boolean} force @param {string} backupDir */
-async function fetchOne(deps, model, target, label, local, force, backupDir) {
+/** @param {Deps} deps @param {import('./assets.js').InstallTarget} destination @param {string} label @param {string|undefined} local */
+async function fetchOne(deps, destination, label, local) {
+  const { model, modelDir: target } = destination;
   let archive = local && path.resolve(local);
   /** @type {string | null} */
   let temp = null;
   try {
     if (!archive) {
-      checkInstallTarget(target, model, force);
+      checkInstallTarget(destination);
       mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       temp = mkdtempSync(path.join(path.dirname(target), '.download-'));
       archive = path.join(temp, model.name);
       deps.out(`Downloading ${model.name} (${(model.bytes / 1e6).toFixed(1)} MB)`);
       await download(model, archive, deps.fetch);
     }
-    const result = await installModel({ archive, model, modelDir: target, force, backupDir });
+    const result = await installModel({ archive, ...destination });
     deps.out(`Installed ${label} model ${model.version} in ${result.modelDir}`);
     if (result.kept) deps.out(`The previous model is kept in ${result.kept}`);
   } finally {

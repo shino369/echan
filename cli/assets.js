@@ -8,6 +8,7 @@ import {
   createReadStream,
   createWriteStream,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -301,10 +302,12 @@ export async function download(model, file, fetchImpl = fetch) {
   }
 }
 
+/** @typedef {{modelDir:string,model:ModelAsset,library?:boolean,force?:boolean}} InstallTarget */
+
 /** Check before downloading and again before replacing any existing files.
- * @param {string} modelDir @param {ModelAsset} model @param {boolean} force */
-export function checkInstallTarget(modelDir, model, force) {
-  assertModelSpelling(modelDir);
+ * @param {InstallTarget} target */
+export function checkInstallTarget({ modelDir, model, force, library }) {
+  if (library) assertModelSpelling(modelDir);
   if (existsSync(modelDir) && !force) {
     throw new Error(
       `${modelDir} already exists. Run ${fetchCommand(model)} --force to replace it (the old folder is kept)`
@@ -314,19 +317,21 @@ export function checkInstallTarget(modelDir, model, force) {
 
 /**
  * Checks [archive] against the pin and installs its model files into [modelDir]. An existing
- * model is kept as `model.old-<time>` with --force, else refused.
- * @param {{ archive: string, model: ModelAsset, modelDir: string, backupDir?:string, force?: boolean, maxBytes?: number, now?: () => Date }} o
+ * model is backed up with --force, else refused. The returned kept path points
+ * to the old folder or link, outside the set of selectable models.
+ * @param {InstallTarget & {archive:string,maxBytes?:number,now?:()=>Date}} o
  */
 export async function installModel({
   archive,
   model,
   modelDir,
-  backupDir = path.dirname(modelDir),
+  library = false,
   force = false,
   maxBytes = MAX_ASSET_BYTES,
   now = () => new Date(),
 }) {
-  checkInstallTarget(modelDir, model, force);
+  const target = { modelDir, model, force, library };
+  checkInstallTarget(target);
   const info = statSync(archive);
   if (!info.isFile()) {
     throw new Error(`${archive} is not a regular file`);
@@ -356,13 +361,28 @@ export async function installModel({
     /** @type {string | undefined} */
     let kept;
     if (existsSync(modelDir)) {
-      checkInstallTarget(modelDir, model, force);
-      mkdirSync(backupDir, { recursive: true, mode: 0o700 });
-      kept = path.join(
-        backupDir,
-        `${path.basename(modelDir)}.old-${now().toISOString().replace(/[:.]/g, '-')}`
-      );
-      renameSync(modelDir, kept);
+      checkInstallTarget(target);
+      const name = `${path.basename(modelDir)}.old-${now().toISOString().replace(/[:.]/g, '-')}`;
+      // Keep ordinary backups outside avatars. Relative links and separately
+      // mounted libraries need a sibling, hidden from the model picker by its dot.
+      const sibling = path.join(parent, '.' + name);
+      kept = !library
+        ? path.join(parent, name)
+        : lstatSync(modelDir).isSymbolicLink()
+          ? sibling
+          : path.join(path.dirname(parent), name);
+      try {
+        renameSync(modelDir, kept);
+      } catch (error) {
+        if (
+          !library ||
+          kept === sibling ||
+          /** @type {NodeJS.ErrnoException} */ (error).code !== 'EXDEV'
+        )
+          throw error;
+        renameSync(modelDir, sibling);
+        kept = sibling;
+      }
     }
     try {
       renameSync(ready, modelDir);

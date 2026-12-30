@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -21,6 +22,11 @@ import {
 import { main } from '../cli/echan.js';
 import { modelChoices } from '../src/shared/models.js';
 import { captureIo, fresh } from './support.js';
+
+vi.mock(import('node:fs'), async (original) => {
+  const fs = await original();
+  return { ...fs, renameSync: vi.fn(fs.renameSync) };
+});
 
 /** A fake imported model and a repo root with LICENSE and assets.json. */
 function world() {
@@ -110,6 +116,32 @@ describe('pinnedModel', () => {
 });
 
 describe('installModel', () => {
+  it('keeps a runnable backup hidden on a separately mounted model library', async () => {
+    const w = await packed();
+    const home = fresh(),
+      parent = path.join(home, 'models', 'avatars'),
+      target = path.join(parent, 'Emma');
+    mkdirSync(target, { recursive: true });
+    for (const f of REQUIRED_FILES) writeFileSync(path.join(target, f), 'original');
+    vi.mocked(renameSync).mockImplementationOnce(() => {
+      throw Object.assign(new Error('cross-device'), { code: 'EXDEV' });
+    });
+    const result = await installModel({
+      archive: w.file,
+      model: w.pin,
+      modelDir: target,
+      force: true,
+      library: true,
+    });
+    const backup = result.kept ?? '';
+    expect(path.dirname(backup)).toBe(parent);
+    expect(path.basename(backup)).toMatch(/^\.Emma\.old-/);
+    expect(readFileSync(path.join(backup, 'rig.json'), 'utf8')).toBe('original');
+    expect(modelChoices({ ctx: { env: { ECHAN_HOME: home } } }).map((m) => m.name)).toEqual([
+      'Emma',
+    ]);
+  });
+
   it('installs only the known files from a matching archive', async () => {
     const { file, pin } = await packed();
     const target = path.join(fresh(), 'model');
@@ -535,7 +567,55 @@ describe('echan fetch and pack-model', () => {
     );
     expect(await main(['fetch'], t.deps)).toBe(1);
     expect(t.err.at(-1)).toMatch(/invalid pinned model/);
+    for (const emma of [false, true, [], 0, '']) {
+      writeFileSync(w.assets, JSON.stringify({ schema: 1, model: w.pin, emma }));
+      expect(await main(['fetch'], t.deps)).toBe(1);
+    }
     expect(offline).not.toHaveBeenCalled();
+  });
+
+  it('keeps the built-in model selectable regardless of directory case on case-insensitive volumes', async (ctx) => {
+    const w = await packed();
+    const home = path.dirname(w.model);
+    renameSync(w.model, path.join(home, 'Model'));
+    if (!existsSync(w.model)) return ctx.skip();
+    const t = captureIo({ root: w.root, env: { ECHAN_HOME: home } });
+    expect(await main(['fetch'], t.deps)).toBe(0);
+    expect(await main(['fetch', '--file', w.file, '--force'], t.deps)).toBe(0);
+    expect(modelChoices({ ctx: { env: { ECHAN_HOME: home } } }).map((m) => m.name)).toEqual([
+      'echan',
+    ]);
+  });
+
+  it('preserves linked Emma backups without listing them as models', async () => {
+    const w = await packed();
+    const home = path.dirname(w.model);
+    const parent = path.join(home, 'models', 'avatars');
+    mkdirSync(parent, { recursive: true });
+    const source = path.join(home, 'models', 'originals', 'Emma');
+    mkdirSync(source, { recursive: true });
+    for (const f of REQUIRED_FILES) writeFileSync(path.join(source, f), 'original');
+    const windows = process.platform === 'win32';
+    symlinkSync(
+      windows ? source : path.relative(parent, source),
+      path.join(parent, 'Emma'),
+      windows ? 'junction' : 'dir'
+    );
+    writeFileSync(
+      w.assets,
+      JSON.stringify({
+        schema: 1,
+        model: w.pin,
+        emma: { ...w.pin, name: 'emma-model-0.3.9.tar.gz' },
+      })
+    );
+    const env = { ECHAN_HOME: home };
+    const t = captureIo({ root: w.root, env });
+    expect(await main(['fetch', '--model', 'emma', '--file', w.file, '--force'], t.deps)).toBe(0);
+    const backup = readdirSync(parent).find((f) => f.startsWith('.Emma.old-'));
+    expect(backup).toBeDefined();
+    expect(readFileSync(path.join(parent, String(backup), 'rig.json'), 'utf8')).toBe('original');
+    expect(modelChoices({ ctx: { env } }).map((m) => m.name)).toEqual(['echan', 'Emma']);
   });
 
   it('does not skip or replace a different case spelling on a case-insensitive volume', async (ctx) => {
