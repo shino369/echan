@@ -49,8 +49,9 @@ export function emmaSpeech(speech, dt, previous) {
  * the vertex buffer on every update, so this runs exactly once after posing.
  * @param {Float32Array} pts @param {number} roll radians
  * @param {Record<string,number>} weights @param {number} fade
- * @param {ReadonlyMap<string, {out:{weight:number}}>} [direct] */
-export function shapeEmmaMouth(pts, roll, weights, fade, direct) {
+ * @param {ReadonlyMap<string, {out:{weight:number}}>} [direct]
+ * @param {ArrayLike<number>} [indices] */
+export function shapeEmmaMouth(pts, roll, weights, fade, direct, indices) {
   let sx = 1,
     sy = 1,
     lift = 0,
@@ -79,6 +80,7 @@ export function shapeEmmaMouth(pts, roll, weights, fade, direct) {
     b = Math.max(b, y);
   }
   if (!(r > l && b > t)) return;
+  const original = pts.slice();
   const cx = (l + r) / 2,
     cy = (t + b) / 2;
   for (let j = 0; j < pts.length; j += 2) {
@@ -92,6 +94,61 @@ export function shapeEmmaMouth(pts, roll, weights, fade, direct) {
     pts[j] = x * c - y * s;
     pts[j + 1] = x * s + y * c;
   }
+  if (indices) limitFolds(pts, original, indices);
+}
+
+/** Keep the authored pose when safe. At extreme lateral offsets rounding
+ * can pull the rim past an interior vertex. Blend toward the unmodified
+ * pose just enough to preserve triangle winding and a small area margin.
+ * @param {Float32Array} pts @param {Float32Array} base @param {ArrayLike<number>} indices */
+function limitFolds(pts, base, indices) {
+  const area = (/** @type {Float32Array} */ p, i = 0) => {
+    const a = indices[i] * 2,
+      b = indices[i + 1] * 2,
+      c = indices[i + 2] * 2;
+    return (p[b] - p[a]) * (p[c + 1] - p[a + 1]) - (p[c] - p[a]) * (p[b + 1] - p[a + 1]);
+  };
+  const safe = () => {
+    for (let i = 0; i < indices.length; i += 3) {
+      const before = area(base, i);
+      if (area(pts, i) * before <= 0.05 * before * before) return false;
+    }
+    return true;
+  };
+  if (safe()) return;
+  const target = pts.slice();
+  const blend = (amount = 0) => {
+    for (let i = 0; i < pts.length; i++) pts[i] = base[i] + (target[i] - base[i]) * amount;
+  };
+  let lo = 0,
+    hi = 1;
+  for (let i = 0; i < 8; i++) {
+    const mid = (lo + hi) / 2;
+    blend(mid);
+    if (safe()) lo = mid;
+    else hi = mid;
+  }
+  blend(lo);
+}
+
+/** Each outer edge appears once, interior edges twice. The contour
+ * expects the ordered ring 0 -> 1 -> ... -> 25 -> 0.
+ * @param {ArrayLike<number>} indices */
+function hasEmmaRim(indices) {
+  const edges = new Map();
+  for (let i = 0; i < indices.length; i++) {
+    const a = indices[i],
+      b = indices[i % 3 === 2 ? i - 2 : i + 1];
+    if (a === b || a >= 44) return false;
+    const edge = Math.min(a, b) * 44 + Math.max(a, b);
+    edges.set(edge, (edges.get(edge) ?? 0) + 1);
+  }
+  for (let i = 0; i < 26; i++) {
+    const edge = i === 25 ? 25 : i * 44 + i + 1;
+    if (edges.get(edge) !== 1) return false;
+    edges.delete(edge);
+  }
+  return [...edges.values()].every((count) => count === 2);
 }
 
 /** Only the matching three-outfit rig uses this mouth layout.
@@ -108,6 +165,7 @@ export function emmaMouthIndex(player, rig) {
   if (
     mesh?.vertices !== 44 ||
     mesh.indices?.length !== 180 ||
+    !hasEmmaRim(mesh.indices) ||
     typeof player.meshVertices !== 'function'
   )
     return -1;

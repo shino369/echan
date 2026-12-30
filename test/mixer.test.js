@@ -306,6 +306,16 @@ describe('Mixer', () => {
       expect(held.ParamMouthOpenY.value).toBe(0);
       expect(held.ParamI.value).toBe(0);
     });
+    it('fades speech into the actual cue opening without a dip through zero', () => {
+      const set = loadMotionSet(RAW, rig);
+      set.cues.idle.params.ParamMouthOpenY = 0.08;
+      const mixer = new Mixer({ set, rig, mapVowels: emmaSpeech });
+      for (let i = 0; i < 80; i++) pose(mixer, [0, 1, 0, 0, 0]);
+      for (let n = 1; n <= 9; n++) {
+        const jaw = mixer.tick(1 / 60).overrides.ParamMouthOpenY;
+        expect(jaw.value * jaw.weight).toBeCloseTo(0.2465 * (1 - n / 9) + (0.08 * n) / 9, 6);
+      }
+    });
     it('passes full speech through untouched for a rig with only two vowel controls', () => {
       const partial = new Mixer({
         set: loadMotionSet(RAW, RIG_WITH_MOUTH),

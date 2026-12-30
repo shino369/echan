@@ -357,14 +357,16 @@ export class Mixer {
       // A vowel alone can expose the open drawing. Close the whole pose
       // at the rig's safe minimum without losing interpolation history.
       const { open, minOpen = 0, vowels } = this.lastSpeech;
-      const level = open * this.speechWeight;
+      const cue = overrides.ParamMouthOpenY;
+      const below = cue ? cue.value * cue.weight : 0;
+      const level = open * this.speechWeight + below * (1 - this.speechWeight);
       const jaw = this.direct.get('ParamMouthOpenY')?.out;
       const closed = level < minOpen || (jaw && level + (jaw.value - level) * jaw.weight < minOpen);
       const mouth = { ...vowels };
       for (const id of this.mouth) mouth[id] = open;
       for (const [id, value] of Object.entries(mouth)) {
         if (this.rig.parameters.some((p) => p.id === id))
-          lay(id, { value: closed ? 0 : value, weight: this.speechWeight });
+          lay(id, closed ? { value: 0, weight: 1 } : { value, weight: this.speechWeight });
       }
     }
     for (const [id, entry] of this.direct) lay(id, entry.out);

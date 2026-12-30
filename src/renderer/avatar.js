@@ -108,7 +108,8 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
       mouthIndex >= 0 &&
       speech?.vowels &&
       speech.minOpen &&
-      speech.open * mixer.speechWeight >= speech.minOpen &&
+      mixer.speechWeight > 0 &&
+      speech.open >= speech.minOpen &&
       value(v, 'ParamMouthOpenY') >= speech.minOpen
     ) {
       shapeEmmaMouth(
@@ -116,7 +117,8 @@ export function createAvatar({ player, rig, config, host, bubble, audio }) {
         (value(v, 'ParamAngleZ') * Math.PI) / 180,
         speech.vowels,
         mixer.speechWeight,
-        mixer.direct
+        mixer.direct,
+        player.meshes[mouthIndex].indices
       );
     }
     bodyBase = body.step(dt, {

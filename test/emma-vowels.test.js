@@ -8,9 +8,17 @@ const input = (vowel = 'A', open = 1) => ({
   vowels: Object.fromEntries(ids.map((id) => [id, Number(id === 'Param' + vowel)])),
 });
 const rig = { ...RIG, expressions: ['emma_B3_Lily', 'emma_C1_Nightfall', 'emma_D6_Nidone'] };
+// Triangulate a 26-point ring, then subdivide 17 of the triangles.
+const indices = new Uint16Array(
+  Array.from({ length: 26 }, (_, i) => {
+    const j = (i + 1) % 26,
+      k = 27 + i;
+    return i < 17 ? [i, j, k, j, 26, k, 26, i, k] : [i, j, 26];
+  }).flat()
+);
 const player = {
   meshIds: ['ArtMeshMouthOpen'],
-  meshes: [{ vertices: 44, indices: new Uint16Array(180) }],
+  meshes: [{ vertices: 44, indices }],
   meshVertices: () => new Float32Array(88),
 };
 
@@ -21,6 +29,10 @@ describe('Emma r123 vowel poses', () => {
     expect(emmaMouthIndex({}, rig)).toBe(-1);
     expect(emmaMouthIndex({ ...player, meshVertices: undefined }, rig)).toBe(-1);
     expect(emmaMouthIndex({ ...player, meshes: [{ vertices: 44 }] }, rig)).toBe(-1);
+    const reordered = indices.map((i) => (i === 0 ? 27 : i === 27 ? 0 : i));
+    for (const bad of [reordered, new Uint16Array(180)]) {
+      expect(emmaMouthIndex({ ...player, meshes: [{ vertices: 44, indices: bad }] }, rig)).toBe(-1);
+    }
   });
 
   it.each([
@@ -56,6 +68,15 @@ describe('Emma r123 vowel poses', () => {
     expect(emmaSpeech({ open: 0.5 }, 1, null)).toEqual({ open: 0.5 });
     const partial = { open: 0.4, vowels: { ParamA: 0.8 } };
     expect(emmaSpeech(partial, 1, null)).toBe(partial);
+  });
+
+  it('limits rounding when the rim would cross an interior vertex', () => {
+    const points = player.meshVertices();
+    points.set([-1, -1, 1, -1, 1, 1, -1, 1]);
+    points.set([0, -0.9], 52);
+    shapeEmmaMouth(points, 0, input('U').vowels, 1, undefined, [0, 1, 26]);
+    expect(points[1]).toBeLessThan(points[53]);
+    expect(points[1]).toBeGreaterThan(-1);
   });
 
   it('fades just the affected contour when direct overrides blend in', () => {
