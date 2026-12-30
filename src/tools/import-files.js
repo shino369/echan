@@ -13,6 +13,21 @@ import {
 import path from 'node:path';
 import { withFileLock } from '../shared/file-lock.js';
 
+/** Keep the exact library name used for selection on case-insensitive volumes.
+ * @param {string} dir */
+export function assertModelSpelling(dir) {
+  if (!existsSync(dir)) return;
+  const base = path.basename(dir);
+  const names = readdirSync(path.dirname(dir));
+  if (names.includes(base)) return;
+  const match = names.find(
+    (name) => name.normalize().toLowerCase() === base.normalize().toLowerCase()
+  );
+  throw new Error(
+    `model name "${base}" aliases an existing folder\nFix: select ${match ? `"${match}"` : 'its on-disk name'} or move the existing folder before installing "${base}"`
+  );
+}
+
 /**
  * @param {string} outDir
  * @param {[string, string | Buffer][]} files
@@ -21,19 +36,8 @@ import { withFileLock } from '../shared/file-lock.js';
 export function publishModelDir(outDir, files, ops = {}) {
   const resolved = path.resolve(outDir);
   const parent = path.dirname(resolved);
-  const base = path.basename(resolved);
   return withFileLock(path.join(parent, '.echan-import.lock'), async () => {
-    if (ops.activate && existsSync(resolved)) {
-      const names = readdirSync(parent);
-      if (!names.includes(base)) {
-        const match = names.find(
-          (name) => name.normalize().toLowerCase() === base.normalize().toLowerCase()
-        );
-        throw new Error(
-          `model name "${base}" aliases an existing folder\nFix: use ${match ? `"${match}"` : 'its on-disk name'} or choose another name`
-        );
-      }
-    }
+    if (ops.activate) assertModelSpelling(resolved);
     if (ops.force === false && existsSync(path.join(resolved, 'rig.p2lrt'))) {
       throw new Error(`${outDir} already holds a model; pass --force to replace it`);
     }

@@ -19,6 +19,7 @@ import {
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { MODEL_FILES } from '../src/shared/assets.js';
+import { assertModelSpelling } from '../src/tools/import-files.js';
 
 /** Every model file but the optional web_ui.json. */
 export const REQUIRED_FILES = MODEL_FILES.filter((f) => f !== 'web_ui.json');
@@ -180,10 +181,10 @@ export async function packModel({
   }
 }
 
-/** @param {string} assetsFile @param {'model'|'emma'} [key] @returns {ModelAsset} */
-export function pinnedModel(assetsFile, key = 'model') {
+/** @param {string | Assets} source @param {'model'|'emma'} [key] @returns {ModelAsset} */
+export function pinnedModel(source, key = 'model') {
   /** @type {Assets} */
-  const assets = JSON.parse(readFileSync(assetsFile, 'utf8'));
+  const assets = typeof source === 'string' ? JSON.parse(readFileSync(source, 'utf8')) : source;
   const m = assets[key];
   if (!m?.sha256 || !m.name || !m.tag || !m.version || !m.bytes) {
     throw new Error(
@@ -300,24 +301,32 @@ export async function download(model, file, fetchImpl = fetch) {
   }
 }
 
-/**
- * Checks [archive] against the pin and installs its model files into [modelDir]. An existing
- * model is kept as `model.old-<time>` with --force, else refused.
- * @param {{ archive: string, model: ModelAsset, modelDir: string, force?: boolean, maxBytes?: number, now?: () => Date }} o
- */
-export async function installModel({
-  archive,
-  model,
-  modelDir,
-  force = false,
-  maxBytes = MAX_ASSET_BYTES,
-  now = () => new Date(),
-}) {
+/** Check before downloading and again before replacing any existing files.
+ * @param {string} modelDir @param {ModelAsset} model @param {boolean} force */
+export function checkInstallTarget(modelDir, model, force) {
+  assertModelSpelling(modelDir);
   if (existsSync(modelDir) && !force) {
     throw new Error(
       `${modelDir} already exists. Run ${fetchCommand(model)} --force to replace it (the old folder is kept)`
     );
   }
+}
+
+/**
+ * Checks [archive] against the pin and installs its model files into [modelDir]. An existing
+ * model is kept as `model.old-<time>` with --force, else refused.
+ * @param {{ archive: string, model: ModelAsset, modelDir: string, backupDir?:string, force?: boolean, maxBytes?: number, now?: () => Date }} o
+ */
+export async function installModel({
+  archive,
+  model,
+  modelDir,
+  backupDir = path.dirname(modelDir),
+  force = false,
+  maxBytes = MAX_ASSET_BYTES,
+  now = () => new Date(),
+}) {
+  checkInstallTarget(modelDir, model, force);
   const info = statSync(archive);
   if (!info.isFile()) {
     throw new Error(`${archive} is not a regular file`);
@@ -347,7 +356,12 @@ export async function installModel({
     /** @type {string | undefined} */
     let kept;
     if (existsSync(modelDir)) {
-      kept = `${modelDir}.old-${now().toISOString().replace(/[:.]/g, '-')}`;
+      checkInstallTarget(modelDir, model, force);
+      mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+      kept = path.join(
+        backupDir,
+        `${path.basename(modelDir)}.old-${now().toISOString().replace(/[:.]/g, '-')}`
+      );
       renameSync(modelDir, kept);
     }
     try {

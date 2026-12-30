@@ -53,7 +53,8 @@ import { startApp } from '../src/daemon/app.js';
 import { install, uninstall } from '../install/index.js';
 import { dshHome, HARNESSES } from '../install/targets.js';
 import { recordClone, setup } from './setup.js';
-import { download, installModel, packModel, pinnedModel } from './assets.js';
+import { checkInstallTarget, download, installModel, packModel, pinnedModel } from './assets.js';
+import { assertModelSpelling } from '../src/tools/import-files.js';
 import { installSpeech } from './speech.js';
 import { loadConfig, VOICE_LANGUAGES } from '../src/voice/config.js';
 import { importViewer } from '../src/tools/import-viewer.js';
@@ -791,43 +792,46 @@ async function runFetch(args, deps) {
   if (selected !== undefined && selected !== 'emma' && selected !== 'echan')
     throw new UsageError('fetch --model takes echan or emma');
   // A local file and the legacy replacement flag always address one archive.
-  const both =
-    !selected &&
-    !values.file &&
-    !values.force &&
-    Object.hasOwn(JSON.parse(readFileSync(file, 'utf8')), 'emma');
+  const pins = JSON.parse(readFileSync(file, 'utf8'));
+  // A missing or all-null optional pin is a placeholder. Partial releases must still validate.
+  const hasEmma = pins.emma != null && Object.values(pins.emma).some((v) => v != null);
+  const both = !selected && !values.file && !values.force && hasEmma;
   const names = both ? ['echan', 'emma'] : [selected ?? 'echan'];
   for (const name of names) {
     const emma = name === 'emma';
-    const model = pinnedModel(file, emma ? 'emma' : 'model');
+    const model = pinnedModel(pins, emma ? 'emma' : 'model');
     const target = emma
       ? modelDirFor('Emma', cliCtx(deps))
       : (deps.modelDir ?? modelDir(cliCtx(deps)));
     const label = emma ? 'Emma' : 'E-chan';
     if (!values.file && !values.force && isModelDir(target)) {
+      assertModelSpelling(target);
       deps.out(`Keeping installed ${label} model in ${target}`);
       continue;
     }
-    await fetchOne(deps, model, target, label, values.file, values.force);
+    // Backups of a runnable library model must live outside the watched avatars folder.
+    const backupDir = emma ? modelsDir(cliCtx(deps)) : path.dirname(target);
+    await fetchOne(deps, model, target, label, values.file, values.force, backupDir);
   }
   deps.out('The model is for personal use only; see LICENSE.');
   return 0;
 }
 
-/** @param {Deps} deps @param {import('./assets.js').ModelAsset} model @param {string} target @param {string} label @param {string|undefined} local @param {boolean} force */
-async function fetchOne(deps, model, target, label, local, force) {
+/** @param {Deps} deps @param {import('./assets.js').ModelAsset} model @param {string} target @param {string} label @param {string|undefined} local @param {boolean} force @param {string} backupDir */
+async function fetchOne(deps, model, target, label, local, force, backupDir) {
   let archive = local && path.resolve(local);
   /** @type {string | null} */
   let temp = null;
   try {
     if (!archive) {
+      checkInstallTarget(target, model, force);
       mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       temp = mkdtempSync(path.join(path.dirname(target), '.download-'));
       archive = path.join(temp, model.name);
       deps.out(`Downloading ${model.name} (${(model.bytes / 1e6).toFixed(1)} MB)`);
       await download(model, archive, deps.fetch);
     }
-    const result = await installModel({ archive, model, modelDir: target, force });
+    const result = await installModel({ archive, model, modelDir: target, force, backupDir });
     deps.out(`Installed ${label} model ${model.version} in ${result.modelDir}`);
     if (result.kept) deps.out(`The previous model is kept in ${result.kept}`);
   } finally {

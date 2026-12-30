@@ -19,6 +19,7 @@ import {
   tarBinary,
 } from '../cli/assets.js';
 import { main } from '../cli/echan.js';
+import { modelChoices } from '../src/shared/models.js';
 import { captureIo, fresh } from './support.js';
 
 /** A fake imported model and a repo root with LICENSE and assets.json. */
@@ -467,6 +468,13 @@ describe('echan fetch and pack-model', () => {
     expect(downloads).toHaveLength(3);
     expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ model: 'mine' });
     expect(await main(['fetch', '--model', 'emma', '--file', file, '--force'], t.deps)).toBe(0);
+    const ctx = { env: { ECHAN_HOME: home } };
+    expect(modelChoices({ ctx }).map((entry) => entry.name)).toEqual(['echan', 'Emma']);
+    const backup = readdirSync(path.join(home, 'models')).find((f) => f.startsWith('Emma.old-'));
+    expect(backup).toBeDefined();
+    expect(readFileSync(path.join(home, 'models', String(backup), 'rig.json'), 'utf8')).toBe(
+      'content of rig.json'
+    );
     expect(await main(['fetch', '--model', 'unknown'], t.deps)).toBe(2);
     await packModel({
       modelDir: w.model,
@@ -492,17 +500,70 @@ describe('echan fetch and pack-model', () => {
     const dir = path.join(home, 'models', 'avatars', 'Emma');
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, 'local.txt'), 'keep');
+    const fetch = vi.fn(async () => new Response(new Uint8Array(readFileSync(file))));
     const t = captureIo({
       root: w.root,
       env: { ECHAN_HOME: home },
-      fetch: async () => new Response(new Uint8Array(readFileSync(file))),
+      fetch,
     });
     expect(await main(['fetch'], t.deps)).toBe(1);
     expect(t.err.join(' ')).toContain('echan fetch --model emma --force');
+    expect(fetch).not.toHaveBeenCalled();
     expect(await main(['fetch', '--model', 'emma', '--force'], t.deps)).toBe(0);
     expect(existsSync(path.join(dir, 'rig.p2lrt'))).toBe(true);
     expect(readdirSync(home).some((f) => f.startsWith('model.old-'))).toBe(false);
-    expect(readdirSync(path.dirname(dir)).some((f) => f.startsWith('Emma.old-'))).toBe(true);
+    const kept = readdirSync(path.join(home, 'models')).find((f) => f.startsWith('Emma.old-'));
+    expect(readFileSync(path.join(home, 'models', String(kept), 'local.txt'), 'utf8')).toBe('keep');
+  });
+
+  it('skips empty optional Emma pins but rejects a broken release entry', async () => {
+    const w = await packed();
+    const offline = vi.fn(async () => new Response('', { status: 404 }));
+    const t = io(w.root, w.model, { env: { ECHAN_HOME: path.dirname(w.model) }, fetch: offline });
+    for (const emma of [
+      null,
+      { version: null },
+      { version: null, sha256: null, tag: null, name: null, bytes: null },
+    ]) {
+      writeFileSync(w.assets, JSON.stringify({ schema: 1, model: w.pin, emma }));
+      expect(await main(['fetch'], t.deps)).toBe(0);
+      expect(await main(['fetch', '--model', 'emma'], t.deps)).toBe(1);
+    }
+    writeFileSync(
+      w.assets,
+      JSON.stringify({ schema: 1, model: w.pin, emma: { ...w.pin, sha256: 'invalid' } })
+    );
+    expect(await main(['fetch'], t.deps)).toBe(1);
+    expect(t.err.at(-1)).toMatch(/invalid pinned model/);
+    expect(offline).not.toHaveBeenCalled();
+  });
+
+  it('does not skip or replace a different case spelling on a case-insensitive volume', async (ctx) => {
+    const w = await packed();
+    const home = path.dirname(w.model);
+    const parent = path.join(home, 'models', 'avatars');
+    const dir = path.join(parent, 'emma');
+    mkdirSync(dir, { recursive: true });
+    if (!existsSync(path.join(parent, 'Emma'))) return ctx.skip();
+    for (const f of REQUIRED_FILES) writeFileSync(path.join(dir, f), 'original');
+    const settingsFile = path.join(home, 'config.json');
+    writeFileSync(settingsFile, JSON.stringify({ model: 'emma' }));
+    writeFileSync(
+      w.assets,
+      JSON.stringify({
+        schema: 1,
+        model: w.pin,
+        emma: { ...w.pin, name: 'emma-model-0.3.9.tar.gz' },
+      })
+    );
+    const t = captureIo({ root: w.root, env: { ECHAN_HOME: home }, settingsFile });
+    for (const args of [[], ['--model', 'emma', '--file', w.file, '--force']]) {
+      expect(await main(['fetch', ...args], t.deps)).toBe(1);
+      expect(t.err.at(-1)).toMatch(/Fix:.*"emma"/);
+    }
+    expect(readdirSync(parent)).toEqual(['emma']);
+    expect(readFileSync(path.join(dir, 'rig.json'), 'utf8')).toBe('original');
+    expect(JSON.parse(readFileSync(settingsFile, 'utf8')).model).toBe('emma');
   });
 
   it('preserves the E-chan pin when packing the active Emma without --model', async () => {
