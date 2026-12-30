@@ -120,6 +120,7 @@ test('uses a held kana only for the matching samples of the spoken line', async 
     [0, 'ふつう'],
     [RATE, '[優しく]いーーーーっ！'],
     [RATE * 2, 'おはよう'],
+    [RATE * 3, 'いー'],
   ]) {
     await request({
       socketPath: ctx.sock,
@@ -129,7 +130,7 @@ test('uses a held kana only for the matching samples of the spoken line', async 
       json: { generation, offset, text },
     });
   }
-  const { exited } = playPcm(vowelPcm(3, 550, 980), generation);
+  const { exited } = playPcm(vowelPcm(5, 550, 980), generation);
   const sequence = /** @type {string[]} */ ([]);
   let sentLate = false;
   let ended = false;
@@ -155,13 +156,22 @@ test('uses a held kana only for the matching samples of the spoken line', async 
           json: { generation, offset: RATE, text: 'いー' },
         });
         expect(delayed.status).toBe(200);
+        // An unscoped line sent during playback is a valid line boundary.
+        const next = await request({
+          socketPath: ctx.sock,
+          token: ctx.token,
+          method: 'POST',
+          path: '/v1/chunk',
+          json: { offset: RATE * 4, text: 'おはよう' },
+        });
+        expect(next.status).toBe(200);
         sentLate = true;
       }
     }
     await new Promise((r) => setTimeout(r, 40));
   }
   expect(await exited).toEqual({ status: 200 });
-  expect(sequence).toEqual(['O', 'I', 'O']);
+  expect(sequence).toEqual(['O', 'I', 'O', 'I', 'O']);
   expect(sentLate).toBe(true);
 });
 

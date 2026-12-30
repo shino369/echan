@@ -132,12 +132,12 @@ export function createAudio({ muted, onChunk, onEnd }) {
     if (gain) gain.gain.value = muted() ? 0 : 1;
     const heard = ctx.currentTime - (ctx.outputLatency || 0);
     for (const chunk of chunks.due(stream.generation, stream.clock.position(heard))) {
-      if (stream.generation && stream.generation === chunk.generation) {
-        // Line requests can arrive out of order, even across frames.
-        if (chunk.offset < stream.lineOffset) continue;
-        stream.lineOffset = chunk.offset;
-        stream.lip.setLine(chunk.text);
-      }
+      // Any accepted line ends the previous hint, even an unscoped
+      // dialogue event. Only a matching stream can supply a new one.
+      if (chunk.offset < stream.lineOffset) continue;
+      stream.lineOffset = chunk.offset;
+      const timed = stream.generation && stream.generation === chunk.generation;
+      stream.lip.setLine(timed ? chunk.text : '');
       onChunk(chunk);
     }
     const at = stream.clock.sampleAt(heard);
