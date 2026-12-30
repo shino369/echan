@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test } from 'vitest';
 import {
   BASE,
+  avatarArea,
   clampScale,
   gazeFromCursor,
   placeBubble,
@@ -89,6 +90,28 @@ describe('resizeAnchored', () => {
 });
 
 describe('visibleArea', () => {
+  test('keeps the same framing across a monitor seam', () => {
+    const displays = [
+      { x: 0, y: 0, width: 1920, height: 1040 },
+      { x: 1920, y: 0, width: 1920, height: 1040 },
+    ];
+    for (const x of [1679, 1681]) {
+      expect(avatarArea({ x, y: 100, width: 480, height: 760 }, displays)).toEqual({
+        x: 0,
+        y: 0,
+        width: 480,
+        height: 760,
+      });
+    }
+  });
+  test('spans stacked displays but never includes gaps or uncovered corners', () => {
+    const bounds = { x: 0, y: 0, width: 500, height: 800 };
+    const top = { x: 0, y: 0, width: 500, height: 400 };
+    const bottom = { x: 50, y: 400, width: 450, height: 400 };
+    expect(avatarArea(bounds, [bottom, top])).toEqual({ x: 50, y: 0, width: 450, height: 800 });
+    expect(avatarArea(bounds, [top, { ...bottom, y: 410 }])).toEqual(top);
+    expect(avatarArea(bounds, [top])).toEqual(top);
+  });
   const workArea = { x: 0, y: 0, width: 2560, height: 1392 };
 
   it('is the whole window when it is fully on screen', () => {
@@ -177,6 +200,11 @@ describe('placeBubble', () => {
 
 describe('gazeFromCursor', () => {
   const bounds = { x: 1000, y: 200, width: 480, height: 760 };
+
+  it('uses the loaded model’s horizontal gaze origin', () => {
+    const head = { x: bounds.x + bounds.width * 0.46, y: bounds.y + bounds.height * 0.31 };
+    expect(gazeFromCursor(head, bounds, primary, { x: 0.46, y: 0.31 })).toEqual([0, 0]);
+  });
 
   it('is zero with the cursor on her face and points toward it elsewhere', () => {
     const head = { x: bounds.x + bounds.width * 0.625, y: bounds.y + bounds.height * 0.31 };

@@ -18,6 +18,12 @@ body {
   height: 84.21vh;
 }
 
+/* Use the transparent side margin for wide rigs, up to the bottom of the bubble. */
+#stage.expanded {
+  width: 100vw;
+  height: 86.5vh;
+}
+
 /* Yusei Magic (SIL OFL 1.1, fonts/OFL.txt): a hand-lettered marker font for her lines. */
 @font-face {
   font-family: 'Yusei Magic';

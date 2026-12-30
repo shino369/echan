@@ -21,6 +21,7 @@ const BELOW_TOP = 0.42;
 
 /** @param {HTMLElement} el */
 export function createBubble(el) {
+  let tailX = TAIL_X;
   let enabled = true;
   let spoken = false;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -56,7 +57,7 @@ export function createBubble(el) {
       width: rect.width,
       area: onScreen(),
       viewportWidth: width,
-      tailX: width * TAIL_X,
+      tailX: width * tailX,
       preferredTail: rect.width - borderRight - width * GAP - halfTail,
       minTail,
       maxTail,
@@ -169,8 +170,9 @@ export function createBubble(el) {
       enabled = on;
       if (!on) hide();
     },
-    /** @param {(Area & { language?: import('../voice/config.js').VoiceLanguage }) | null} area */
-    setArea(area) {
+    /** @param {(Area & { desktop?: Area, language?: import('../voice/config.js').VoiceLanguage }) | null} area */
+    setArea(area, headX = TAIL_X) {
+      tailX = headX;
       visible = area;
       const lang = area?.language === 'zh' ? 'zh-TW' : area?.language;
       if (lang && lang !== el.lang) {

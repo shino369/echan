@@ -22,6 +22,7 @@ import {
 } from 'electron';
 import { resolveAsset } from '../shared/assets.js';
 import {
+  avatarArea,
   clampScale,
   gazeFromCursor,
   placeWindow,
@@ -255,10 +256,14 @@ function sendBubbleArea() {
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
   const bounds = win.getBounds();
   const area = visibleArea(bounds, screen.getDisplayMatching(bounds).workArea);
-  const key = `${area.x},${area.y},${area.width},${area.height},${bubbleLanguage}`;
+  const desktop = avatarArea(
+    bounds,
+    screen.getAllDisplays().map((d) => d.workArea)
+  );
+  const key = JSON.stringify([area, desktop, bubbleLanguage]);
   if (key === sentBubbleArea) return;
   sentBubbleArea = key;
-  win.webContents.send('bubble:area', { ...area, language: bubbleLanguage });
+  win.webContents.send('bubble:area', { ...area, desktop, language: bubbleLanguage });
 }
 
 ipcMain.on('avatar:reply', (event, msg) => {
@@ -269,11 +274,14 @@ ipcMain.on('avatar:reply', (event, msg) => {
   clearTimeout(entry.timer);
   entry.resolve(msg.result);
 });
+/** @type {import('../shared/geometry.js').Point|undefined} */
+let avatarHead;
 ipcMain.on('avatar:ready', (event, info) => {
   if (!fromAvatar(event)) return;
   const result = readiness.report(info);
   if (!result) return;
   if (result.ok) {
+    avatarHead = undefined;
     sentBubbleArea = '';
     sendBubbleArea();
   }
@@ -307,6 +315,12 @@ const MAX_OPTION_ITEMS = 64;
 
 ipcMain.on('avatar:changed', (event, info) => {
   if (!fromAvatar(event) || !isRecord(info)) return;
+  // A work-area change can move the model without changing any saved state.
+  if (isRecord(info.head)) {
+    const { x, y } = info.head;
+    if ([x, y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) avatarHead = { x, y };
+    return;
+  }
   const next = { ...avatar };
   if (isRecord(info.state)) {
     /** @type {[string, string][]} */
@@ -1274,7 +1288,12 @@ async function start() {
   setInterval(() => {
     if (!win || !win.isVisible()) return;
     const p = screen.getCursorScreenPoint();
-    const gaze = gazeFromCursor(p, win.getBounds(), screen.getDisplayNearestPoint(p).bounds);
+    const gaze = gazeFromCursor(
+      p,
+      win.getBounds(),
+      screen.getDisplayNearestPoint(p).bounds,
+      avatarHead
+    );
     if (gaze[0] !== lastGaze[0] || gaze[1] !== lastGaze[1]) {
       lastGaze = gaze;
       win.webContents.send('cursor', gaze);

@@ -95,6 +95,43 @@ export function visibleArea(bounds, workArea) {
 }
 
 /**
+ * Largest visible rectangle across all displays. The bubble stays on one screen,
+ * but a transparent stage can span a seam. Scan only work-area edges, not pixels.
+ * @param {Rect} bounds @param {Rect[]} workAreas
+ * @returns {Rect}
+ */
+export function avatarArea(bounds, workAreas) {
+  const parts = workAreas
+    .map((area) => visibleArea(bounds, area))
+    .filter((r) => r.width && r.height);
+  if (parts.length === 1) return parts[0];
+  const xs = [...new Set(parts.flatMap((r) => [r.x, r.x + r.width]))].sort((a, b) => a - b);
+  const ys = [...new Set(parts.flatMap((r) => [r.y, r.y + r.height]))].sort((a, b) => a - b);
+  let best = { x: 0, y: 0, width: 0, height: 0 };
+  // For each horizontal band, extend downward while tracking columns
+  // that are covered in every row, including across vertically stacked displays.
+  for (let top = 0; top < ys.length - 1; top++) {
+    const covered = xs.map(() => true);
+    for (let row = top; row < ys.length - 1; row++) {
+      const y = ys[row],
+        height = ys[row + 1] - ys[top];
+      let left = xs[0];
+      for (let i = 0; i < xs.length - 1; i++) {
+        const x = xs[i];
+        covered[i] &&= parts.some(
+          (r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
+        );
+        if (!covered[i]) left = xs[i + 1];
+        const width = xs[i + 1] - left;
+        if (width * height > best.width * best.height)
+          best = { x: left, y: ys[top], width, height };
+      }
+    }
+  }
+  return best;
+}
+
+/**
  * Where to put the dialogue box so it stays inside the visible part [area] of the window:
  * normally it grows left from the tail at [tailX], but slides right (or left) when that would
  * cross a screen edge. The tail is kept [minTail]..[maxTail] px from the box's left edge.
@@ -129,10 +166,11 @@ export function placeBubble({
  * @param {Point} cursor
  * @param {Rect} bounds the window
  * @param {Rect} display
+ * @param {Point} [origin] face position in window fractions
  * @returns {[number, number]}
  */
-export function gazeFromCursor(cursor, bounds, display) {
-  const head = { x: bounds.x + bounds.width * HEAD.x, y: bounds.y + bounds.height * HEAD.y };
+export function gazeFromCursor(cursor, bounds, display, origin = HEAD) {
+  const head = { x: bounds.x + bounds.width * origin.x, y: bounds.y + bounds.height * origin.y };
   const clamp = (/** @type {number} */ v) =>
     Math.round(Math.min(1, Math.max(-1, v)) * 1000) / 1000 || 0;
   return [

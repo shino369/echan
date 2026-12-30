@@ -187,7 +187,20 @@ test.beforeAll(async () => {
   sources = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-lib-src-')));
   mkdirSync(path.join(home, 'models'), { recursive: true });
   addModel('alpha');
-  addModel('beta');
+  // Give the second test rig extra horizontal canvas without distributing another model.
+  const beta = path.join(addModel('beta'), 'p2l.js');
+  writeFileSync(
+    beta,
+    readFileSync(beta, 'utf8') +
+      `
+    const create = P2LPlayer.create.bind(P2LPlayer);
+    P2LPlayer.create = async (...args) => {
+      const player = await create(...args);
+      player.width *= 1.5;
+      return player;
+    };
+  `
+  );
   writeFileSync(path.join(home, 'config.json'), JSON.stringify({ model: 'alpha' }));
   ctx = await launch({ ...menuVoiceEnv(home), ECHAN_MODEL: '' });
   ctx.app.process().stderr?.on('data', (chunk) => {
@@ -216,6 +229,31 @@ test('starts on config.json model and lists installed models in the tray', async
 test('switches model from the tray menu and reloads the avatar', async () => {
   await clickModel('beta');
   await loadedModel('beta');
+  const framing = await ctx.page.evaluate(() => {
+    const { player } = /** @type {any} */ (window).__echan;
+    player.draw();
+    const { rect, scale } = player.layout();
+    return { width: rect.width / innerWidth, height: (player.height * scale) / rect.height };
+  });
+  expect(framing.width).toBeCloseTo(1);
+  expect(framing.height).toBeGreaterThan(0.9);
+  // A saved E-chan position can put its old transparent left margin off screen.
+  const win = await ctx.app.browserWindow(ctx.page);
+  await win.evaluate((w) =>
+    w.webContents.send('bubble:area', { x: 80, y: 0, width: 400, height: 760 })
+  );
+  await expect
+    .poll(() =>
+      ctx.page.evaluate(async () => {
+        const { player } = /** @type {any} */ (window).__echan;
+        const src = '../shared/framing.js';
+        const { artBounds } = await import(src);
+        player.draw();
+        const { left, scale } = player.layout();
+        return left + artBounds(player).left * scale;
+      })
+    )
+    .toBeGreaterThan(80);
   await expect.poll(() => config().model).toBe('beta');
   await expect.poll(async () => (await health()).modelName).toBe('beta');
   expect((await health()).model).toBe(path.join(home, 'models', 'avatars', 'beta'));
@@ -237,6 +275,9 @@ test('switches, lists, and refuses models from the CLI', async () => {
   expect(switched.code).toBe(0);
   expect(switched.out).toContain('model: alpha');
   await loadedModel('alpha');
+  expect(
+    await ctx.page.locator('#stage').evaluate((el) => el.clientWidth / innerWidth)
+  ).toBeCloseTo(0.75);
   await expect.poll(() => config().model).toBe('alpha');
   await expect.poll(async () => (await health()).modelName).toBe('alpha');
   await expect.poll(modelItems).toEqual([
