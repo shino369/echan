@@ -288,6 +288,61 @@ test('switches model from the tray menu and reloads the avatar', async () => {
   expect(shot.status).toBe(200);
 });
 
+test('resynchronizes gaze and the visible bubble when layout catches up with the area event', async () => {
+  if (config().model !== 'beta') {
+    await clickModel('beta');
+    await loadedModel('beta');
+    await expect.poll(() => config().model).toBe('beta');
+  }
+  // Simulate the stale stage height seen when Electron reports the new bounds
+  // before Chromium commits the final resize. No second IPC will arrive.
+  const win = await ctx.app.browserWindow(ctx.page);
+  await ctx.app.evaluate(({ ipcMain }) => {
+    const state = /** @type {any} */ (globalThis);
+    state.heads = [];
+    const onChange = (/** @type {unknown} */ _event, /** @type {any} */ msg) => {
+      if (msg?.head) state.heads.push(msg.head.y);
+    };
+    ipcMain.on('avatar:changed', onChange);
+    state.stopHeadProbe = () => ipcMain.off('avatar:changed', onChange);
+  });
+  try {
+    const heights = () =>
+      ctx.app.evaluate(() => /** @type {number[]} */ (/** @type {any} */ (globalThis).heads));
+    await ctx.page.evaluate(() => {
+      const stage = /** @type {HTMLElement} */ (document.getElementById('stage'));
+      stage.style.height = '240px';
+      /** @type {any} */ (window).__echan.bubble.say('Hello', 12);
+    });
+    await win.evaluate((w) =>
+      w.webContents.send('bubble:area', { x: 0, y: 240, width: 480, height: 520 })
+    );
+    await expect.poll(async () => (await heights()).at(-1)).toBeGreaterThan(0.65);
+    const bubble = ctx.page.locator('#bubble');
+    const top = () => bubble.evaluate((el) => el.getBoundingClientRect().top);
+    const before = await top();
+    await ctx.page.evaluate(() => {
+      const stage = /** @type {HTMLElement} */ (document.getElementById('stage'));
+      stage.style.height = '';
+      window.dispatchEvent(new Event('resize'));
+      window.dispatchEvent(new Event('resize'));
+    });
+    await expect.poll(async () => (await heights()).at(-1), { timeout: 2000 }).toBeLessThan(0.52);
+    expect(await heights()).toHaveLength(2);
+    // Correctly projected eyes leave too little space above. The bubble flips below them.
+    expect(before).toBeLessThan(330);
+    expect(await top()).toBeGreaterThan(365);
+    await expect(bubble).toHaveClass(/below/);
+  } finally {
+    await ctx.app.evaluate(() => {
+      const state = /** @type {any} */ (globalThis);
+      state.stopHeadProbe();
+      delete state.stopHeadProbe;
+      delete state.heads;
+    });
+  }
+});
+
 test('switches, lists, and refuses models from the CLI', async () => {
   const switched = await cli(['model', 'alpha']);
   expect(switched.code).toBe(0);

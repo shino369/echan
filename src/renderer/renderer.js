@@ -58,10 +58,25 @@ async function load() {
   const player = await P2LPlayer.create(canvas, '../model/p2l_runtime.wasm', '../model/rig.p2lrt');
   const frame = frameStage(player);
   const bubble = createBubble(/** @type {HTMLElement} */ (document.getElementById('bubble')));
-  host.onBubbleArea((/** @type {Parameters<typeof bubble.setArea>[0]} */ area) => {
+  // Electron can send the final work area before Chromium lays out the resized stage.
+  // Reproject the same area after layout even if main sends no more IPC.
+  /** @type {Parameters<typeof bubble.setArea>[0]} */
+  let area = null;
+  /** @type {import('../shared/geometry.js').Point | undefined} */
+  let lastHead;
+  function syncArea() {
     const head = area ? frame?.(area.desktop ?? area) : undefined;
-    if (head) host.changed({ head });
+    if (head && (!lastHead || head.x !== lastHead.x || head.y !== lastHead.y))
+      host.changed({ head });
+    lastHead = head;
     bubble.setArea(area, head);
+  }
+  host.onBubbleArea((/** @type {typeof area} */ next) => {
+    area = next;
+    syncArea();
+  });
+  window.addEventListener('resize', () => {
+    if (area) syncArea();
   });
   /** @type {ReturnType<typeof createAvatar> | null} */
   let ref = null;
