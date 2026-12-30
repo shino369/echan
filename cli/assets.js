@@ -209,6 +209,13 @@ export function pinnedModel(assetsFile, key = 'model') {
   return /** @type {ModelAsset} */ (m);
 }
 
+/** Recovery flags target one model even when the initial command fetched both.
+ * @param {ModelAsset} model
+ */
+function fetchCommand(model) {
+  return model.name.startsWith('emma-model-') ? 'echan fetch --model emma' : 'echan fetch';
+}
+
 /**
  * Downloads the pinned asset into [file], following HTTPS-only redirects, streaming up to its
  * pinned size.
@@ -235,10 +242,9 @@ export async function download(model, file, fetchImpl = fetch) {
   }
   if (!res || !res.ok || !res.body) {
     const status = res?.status ?? 0;
-    const selector = model.name.startsWith('emma-model-') ? ' --model emma' : '';
     const recovery =
       status === 404
-        ? `\nFor a private release, run gh release download ${model.tag} -R ${REPO} -p ${model.name}, then echan fetch${selector} --file ${model.name}`
+        ? `\nFor a private release, run gh release download ${model.tag} -R ${REPO} -p ${model.name}, then ${fetchCommand(model)} --file ${model.name}`
         : '';
     throw new Error(`download failed (HTTP ${status}) from ${url}${recovery}`);
   }
@@ -309,7 +315,7 @@ export async function installModel({
 }) {
   if (existsSync(modelDir) && !force) {
     throw new Error(
-      `${modelDir} already has a model; pass --force to replace it (the old one is kept)`
+      `${modelDir} already exists. Run ${fetchCommand(model)} --force to replace it (the old folder is kept)`
     );
   }
   const info = statSync(archive);

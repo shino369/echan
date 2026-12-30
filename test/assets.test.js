@@ -478,6 +478,33 @@ describe('echan fetch and pack-model', () => {
     expect(pinnedModel(w.assets, 'emma')).toEqual(model);
   });
 
+  it('suggests and applies an Emma-only repair for an incomplete Emma folder', async () => {
+    const w = await packed();
+    const { file } = await packModel({
+      modelDir: w.model,
+      licenseFile: path.join(w.root, 'LICENSE'),
+      outDir: w.root,
+      version: '0.3.9',
+      assetsFile: w.assets,
+      emma: true,
+    });
+    const home = path.dirname(w.model);
+    const dir = path.join(home, 'models', 'avatars', 'Emma');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, 'local.txt'), 'keep');
+    const t = captureIo({
+      root: w.root,
+      env: { ECHAN_HOME: home },
+      fetch: async () => new Response(new Uint8Array(readFileSync(file))),
+    });
+    expect(await main(['fetch'], t.deps)).toBe(1);
+    expect(t.err.join(' ')).toContain('echan fetch --model emma --force');
+    expect(await main(['fetch', '--model', 'emma', '--force'], t.deps)).toBe(0);
+    expect(existsSync(path.join(dir, 'rig.p2lrt'))).toBe(true);
+    expect(readdirSync(home).some((f) => f.startsWith('model.old-'))).toBe(false);
+    expect(readdirSync(path.dirname(dir)).some((f) => f.startsWith('Emma.old-'))).toBe(true);
+  });
+
   it('preserves the E-chan pin when packing the active Emma without --model', async () => {
     const w = await packed();
     const home = fresh(),
