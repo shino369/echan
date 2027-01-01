@@ -7,6 +7,7 @@ import {
   loadCompanionPolicy,
   saveCompanionPolicy,
   transitionCompanionRoute,
+  updateOfflinePolicy,
 } from '../../src/daemon/companion-store.js';
 import { normalizeCompanionPolicy } from '../../src/daemon/companion.js';
 import { fresh } from '../support.js';
@@ -55,6 +56,25 @@ describe('companion-store (1e)', () => {
 
     const connected = loadCompanionPolicy(file, { phoneConnected: true });
     expect(connected.policy.route).toBe('phone');
+  });
+
+  test('a dangling policy link is held and survives offline edits and route changes', () => {
+    const dir = fresh('comp-link-');
+    const file = path.join(dir, 'companion.json');
+    // Windows junctions exercise the same missing target without symlink privileges.
+    fs.symlinkSync(
+      path.join(dir, 'missing'),
+      file,
+      process.platform === 'win32' ? 'junction' : 'file'
+    );
+    expect(loadCompanionPolicy(file)).toMatchObject({
+      ok: false,
+      present: true,
+      policy: { route: 'hold' },
+    });
+    expect(updateOfflinePolicy(file, () => ({ captions: false }))).toBeNull();
+    expect(transitionCompanionRoute(file, 'pc').ok).toBe(false);
+    expect(fs.lstatSync(file).isSymbolicLink()).toBe(true);
   });
 
   test('fails closed to Hold when companion.json is corrupt or unreadable (never falls back to PC)', () => {

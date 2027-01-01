@@ -1,6 +1,6 @@
 // Atomic persistence and fail-closed startup recovery for `<dataDir>/companion.json`.
 // Users who have never enabled Companion have no companion.json file and zero startup impact.
-import { existsSync, readFileSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 import { withConfigLock } from '../shared/config.js';
 import { saveJson } from '../shared/store.js';
 import {
@@ -27,6 +27,12 @@ function failClosedHold() {
   };
 }
 
+/** Check the entry itself, including a broken link. Only a missing entry is unused.
+ * @param {string} file */
+function hasPolicyEntry(file) {
+  return Boolean(lstatSync(file, { throwIfNoEntry: false }));
+}
+
 /**
  * Loads `<dataDir>/companion.json`.
  * - Missing file: returns disabled default (`present: false`), leaving disk untouched.
@@ -36,25 +42,25 @@ function failClosedHold() {
  * @param {string} file
  * @param {{
  *   phoneConnected?: boolean,
- *   exists?: typeof existsSync,
+ *   exists?: typeof hasPolicyEntry,
  *   readFile?: typeof readFileSync,
  * }} [options]
  * @returns {LoadResult}
  */
 export function loadCompanionPolicy(
   file,
-  { phoneConnected = false, exists = existsSync, readFile = readFileSync } = {}
+  { phoneConnected = false, exists = hasPolicyEntry, readFile = readFileSync } = {}
 ) {
-  if (!exists(file)) {
-    return {
-      ok: true,
-      present: false,
-      policy: { ...DEFAULT_COMPANION_POLICY, sharedSessions: [] },
-    };
-  }
   /** @type {unknown} */
   let parsed;
   try {
+    if (!exists(file)) {
+      return {
+        ok: true,
+        present: false,
+        policy: { ...DEFAULT_COMPANION_POLICY, sharedSessions: [] },
+      };
+    }
     parsed = JSON.parse(readFile(file, 'utf8'));
   } catch (error) {
     return {
@@ -171,7 +177,7 @@ export function updateOfflinePolicy(file, patch) {
  *   phoneConnected?: boolean,
  *   force?: boolean,
  *   lockOptions?: import('../shared/config.js').LockOptions,
- *   exists?: typeof existsSync,
+ *   exists?: typeof hasPolicyEntry,
  *   readFile?: typeof readFileSync,
  *   write?: typeof saveJson,
  * }} [options]
@@ -184,7 +190,7 @@ export function transitionCompanionRoute(
     phoneConnected = false,
     force = false,
     lockOptions,
-    exists = existsSync,
+    exists = hasPolicyEntry,
     readFile = readFileSync,
     write = saveJson,
   } = {}
