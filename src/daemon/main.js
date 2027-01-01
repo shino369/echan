@@ -171,7 +171,7 @@ async function main() {
           desiredRoute: /** @type {const} */ ('phone'),
         };
   const companion = createCompanionIpcClient({
-    socketPath: companionSocketPath({ env: { ...process.env, ECHAN_HOME: dir }, token }),
+    socketPath: companionSocketPath({ token }),
     token,
     initialPolicy,
     policyFile: compFile,

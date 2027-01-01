@@ -147,7 +147,15 @@ describe('echan companion CLI (2e)', () => {
     const io = captureIo();
     const request = vi.fn().mockRejectedValue(new Error('timed out'));
     const deps = { ...io.deps, env, request };
-    expect(await runCompanion(['share'], deps)).toBe(1);
+    for (const args of [
+      ['share'],
+      ['route', 'hold'],
+      ['route', 'pc'],
+      ['select', 'all'],
+      ['captions', 'off'],
+    ]) {
+      expect(await runCompanion(args, deps)).toBe(1);
+    }
     expect(io.out.join(' ')).not.toContain('offline');
     expect(io.err.join(' ')).toContain('confirm');
   });

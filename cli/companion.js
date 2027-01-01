@@ -263,8 +263,12 @@ export async function runCompanion(args, deps) {
       }
       deps.err(`Route change failed: ${res.json?.error ?? res.status}`);
       return 1;
-    } catch {
-      // Offline fallback: always allow explicit PC recovery or Hold without bridge/Electron.
+    } catch (error) {
+      if (!(error instanceof NotRunningError)) {
+        deps.err('Could not confirm the route. Check companion status before retrying.');
+        return 1;
+      }
+      // Allow explicit PC recovery or Hold only when the bridge is absent.
       if (nextRoute === 'pc' || nextRoute === 'hold') {
         const res = transitionCompanionRoute(policyFile, nextRoute, {
           phoneConnected: false,
@@ -345,7 +349,11 @@ export async function runCompanion(args, deps) {
         deps.out(`Selection updated: ${target}`);
         return 0;
       }
-    } catch {
+    } catch (error) {
+      if (!(error instanceof NotRunningError)) {
+        deps.err('Could not confirm selection. Check companion status before retrying.');
+        return 1;
+      }
       const cur = loadCompanionPolicy(policyFile).policy;
       saveCompanionPolicy(
         policyFile,
@@ -371,7 +379,11 @@ export async function runCompanion(args, deps) {
         deps.out(`Captions ${mode}.`);
         return 0;
       }
-    } catch {
+    } catch (error) {
+      if (!(error instanceof NotRunningError)) {
+        deps.err('Could not confirm captions. Check companion status before retrying.');
+        return 1;
+      }
       const cur = loadCompanionPolicy(policyFile).policy;
       saveCompanionPolicy(
         policyFile,
