@@ -102,7 +102,15 @@ for (const hasNod of [false, true]) {
     });
     await page.goto(root + '/assets/index.html');
     await expect(page.locator('html')).toHaveAttribute('data-status', 'ready');
-    const pcm = Buffer.alloc(2048);
+    // Exercise both modern WebView and the compatibility decoder with a full PCM window.
+    await page.evaluate((legacy) => {
+      if (legacy) Object.defineProperty(Uint8Array, 'fromBase64', { value: undefined });
+      else if ('fromBase64' in Uint8Array)
+        window.atob = () => {
+          throw new Error('Expected native PCM decoding');
+        };
+    }, hasNod);
+    const pcm = Buffer.alloc(4096);
     for (let i = 0; i < pcm.length / 2; i++) {
       pcm.writeInt16LE(Math.round(10000 * Math.sin((2 * Math.PI * i) / 100)), 2 * i);
     }

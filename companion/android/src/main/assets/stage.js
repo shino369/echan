@@ -42,13 +42,22 @@ function setMotion(next) {
   if (next && Object.hasOwn(avatar.mixer.set.cues, next)) avatar.run({ cue: next });
 }
 
+// A full 4 KiB window can arrive on every speech frame. Older WebViews only have atob.
+function decodePcm(pcm) {
+  if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(pcm);
+  const binary = atob(pcm);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 window.echanFrame = (pcm, rate, name, action = null) => {
   if (!avatar) return;
   setMotion(pcm || name ? null : action);
   const now = performance.now();
   if (pcm) {
     if (!lip || lip.rate !== rate) lip = new LipSync(rate);
-    const bytes = Uint8Array.from(atob(pcm), (c) => c.charCodeAt(0));
+    const bytes = decodePcm(pcm);
     speech = lip.analyze(pcm16ToFloat(bytes).samples, Math.min(0.1, (now - lastAudio) / 1000));
     lastAudio = now;
   } else {
