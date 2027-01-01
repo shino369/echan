@@ -191,6 +191,7 @@ export function createReplies({
         sessionId: g.access.sessionId,
         grantId: g.access.grantId,
         mode: view.mode,
+        validForMs: Math.max(0, g.ticket.expiresAt - now()),
         requestId,
       };
     } finally {
@@ -211,13 +212,7 @@ export function createReplies({
     if (receipts.has(requestId)) return status(peer.deviceId, requestId);
     const g = match(peer, request);
     const ticket = g?.ticket;
-    if (
-      !g ||
-      !ticket ||
-      ticket.requestId !== requestId ||
-      ticket.view.mode !== mode ||
-      now() >= ticket.expiresAt
-    )
+    if (!g || !ticket || ticket.requestId !== requestId || ticket.view.mode !== mode)
       return 'rejected';
     g.ticket = null;
     g.busy = true;
@@ -226,6 +221,10 @@ export function createReplies({
     receipts.set(requestId, receipt);
     if (receipts.size > 64) receipts.delete([...receipts.keys()][0]);
     try {
+      if (now() >= ticket.expiresAt) {
+        receipt.outcome = 'rejected';
+        return receipt.outcome;
+      }
       const canSend = () => now() < ticket.expiresAt && matchesTurn(g, ticket.view.turnId);
       const allowed = async (pending = false) => {
         if (g !== grant) return false;
@@ -239,9 +238,7 @@ export function createReplies({
         // still has to be valid for the duration of the queue wait.
         return pending || canSend();
       };
-      receipt.outcome = g.queued
-        ? await g.session.send(ticket.view, text, allowed, canSend)
-        : await g.session.send(ticket.view, text, allowed);
+      receipt.outcome = await g.session.send(ticket.view, text, allowed, canSend);
     } catch {
       receipt.outcome = 'unknown';
     } finally {

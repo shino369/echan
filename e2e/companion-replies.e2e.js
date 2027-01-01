@@ -134,6 +134,7 @@ test('Companion binds each confirmed reply to its original target across notific
     const send = page.locator('#reply-send');
     const note = page.locator('#reply-note');
     expect(await command(['share', key, 'agy:other'])).toBe(0);
+    expect(await command(['select', 'all'])).toBe(0);
     await post('state', first);
     await caption();
     await expect(page.locator('#caption')).toHaveText('確認が終わったよ。');
@@ -148,6 +149,11 @@ test('Companion binds each confirmed reply to its original target across notific
     await input.fill('続けて');
     await page.clock.fastForward(16000);
     await expect(page.locator('#reply-refresh')).toBeVisible();
+    await expect(input).toHaveValue('続けて');
+    await page.locator('#reply-refresh').click();
+    await expect(send).toBeEnabled();
+    await page.clock.fastForward(91000);
+    await expect(send).toBeDisabled();
     await expect(input).toHaveValue('続けて');
     await page.locator('#reply-refresh').click();
     await expect(send).toBeEnabled();

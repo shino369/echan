@@ -117,6 +117,25 @@ describe('Codex reply adapter', () => {
     expect(await target.send(view, 'a', () => true)).toBe('rejected');
     expect(call.mock.calls.every(([m]) => m.startsWith('thread/'))).toBe(true);
   });
+  test('checks the latest turn after verifying the daemon and checks consent after inspection', async () => {
+    const { target, call } = fixture();
+    const allowed = async () => {
+      call
+        .mockResolvedValueOnce({ thread: meta })
+        .mockResolvedValueOnce({ data: [{ id: 'later', status: 'completed' }] });
+      return true;
+    };
+    expect(await target.send(view, 'reply', allowed)).toBe('rejected');
+    expect(
+      await target.send(
+        view,
+        'reply',
+        () => true,
+        () => false
+      )
+    ).toBe('rejected');
+    expect(call.mock.calls.some(([method]) => method.startsWith('turn/'))).toBe(false);
+  });
   test('does not retry a submission after a lost or invalid acknowledgement', async () => {
     const { target, call } = fixture();
     for (const ack of [

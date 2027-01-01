@@ -294,6 +294,8 @@ describe('one local, device and session scoped reply grant', () => {
     if (!ready) throw Error('no ticket');
     now.mockReturnValue(125000);
     expect(await gate.submit(peer, { ...ready, text: 'late' })).toBe('rejected');
+    expect(gate.status(peer.deviceId, ready.requestId)).toBe('rejected');
+    expect(gate.status(other.deviceId, ready.requestId)).toBe('unknown');
     expect(send).not.toHaveBeenCalled();
     const again = await gate.prepare(peer, ticket);
     if (!again) throw Error('no ticket');

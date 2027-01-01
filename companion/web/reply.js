@@ -15,6 +15,16 @@ export function replyComposer(send) {
   let prepareId = null;
   let pending = null;
   let timer = 0;
+  let preparedAt = 0;
+  let deadline = 0;
+
+  function expire() {
+    ticket = null;
+    prepareId = null;
+    note.textContent = '確認の有効期限が切れました。宛先を再確認してください。';
+    refresh.hidden = false;
+    update();
+  }
 
   function update() {
     const invalid = Boolean(field.value.trim()) && !validReplyText(field.value);
@@ -24,6 +34,7 @@ export function replyComposer(send) {
   function prepare() {
     if (!pinned || pinned.grantId !== access?.grantId || pending) return;
     ticket = null;
+    preparedAt = Date.now();
     prepareId = window.crypto.randomUUID().replaceAll('-', '');
     refresh.hidden = true;
     note.textContent = '宛先を確認中…';
@@ -103,7 +114,11 @@ export function replyComposer(send) {
           return;
         clearTimeout(timer);
         refresh.hidden = true;
+        // Start at the request, before the round trip. Never depend on PC/client clock agreement.
+        deadline = preparedAt + Math.min(msg.validForMs ?? 90000, 90000) - 1000;
+        if (deadline <= Date.now()) return expire();
         ticket = msg;
+        timer = setTimeout(expire, deadline - Date.now());
         submit.textContent =
           msg.mode === 'queue'
             ? '順番待ちで送信'
@@ -173,6 +188,8 @@ export function replyComposer(send) {
   submit.onclick = () => {
     if (!ticket || pending || !validReplyText(field.value) || ticket.grantId !== access?.grantId)
       return;
+    clearTimeout(timer);
+    if (Date.now() >= deadline) return expire();
     const { requestId, sessionId, grantId, mode } = ticket;
     ticket = null;
     pending = requestId;

@@ -52,15 +52,17 @@ export function codexSession(threadId, rpc) {
    * Inspect again just before dispatch. Once a write starts, loss of its
    * acknowledgement is ambiguous and must never trigger a retry.
    * @param {ReplyTarget} expected @param {string} text @param {()=>boolean|Promise<boolean>} allowed
+   * @param {()=>boolean} [canSend]
    * @returns {Promise<Receipt>}
    */
-  async function send(expected, text, allowed) {
+  async function send(expected, text, allowed, canSend = () => true) {
+    if (!(await allowed())) return 'rejected';
     const current = await inspect().catch(() => null);
     if (
       !current ||
       current.mode !== expected.mode ||
       current.turnId !== expected.turnId ||
-      !(await allowed())
+      !canSend()
     )
       return 'rejected';
     const input = [{ type: 'text', text }];
