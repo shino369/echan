@@ -320,9 +320,14 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
     rate = r;
     samples = 0;
     seq = 0;
-    enqueue(() => {
-      activeGen = nextGen;
-      return transport.begin({ generation: nextGen, routeGen, sessionId, rate: r });
+    enqueue(async () => {
+      try {
+        await transport.begin({ generation: nextGen, routeGen, sessionId, rate: r });
+      } finally {
+        // Cancel only after begin settles, even when its acknowledgement was lost.
+        activeGen = nextGen;
+        if (stopped) cancelActive();
+      }
     });
   }
 

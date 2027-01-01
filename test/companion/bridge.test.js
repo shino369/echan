@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { request } from '../../src/shared/client.js';
 import { startCompanionBridge } from '../../companion/bridge/bridge.js';
+import * as wire from '../../companion/bridge/ws.js';
 import { createCompanionIpcClient } from '../../companion/bridge/ipc.js';
 import { decodeAudioFrame } from '../../companion/bridge/protocol.js';
 import {
@@ -16,6 +17,7 @@ describe('companion bridge end-to-end (2c)', () => {
   /** @type {Array<() => Promise<void>>} */
   const closers = [];
   afterEach(async () => {
+    vi.restoreAllMocks();
     for (const close of closers.splice(0)) await close();
   });
 
@@ -1360,6 +1362,46 @@ describe('companion bridge end-to-end (2c)', () => {
     }
   });
 
+  test('switching sessions cancels paced Web audio after producer end and preserves explicit replay', async () => {
+    const { bridge, key, connect, ipc } = await offlinePhone({ paceMs: 300 });
+    const { socket, packets } = await connect();
+    try {
+      bridge.updatePolicy({
+        sharedSessions: [key, 'agy:b'],
+        selectionMode: 'single',
+        selectedSession: key,
+      });
+      const { routeGen } = bridge.setRoute('phone').policy;
+      const sink = ipc.makeRemoteSink({
+        sessionId: 's1',
+        sessionKey: key,
+        routeGen,
+        captions: true,
+        onDrop: vi.fn(),
+      });
+      sink.play(Buffer.alloc(4 * 8192), 24000);
+      await sink.finish();
+      const itemId = bridge.listInbox()[0].id;
+      const frames = () => packets.filter((p) => p.type === 'binary').length;
+      await vi.waitFor(() => expect(packets.at(-1)?.type).toBe('inbox.page'));
+      expect(frames()).toBe(3);
+      bridge.updatePolicy({ selectedSession: 'agy:b' });
+      await new Promise((r) => setTimeout(r, 390));
+      expect(frames()).toBe(3);
+      expect(packets.filter((p) => p.type === 'speech.cancel')).toHaveLength(1);
+      expect(packets.some((p) => p.type === 'speech.end')).toBe(false);
+
+      socket.send(JSON.stringify({ v: 1, type: 'replay', itemId, requestId: 'manual-replay' }));
+      await vi.waitFor(() => expect(frames()).toBe(6));
+      bridge.updatePolicy({ captions: false });
+      await vi.waitFor(() => expect(packets.some((p) => p.type === 'speech.end')).toBe(true));
+      expect(frames()).toBe(7);
+      expect(packets.filter((p) => p.type === 'speech.cancel')).toHaveLength(1);
+    } finally {
+      socket.close();
+    }
+  });
+
   test('T09: withdrawing a share stops a paced replay before the next frame', async () => {
     const { bridge, key, connect, ipc, drop } = await offlinePhone({ paceMs: 300 });
     await drop();
@@ -1680,6 +1722,7 @@ describe('companion bridge end-to-end (2c)', () => {
   });
 
   test('isolates reply grants and receipts from the other phone and never leaks host turn IDs', async () => {
+    const upgrades = vi.spyOn(wire, 'acceptWebSocket');
     const close = vi.fn();
     const send = vi.fn(async () => /** @type {const} */ ('accepted'));
     const inspect = vi.fn(async () => ({ mode: 'start', turnId: 'turn-private' }));
@@ -1769,8 +1812,13 @@ describe('companion bridge end-to-end (2c)', () => {
       b.write({ type: 'reply.status', requestId: ticket.requestId });
       await vi.waitFor(() => expect(b.last()?.outcome).toBe('unknown'));
       expect(JSON.stringify(b.packets)).not.toContain('test text');
+      // Revocation must still reach the handset when ordinary frames are throttled.
+      const pressure = vi
+        .spyOn(upgrades.mock.calls[0][1], 'writableLength', 'get')
+        .mockReturnValue(1_000_000);
       expect((await post('admin/replies-off')).ok).toBe(true);
       await vi.waitFor(() => expect(a.last()?.access).toBeNull());
+      pressure.mockRestore();
       expect(close).toHaveBeenCalledOnce();
       expect((await allow()).ok).toBe(true);
       bridge.updatePolicy({ sharedSessions: [] });
@@ -2290,9 +2338,44 @@ describe('companion bridge end-to-end (2c)', () => {
     ).toBe(200);
   });
 
+  test('a Web peer missing speech.begin gets no orphan frames after the buffer drains', async () => {
+    const upgrades = vi.spyOn(wire, 'acceptWebSocket');
+    const { bridge, key, connect, ipc } = await offlinePhone();
+    const { socket, packets } = await connect();
+    try {
+      bridge.updatePolicy({ selectionMode: 'all-shared', selectedSession: null });
+      const { routeGen } = bridge.setRoute('phone').policy;
+      const pressure = vi
+        .spyOn(upgrades.mock.calls[0][1], 'writableLength', 'get')
+        .mockReturnValue(0)
+        .mockReturnValueOnce(1_000_000);
+      const sink = ipc.makeRemoteSink({
+        sessionId: 's1',
+        sessionKey: key,
+        routeGen,
+        captions: true,
+        onDrop: vi.fn(),
+      });
+      sink.line?.('test');
+      sink.play(Buffer.alloc(80), 24000);
+      await sink.finish();
+      expect(pressure).toHaveBeenCalled();
+      await vi.waitFor(() => expect(packets.at(-1)?.type).toBe('inbox.page'));
+      expect(
+        packets.filter((p) =>
+          ['speech.begin', 'speech.line', 'binary', 'speech.end'].includes(p.type)
+        )
+      ).toEqual([]);
+      expect(bridge.listInbox()[0]).toMatchObject({ playable: true, status: 'complete' });
+    } finally {
+      socket.close();
+    }
+  });
+
   test('T12: isolates slow-consumer backpressure without blocking daemon IPC and marks partial in inbox', async () => {
     const dir = fresh('bridge-slow-');
     const token = 'c'.repeat(64);
+    const upgrades = vi.spyOn(wire, 'acceptWebSocket');
     const env = { ...process.env, ECHAN_HOME: dir };
     const bridge = await startCompanionBridge({
       policyFile: companionPath({ env }),
@@ -2301,7 +2384,6 @@ describe('companion bridge end-to-end (2c)', () => {
       ipcToken: token,
       modelDir: dir,
       secureCookie: false,
-      wsOptions: { maxBufferedBytes: -1 },
       log: vi.fn(),
     });
     closers.push(bridge.close);
@@ -2342,6 +2424,10 @@ describe('companion bridge end-to-end (2c)', () => {
       captions: false,
       onDrop: vi.fn(),
     });
+    // Accept the start before saturating the buffer for the audio frames.
+    vi.spyOn(upgrades.mock.calls[0][1], 'writableLength', 'get')
+      .mockReturnValue(1_000_000)
+      .mockReturnValueOnce(0);
     sink.line?.('[優しく]バックプレッシャー試験');
     sink.play(Buffer.alloc(24_000), 24000);
     // Daemon sink finishes cleanly without blocking despite slow peer backpressure.
@@ -2349,6 +2435,7 @@ describe('companion bridge end-to-end (2c)', () => {
     for (let i = 0; i < 40 && !slowMsgs.some((m) => m.type === 'speech.cancel'); i++) {
       await new Promise((r) => setTimeout(r, 15));
     }
+    expect(slowMsgs.some((m) => m.type === 'speech.begin')).toBe(true);
     // Slow consumer MUST receive speech.cancel despite backpressure (s7).
     expect(slowMsgs.some((m) => m.type === 'speech.cancel' && m.reason === 'slow-consumer')).toBe(
       true

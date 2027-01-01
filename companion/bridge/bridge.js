@@ -198,6 +198,7 @@ export async function startCompanionBridge({
    *   sessionId: string,
    *   totalSamples: number,
    *   itemId?: string,
+   *   replay?: boolean,
    * }} QueuedAudioItem
    * @typedef {{
    *   id: string,
@@ -334,7 +335,13 @@ export async function startCompanionBridge({
     },
     notify(peerId, access) {
       const peer = [...peers].find((p) => p.id === peerId);
-      if (peer) sendControl(peer, { type: 'reply.access', access });
+      if (!peer) return;
+      const sent = sendControl(
+        peer,
+        { type: 'reply.access', access },
+        access === null ? { bypassBackpressure: true } : undefined
+      );
+      if (!sent && access === null) peer.ws.terminate('reply revocation unavailable');
     },
   });
   let streamSeq = 0;
@@ -511,14 +518,15 @@ export async function startCompanionBridge({
 
   /** @param {PeerConn} peer @param {number} streamId */
   function clearPeerStream(peer, streamId) {
-    if (peer.playback?.streamId === streamId) {
-      peer.playback = null;
-      if (peer.paceTimer) clearTimeout(peer.paceTimer);
-      peer.paceTimer = null;
-    }
+    const playing = peer.playback?.streamId === streamId;
+    if (playing) peer.playback = null;
     peer.burstRemaining.delete(streamId);
     for (let i = peer.audioQueue.length - 1; i >= 0; i--) {
       if (peer.audioQueue[i].streamId === streamId) peer.audioQueue.splice(i, 1);
+    }
+    if ((playing || !peer.audioQueue.length) && peer.paceTimer) {
+      clearTimeout(peer.paceTimer);
+      peer.paceTimer = null;
     }
   }
 
@@ -754,11 +762,7 @@ export async function startCompanionBridge({
         clearPeerStream(peer, st.streamId);
       }
       for (const item of [...peer.audioQueue]) {
-        if (
-          item.kind === 'end' &&
-          sessionIdToKey.get(item.sessionId) === key &&
-          !item.generation.startsWith('replay-')
-        )
+        if (item.kind === 'end' && sessionIdToKey.get(item.sessionId) === key && !item.replay)
           clearPeerStream(peer, item.streamId);
       }
       if (peer.playback?.sessionId === sessionId && !peer.playback.replay) peer.playback = null;
@@ -899,6 +903,11 @@ export async function startCompanionBridge({
           policy.selectedSession !== sessionIdToKey.get(item.sessionId)
         )
           clearPeerStream(peer, item.streamId);
+        // A Web peer has no playback slot. Its queued end outlives the producer.
+        if (item.kind === 'end' && !item.replay && peer.burstRemaining.has(item.streamId)) {
+          const key = sessionIdToKey.get(item.sessionId);
+          if (key && !selected(key)) cancelOnPeer(peer, item);
+        }
         if (item.kind === 'line' && !policy.captions) item.message.text = null;
       }
       sendSnapshot(peer);
@@ -1023,6 +1032,7 @@ export async function startCompanionBridge({
       sessionId: entry.sessionId,
       totalSamples: entry.totalSamples,
       itemId: entry.id,
+      replay: true,
     });
     pumpPeerAudio(peer);
   }
@@ -1569,7 +1579,7 @@ export async function startCompanionBridge({
             enqueueAudio(peer, { kind: 'begin', streamId, sessionId: meta.sessionId, info });
           } else {
             stopPeerPacer(peer);
-            beginPlayback(peer, info);
+            if (!beginPlayback(peer, info)) continue;
           }
           peer.burstRemaining.set(streamId, 3);
         }

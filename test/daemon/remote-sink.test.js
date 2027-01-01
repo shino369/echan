@@ -172,6 +172,35 @@ describe('remoteSink', () => {
     expect(transport.audio).toHaveBeenCalledOnce();
   });
 
+  test.each([false, true])(
+    'stop waits for an in-flight begin to settle (reject=%s)',
+    async (reject) => {
+      const opening = Promise.withResolvers();
+      const { transport } = fakeRemote();
+      transport.begin.mockImplementationOnce(async () => {
+        await opening.promise;
+      });
+      const sink = remoteSink({ transport, sessionId: 's1', routeGen: 8, log: vi.fn() });
+      sink.play(pcm(50), 8000);
+      await vi.waitFor(() => expect(transport.begin).toHaveBeenCalledOnce());
+      sink.stop();
+      sink.stop();
+      await new Promise((resolve) => setImmediate(resolve));
+      const early = transport.cancel.mock.calls.length;
+      if (reject) opening.reject(new Error('unknown begin outcome'));
+      else opening.resolve(undefined);
+      await vi.waitFor(() => expect(transport.cancel).toHaveBeenCalledOnce());
+      expect(early).toBe(0);
+      expect(transport.cancel).toHaveBeenCalledWith({
+        generation: transport.begin.mock.calls[0][0].generation,
+        routeGen: 8,
+        sessionId: 's1',
+      });
+      expect(transport.audio).not.toHaveBeenCalled();
+      expect(transport.end).not.toHaveBeenCalled();
+    }
+  );
+
   test('cancels an active remote stream on stop, skips cancel if never begun (r1-10), and ignores later audio', async () => {
     const { transport, calls } = fakeRemote();
     const sink = remoteSink({
