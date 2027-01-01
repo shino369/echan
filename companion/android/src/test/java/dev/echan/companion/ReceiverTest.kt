@@ -137,6 +137,33 @@ class ReceiverTest {
         assertEquals(2, sent.size)
     }
 
+    @Test fun pendingLineStaysRedactedWhenCaptionsAreReenabled() {
+        r.receive(shared(false))
+        r.arm(true)
+        r.receive(begin.put("orderedPlayback", true))
+        val voice = audio.stream!!
+        r.bytes(frame(0))
+        r.pause(true)
+        r.receive(message("speech.line", "routeGen" to 2, "streamId" to 7,
+            "offset" to 1, "text" to "stale", "cue" to "smile"))
+        r.receive(shared(false).put("captions", false))
+        assertNull(r.state.value.caption)
+        r.receive(shared(false))
+        r.pause(false)
+        assertSame(voice, audio.stream)
+        r.heard(voice, 2)
+        assertNull("Old caption was re-displayed", r.state.value.caption?.text)
+    }
+
+    @Test fun stopOnlyReleasesCurrentOrderedStream() {
+        r.receive(shared(false))
+        r.arm(true)
+        r.receive(begin.put("orderedPlayback", true))
+        assertNotNull(audio.stream)
+        r.stop()
+        assertEquals("Should only release the current item", listOf("speech.release"), sent.map { it.text("type") })
+    }
+
     @Test fun orderedVoiceReleasesOnlyAfterHardwareDrainEvenWithoutAnInboxItem() {
         r.receive(shared(false))
         r.arm(true)

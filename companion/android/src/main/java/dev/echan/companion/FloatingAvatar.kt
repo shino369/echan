@@ -186,6 +186,7 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
         private val bubble = FloatingBubble(context, manager, placement, avoid, scope, recordingDemo)
         // A new window, including after unlock, must not replay the last visible caption.
         private var observed = service.receiver.state.value.caption
+        private var enabledAfter = service.receiver.captionSerial
         private var keyboard = false
         val root = FloatingView(context, placement, ::move, ::refit, { openApp() }, {
             bubble.hide()
@@ -220,6 +221,7 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
             if (window !== this || !feed.captions || !allowed() || !unlocked()) return
             bubbleEpoch = if (bubbleEpoch == feed.captionEpoch) null else feed.captionEpoch
             observed = feed.caption
+            enabledAfter = service.receiver.captionSerial
             update(feed)
         }
 
@@ -231,7 +233,7 @@ internal class FloatingAvatar(private val service: PlaybackService, private val 
             val line = feed.caption
             val fresh = observed !== line
             observed = line
-            if (!bubblesEnabled || line == null || line.replay ||
+            if (!bubblesEnabled || line == null || line.replay || line.serial <= enabledAfter ||
                 !line.selectedAtReceipt || !feed.includes(line.session)) {
                 bubble.hide()
             } else if (fresh && unlocked() && allowed()) {

@@ -26,7 +26,7 @@ internal data class Clip(
 // Equal text can arrive twice. Keep each event distinct for transient, opt-in bubbles.
 internal class Caption(
     val session: String, val text: String, val replay: Boolean = false,
-    val selectedAtReceipt: Boolean = false
+    val selectedAtReceipt: Boolean = false, val serial: Long = 0
 )
 internal class AvatarShortcuts(val reply: (() -> Unit)? = null, val repeat: (() -> Unit)? = null)
 internal data class LastSpeech(val session: String, val itemId: String)

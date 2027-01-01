@@ -32,7 +32,7 @@ internal class Pairing private constructor(val origin: String, val code: String)
     }
 }
 
-internal data class Line(val offset: Long, val text: String?, val cue: String?)
+internal data class Line(val offset: Long, val text: String?, val cue: String?, val serial: Long = 0)
 
 // The default host inbox admits at most 32 MiB of mono s16le PCM.
 internal const val MAX_REPLAY_SAMPLES = 16 * 1024 * 1024
@@ -79,6 +79,11 @@ internal class Stream(
 
     fun line(line: Line) {
         if (line.offset > latestOffset && lines.size < 256) lines[line.offset] = line
+    }
+
+    // Withdraw queued text without changing sample positions or expression cues.
+    fun redactCaptions() {
+        for (entry in lines.entries) entry.setValue(entry.value.copy(text = null))
     }
 
     fun due(sample: Long): Line? {

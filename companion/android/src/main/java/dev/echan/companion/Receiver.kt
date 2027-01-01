@@ -27,6 +27,9 @@ internal class Receiver(
     private var orderedStream: Stream? = null
     private var reportedHead = 0L
     private var quietCaption: Caption? = null
+    // The overlay can opt in after a line arrives but before it becomes visible.
+    var captionSerial = 0L
+        private set
     private var ignoredStream: Long? = null
     private var waitingForPhone = false
     private var replay: Clip? = null
@@ -137,7 +140,8 @@ internal class Receiver(
     }
 
     fun stop() {
-        if (current != null || replay != null) request("stop")
+        // Ordered playback releases just this stream in discard(). A broad stop clears the queue.
+        if (orderedStream == null && (current != null || replay != null)) request("stop")
         localStop()
     }
 
@@ -244,7 +248,7 @@ internal class Receiver(
         expression = line.cue
         if (view.captions && line.text != null) {
             view = view.copy(caption = Caption(stream.session, line.text, replay = stream.item != null,
-                selectedAtReceipt = view.includes(stream.session)))
+                selectedAtReceipt = view.includes(stream.session), serial = line.serial))
         }
     }
 
@@ -329,6 +333,7 @@ internal class Receiver(
         val first = !view.online
         if (!route(msg)) return
         val captions = msg.optBoolean("captions")
+        if (!captions) current?.redactCaptions()
         val selected = msg.text("selectedSession")
         val grant = Grant.read(msg.optJSONObject("reply"))
         val sessions = msg.optJSONArray("sessions").conversations(pinned(selected, grant))
@@ -407,7 +412,10 @@ internal class Receiver(
                     } else release(msg.optLong("routeGen", -1), msg.optLong("streamId", -1))
                 }
             }
-            "speech.line" -> stream?.line(msg.speechLine(view.captions))
+            "speech.line" -> if (stream != null) {
+                captionSerial++
+                stream.line(msg.speechLine(view.captions).copy(serial = captionSerial))
+            }
             "speech.end" -> if (stream != null) {
                 if (!stream.finish(msg.optLong("totalSamples", -1), msg.text("itemId"))) return interrupted()
                 val ref = stream.receiptItem?.let { LastSpeech(stream.session, it) }
@@ -417,7 +425,8 @@ internal class Receiver(
             "speech.caption" -> if (view.captions) {
                 val id = msg.sessionId() ?: return
                 val text = msg.captionText() ?: return
-                val next = Caption(id, text, selectedAtReceipt = view.includes(id))
+                captionSerial++
+                val next = Caption(id, text, selectedAtReceipt = view.includes(id), serial = captionSerial)
                 val muted = msg.text("reason") == "muted" || view.sessions.any { it.id == id && it.muted }
                 // Keep the speaking face, current subtitle and reply action together.
                 // Every result also has its own inbox row.

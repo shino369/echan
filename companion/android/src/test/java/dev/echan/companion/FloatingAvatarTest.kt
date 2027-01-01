@@ -530,6 +530,43 @@ class FloatingAvatarTest {
         assertTrue(bubbles().isEmpty())
     }
 
+    @Test fun queuedDuringLockIsNotShown() { deferredWhilePrivate(true) }
+    @Test fun queuedBeforeOptInIsNotShown() { deferredWhilePrivate(false) }
+
+    private fun deferredWhilePrivate(locking: Boolean) {
+        val r = service.receiver
+        enablePcCaptions()
+        r.state.value = r.state.value.copy(allShared = true, generation = 2, playing = null, caption = null)
+        val speaker = org.robolectric.shadows.AudioDeviceInfoBuilder.newBuilder()
+            .setType(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER).build()
+        org.robolectric.shadows.ShadowAudioTrack.setRoutedDevice(speaker)
+        r.arm(false)
+        assertTrue(avatar.show())
+        main.idle()
+        if (locking) toggle().performClick()
+        r.receive(message("speech.begin", "sessionId" to "s4", "streamId" to 7,
+            "routeGen" to 2, "codec" to "pcm_s16le", "rate" to 24000))
+        assertEquals("s4", r.state.value.playing)
+        if (locking) {
+            power.turnScreenOn(false)
+            broadcast(Intent.ACTION_SCREEN_OFF)
+        }
+        r.receive(message("speech.caption", "sessionId" to "s5", "reason" to "muted",
+            "lines" to org.json.JSONArray().put(org.json.JSONObject().put("text", "test-pending"))))
+        main.idle()
+        assertTrue(bubbles().isEmpty())
+        if (locking) {
+            power.turnScreenOn(true)
+            broadcast(Intent.ACTION_USER_PRESENT)
+        } else toggle().performClick()
+        assertTrue(bubbles().isEmpty())
+        assertEquals("s4", r.state.value.playing)
+        r.receive(message("speech.cancel", "streamId" to 7, "routeGen" to 2))
+        main.idle()
+        assertEquals("test-pending", r.state.value.caption?.text)
+        assertEquals("Should stay out of the overlay", 0, bubbles().size)
+    }
+
     @Test fun captionExpiresAndIsNeverReplayedOnUnlockOrReopening() {
         enablePcCaptions()
         assertTrue(avatar.show())
