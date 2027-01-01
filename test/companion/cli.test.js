@@ -141,6 +141,25 @@ describe('echan companion CLI (2e)', () => {
     expect(await runCompanion(['replies', 'allow', device, target], deps)).toBe(1);
   });
 
+  test('a damaged credential cannot be mistaken for a stopped bridge', async () => {
+    const dir = fresh('broken-profile-');
+    const env = { ...process.env, ECHAN_HOME: dir };
+    const fs = await import('node:fs');
+    fs.mkdirSync(path.join(dir, 'auth.token'));
+    const io = captureIo();
+    for (const args of [
+      ['status'],
+      ['route', 'hold'],
+      ['share'],
+      ['select', 'all'],
+      ['captions', 'off'],
+    ]) {
+      expect(await runCompanion(args, { ...io.deps, env })).toBe(1);
+    }
+    expect(fs.existsSync(companionPath({ env }))).toBe(false);
+    expect(io.out).toEqual([]);
+  });
+
   test('does not report offline sharing success on an ambiguous transport failure', async () => {
     const env = { ...process.env, ECHAN_HOME: fresh('ipc-') };
     ensureAuthToken(env.ECHAN_HOME);

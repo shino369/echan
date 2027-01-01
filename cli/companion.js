@@ -1,10 +1,12 @@
 // PC management CLI for E-chan Companion (`echan companion <subcommand>`).
 // Works without Electron; `route pc --force` also works even when the bridge is stopped.
 import { spawn as nodeSpawn } from 'node:child_process';
+import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NotRunningError, request as clientRequest } from '../src/shared/client.js';
 import {
+  authTokenPath,
   companionPath,
   companionSocketPath,
   dataDir,
@@ -76,6 +78,9 @@ export async function runCompanion(args, deps) {
   /** @param {string} action @param {Record<string, unknown>} [json] */
   async function admin(action, json = {}) {
     const token = readAuthToken(dir);
+    // A malformed or unreadable credential would select a different Windows pipe.
+    if (!token && lstatSync(authTokenPath({ env }), { throwIfNoEntry: false }))
+      throw new Error('Cannot read Companion credentials. Check the local profile.');
     const socketPath = companionSocketPath({ env, token });
     const res = await req({
       socketPath,

@@ -1452,11 +1452,12 @@ export async function startCompanionBridge({
           ) {
             codexTurns.set(ev.sessionId, { turnId: ev.codexTurn, daemonId: ev.daemonId });
           } else codexTurns.delete(ev.sessionId);
+          // Snapshots follow event order, including repeat visits to a session.
+          const prior = sessionStates.get(ev.sessionId);
+          sessionStates.delete(ev.sessionId);
           sessionStates.set(ev.sessionId, {
             sessionId: ev.sessionId,
-            muteId: ev.sessionKey
-              ? (sessionStates.get(ev.sessionId)?.muteId ?? randomBytes(16).toString('hex'))
-              : undefined,
+            muteId: ev.sessionKey ? (prior?.muteId ?? randomBytes(16).toString('hex')) : undefined,
             harness: String(ev.harness),
             label: String(ev.label),
             kind: String(ev.kind),

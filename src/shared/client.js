@@ -5,6 +5,9 @@ import { daemonSocketPath, dataDir, readAuthToken } from './paths.js';
 /** The app is not running (no socket or nobody listening). */
 export class NotRunningError extends Error {}
 
+// Status checks span several RPCs. Keep their sockets out of the shorter-lived global pool.
+const observedAgent = new http.Agent({ keepAlive: true, timeout: 15000 });
+
 /**
  * @param {{
  *   socketPath: string, path: string, method?: 'GET' | 'POST', json?: unknown, raw?: Buffer,
@@ -34,7 +37,8 @@ export function request({
         ? { 'content-type': 'application/octet-stream' }
         : {};
     if (token) headers.authorization = `Bearer ${token}`;
-    const req = http.request({ socketPath, path, method, headers, signal }, (res) => {
+    const agent = observeConnection ? observedAgent : undefined;
+    const req = http.request({ socketPath, path, method, headers, signal, agent }, (res) => {
       // IncomingMessage drops its socket reference when the response ends.
       const connection = res.socket;
       observeConnection?.(

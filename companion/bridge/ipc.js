@@ -223,6 +223,16 @@ export function createCompanionIpcClient({
     canQueuePlayback: () => connected && queueAvailable,
     /** @param {import('../../src/daemon/companion.js').ShareCandidate} candidate */
     async admit(candidate) {
+      // An idle daemon may predate the bridge. Discover listeners and caption consent
+      // on the first hook, but avoid opening an IPC connection for desktop-only users.
+      if (policyFile && !policy.enabled && !fs.existsSync(policyFile))
+        return {
+          policy,
+          connected: false,
+          orderedPlayback: false,
+          audience: [],
+          shareId: undefined,
+        };
       const res = await readPolicy(candidate);
       if (res.status !== 200 || !res.json?.policy) return null;
       return {

@@ -721,7 +721,7 @@ export function createDaemon(deps) {
         (arrival.route !== policy.route || arrival.routeGen !== policy.routeGen)
       )
         return;
-      if (entry && arrival.enabled) {
+      if (entry && (arrival.enabled || admission)) {
         const previouslyShared = arrival.sharedSessions.includes(entry.key);
         const discovered =
           !admission && arrival.autoShareNew && !arrival.excludedSessions.includes(entry.key);
@@ -1070,7 +1070,7 @@ export function createDaemon(deps) {
       // Start discovery before a previous engine or playback wait. The
       // private bridge returns the listeners allowed to hear this event.
       const admission =
-        key && arrival.enabled && deps.companion?.admit
+        key && deps.companion?.admit
           ? deps.companion.admit({ key, label: sessionLabel(input) }).catch(() => null)
           : null;
       let pending = true;
@@ -1389,6 +1389,8 @@ export async function startDaemonServer({ socketPath, daemon, onExit, token }) {
     return sendJson(res, 404, { ok: false, error: `no route ${route}` });
   });
   server.requestTimeout = 10_000;
+  // Allow the bridge to observe this same pipe through the bounded final Codex RPCs.
+  server.keepAliveTimeout = 15_000;
   await listenPrivate(server, socketPath, 'The echan daemon');
   return {
     server,

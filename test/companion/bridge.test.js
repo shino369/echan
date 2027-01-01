@@ -42,6 +42,39 @@ describe('companion bridge end-to-end (2c)', () => {
     return { bridge, dir, token, env };
   }
 
+  test('policy snapshots keep the last session event and its original controls', async () => {
+    const { bridge, key, connect, ipc } = await offlinePhone();
+    const { socket, packets } = await connect();
+    try {
+      bridge.updatePolicy({ sharedSessions: [key, 'agy:b'] });
+      for (const [sessionKey, sessionId, kind, at] of [
+        [key, 's1', 'stop', 1],
+        ['agy:b', 's2', 'stop', 2],
+        [key, 's1', 'approval', 3],
+      ]) {
+        await ipc.sendState({
+          sessionKey,
+          sessionId,
+          kind,
+          at,
+          label: 'fixture',
+          harness: 'agy',
+          routeGen: 0,
+        });
+      }
+      bridge.updatePolicy({ captions: false });
+      await vi.waitFor(() => expect(packets.at(-1)?.type).toBe('snapshot'));
+      const latest = packets.at(-1).sessions.at(-1);
+      expect(latest).toMatchObject({
+        sessionId: 's1',
+        kind: 'approval',
+        muteId: packets.find((p) => p.type === 'state').muteId,
+      });
+    } finally {
+      socket.close();
+    }
+  });
+
   test('serves the avatar mouth module without exposing arbitrary shared files', async () => {
     const { bridge } = await bootBridge();
     const module = await fetch(`${bridge.url}/src/shared/emma-vowels.js`);

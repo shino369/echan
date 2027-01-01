@@ -31,6 +31,30 @@ test('a verified IPC response stops authorizing work when its connection closes'
   }
 });
 
+test('the observed status pipe stays open for a slow final turn check', async () => {
+  const { startDaemonServer } = await import('../src/daemon/daemon.js');
+  const env = { ...process.env, ECHAN_HOME: fresh() };
+  const socketPath = daemonSocketPath({ env });
+  const daemon = /** @type {any} */ ({ status: () => ({ ok: true }) });
+  const handle = await startDaemonServer({ socketPath, daemon, onExit: () => {} });
+  try {
+    let live = () => false;
+    await request({
+      socketPath,
+      path: '/v1/status',
+      timeoutMs: 1500,
+      observeConnection: (check) => {
+        live = check;
+      },
+    });
+    // Two successful 2.7s RPCs exceed the default HTTP agent's idle timeout.
+    await new Promise((resolve) => setTimeout(resolve, 5400));
+    expect(live()).toBe(true);
+  } finally {
+    await handle.close();
+  }
+}, 12000);
+
 describe('stopDaemon', () => {
   it('returns true when no daemon is running', async () => {
     const home = fresh();

@@ -918,6 +918,49 @@ describe('companion daemon routing (1d)', () => {
     }
   );
 
+  test('preserves the first admission and listeners when the bridge starts after the daemon', async () => {
+    const live = normalizeCompanionPolicy({
+      enabled: true,
+      route: 'phone',
+      routeGen: 1,
+      selectionMode: 'all-shared',
+      sharedSessions: ['agy:a'],
+      captions: true,
+      autoShareNew: true,
+    });
+    const admit = vi.fn(async () => ({
+      policy: live,
+      connected: true,
+      shareId: 'initial-admission',
+      audience: ['original'],
+    }));
+    const { daemon, companion, setPolicy, states, captions } = setupCompanion(
+      { enabled: false, route: 'pc', routeGen: 0, sharedSessions: [] },
+      {
+        companion: {
+          admit,
+          refreshPolicy: async () => {
+            setPolicy(live);
+            return true;
+          },
+        },
+        speak: vi.fn(async () => false),
+      }
+    );
+    open.push(daemon);
+    daemon.event(stopEvent('おはようございます。'));
+    await flush(daemon);
+    expect(admit).toHaveBeenCalledOnce();
+    expect(states[0]).toMatchObject({ shareId: 'initial-admission' });
+    expect(companion.makeRemoteSink).toHaveBeenCalledWith(
+      expect.objectContaining({
+        shareId: 'initial-admission',
+        audience: ['original'],
+      })
+    );
+    expect(captions[0]).toMatchObject({ shareId: 'initial-admission' });
+  });
+
   test('failed discovery preserves local playback without sharing PC captions', async () => {
     const { daemon, states, captions, remoteOps, makeSink } = setupCompanion(
       { route: 'pc', avatarTarget: 'both' },
