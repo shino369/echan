@@ -1,8 +1,59 @@
 import http from 'node:http';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, test, vi } from 'vitest';
 import { request, stopDaemon } from '../src/shared/client.js';
 import { daemonSocketPath, ensureAuthToken } from '../src/shared/paths.js';
 import { fresh } from './support.js';
+
+test('a verified IPC response stops authorizing work when its connection closes', async () => {
+  const env = { ...process.env, ECHAN_HOME: fresh() };
+  const socketPath = daemonSocketPath({ env });
+  const server = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{"ok":true}');
+  });
+  await new Promise((resolve) => server.listen(socketPath, () => resolve(undefined)));
+  try {
+    let connected = () => false;
+    await request({
+      socketPath,
+      path: '/v1/status',
+      observeConnection: (check) => {
+        connected = check;
+      },
+    });
+    expect(connected()).toBe(true);
+    server.closeAllConnections();
+    await vi.waitFor(() => expect(connected()).toBe(false));
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(() => resolve(undefined)));
+  }
+});
+
+test('the observed status pipe stays open for a slow final turn check', async () => {
+  const { startDaemonServer } = await import('../src/daemon/daemon.js');
+  const env = { ...process.env, ECHAN_HOME: fresh() };
+  const socketPath = daemonSocketPath({ env });
+  const daemon = /** @type {any} */ ({ status: () => ({ ok: true }) });
+  const handle = await startDaemonServer({ socketPath, daemon, onExit: () => {} });
+  try {
+    let live = () => false;
+    await request({
+      socketPath,
+      path: '/v1/status',
+      timeoutMs: 1500,
+      observeConnection: (check) => {
+        live = check;
+      },
+    });
+    // Two successful 2.7s RPCs exceed the default HTTP agent's idle timeout.
+    await new Promise((resolve) => setTimeout(resolve, 5400));
+    expect(live()).toBe(true);
+  } finally {
+    await handle.close();
+  }
+}, 12000);
 
 describe('stopDaemon', () => {
   it('returns true when no daemon is running', async () => {

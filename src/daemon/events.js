@@ -69,3 +69,59 @@ export function toHookInput(body) {
     raw: payload,
   };
 }
+
+const MAX_LABEL_DIR_CHARS = 48;
+
+/**
+ * Host-internal session identifier (`<harness>:<session>`), or null when the event lacks a usable
+ * session ID. Events with a null key are never auto-shared to remote companions.
+ * @param {{ harness?: string | null, session?: string | null } | null | undefined} input
+ * @returns {string | null}
+ */
+export function sessionKey(input) {
+  if (!input || typeof input.session !== 'string') return null;
+  const id = input.session.trim();
+  if (!id) return null;
+  const harness = typeof input.harness === 'string' && input.harness ? input.harness : 'claude';
+  return `${harness}:${id}`;
+}
+
+/**
+ * Extracts only the final safe directory segment from a hook's raw workspace/cwd field so remote
+ * displays never receive absolute paths, drive prefixes, or traversal segments.
+ * @param {unknown} raw
+ * @returns {string | null}
+ */
+function safeWorkspaceName(raw) {
+  if (!isObject(raw)) return null;
+  const candidate =
+    (typeof raw.cwd === 'string' && raw.cwd) ||
+    (typeof raw.workspace === 'string' && raw.workspace) ||
+    (typeof raw.project_dir === 'string' && raw.project_dir) ||
+    (Array.isArray(raw.workspace_roots) &&
+      typeof raw.workspace_roots[0] === 'string' &&
+      raw.workspace_roots[0]) ||
+    '';
+  if (!candidate) return null;
+  const segments = candidate.split(/[/\\]+/).filter(Boolean);
+  const last = segments.at(-1);
+  if (!last) return null;
+  const cleaned = last
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .trim();
+  if (!cleaned || cleaned === '.' || cleaned === '..' || /^[A-Za-z]:$/.test(cleaned)) return null;
+  return cleaned.slice(0, MAX_LABEL_DIR_CHARS);
+}
+
+/**
+ * Safe human-readable session label (`<dir> · <harness>` or `<harness>`).
+ * @param {{ harness?: string | null, raw?: unknown } | null | undefined} input
+ * @returns {string}
+ */
+export function sessionLabel(input) {
+  const harness =
+    input && typeof input.harness === 'string' && input.harness ? input.harness : 'claude';
+  const dir = safeWorkspaceName(input?.raw);
+  return dir ? `${dir} · ${harness}` : harness;
+}

@@ -5,10 +5,14 @@ import { daemonSocketPath, dataDir, readAuthToken } from './paths.js';
 /** The app is not running (no socket or nobody listening). */
 export class NotRunningError extends Error {}
 
+// Status checks span several RPCs. Keep their sockets out of the shorter-lived global pool.
+const observedAgent = new http.Agent({ keepAlive: true, timeout: 15000 });
+
 /**
  * @param {{
  *   socketPath: string, path: string, method?: 'GET' | 'POST', json?: unknown, raw?: Buffer,
- *   stream?: NodeJS.ReadableStream, timeoutMs?: number, signal?: AbortSignal, token?: string | null
+ *   stream?: NodeJS.ReadableStream, timeoutMs?: number, signal?: AbortSignal, token?: string | null,
+ *   observeConnection?: (connected:()=>boolean)=>void
  * }} options
  * @returns {Promise<{ status: number, json?: any, body?: Buffer }>}
  */
@@ -22,6 +26,7 @@ export function request({
   timeoutMs = 3000,
   signal,
   token,
+  observeConnection,
 }) {
   return new Promise((resolve, reject) => {
     const body = json !== undefined ? Buffer.from(JSON.stringify(json)) : raw;
@@ -32,7 +37,13 @@ export function request({
         ? { 'content-type': 'application/octet-stream' }
         : {};
     if (token) headers.authorization = `Bearer ${token}`;
-    const req = http.request({ socketPath, path, method, headers, signal }, (res) => {
+    const agent = observeConnection ? observedAgent : undefined;
+    const req = http.request({ socketPath, path, method, headers, signal, agent }, (res) => {
+      // IncomingMessage drops its socket reference when the response ends.
+      const connection = res.socket;
+      observeConnection?.(
+        () => !connection.destroyed && connection.readable && connection.writable
+      );
       /** @type {Buffer[]} */
       const parts = [];
       res.on('error', reject);

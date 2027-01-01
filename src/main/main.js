@@ -11,6 +11,7 @@ import {
   Menu,
   Tray,
   app,
+  clipboard,
   dialog,
   ipcMain,
   nativeImage,
@@ -33,6 +34,7 @@ import {
 import { MotionError } from '../shared/motions.js';
 import {
   avatarsDir,
+  companionPath,
   dataDir,
   ensureAuthToken,
   modelDir,
@@ -57,6 +59,12 @@ import {
 } from '../shared/models.js';
 import { debounce, loadJson, saveJson, saveUserCue } from '../shared/store.js';
 import { openModelsFolder } from './folders.js';
+import {
+  companionMenuItems,
+  emptyCompanionStatus,
+  readCompanionStatus,
+  runCompanionTrayAction,
+} from './companion.js';
 import { createReadiness } from './readiness.js';
 import { relayAudio } from './relay.js';
 import { startControlServer } from './server.js';
@@ -441,13 +449,17 @@ ipcMain.on('window:scale', (event, direction) => {
     setScale(store.scale + 0.1 * Math.sign(direction));
 });
 ipcMain.on('window:menu', (event) => {
-  if (fromAvatar(event)) {
+  if (!fromAvatar(event)) return;
+  void (
+    existsSync(companionPath()) ? refreshCompanion({ rebuild: false }) : Promise.resolve()
+  ).then(() => {
+    if (quitting) return;
     Menu.buildFromTemplate(menuTemplate()).popup({
       callback: () => {
         if (process.platform === 'win32') ensureOnTop(true);
       },
     });
-  }
+  });
 });
 
 /**
@@ -544,6 +556,11 @@ function menuTemplate() {
     ),
     ...voiceSubmenu('Voice model', 'model', voices.models),
     ...voiceSubmenu('Speaking voice', 'voice', voices.voices),
+    ...companionMenuItems({
+      status: companionStatus,
+      busy: companionBusy,
+      onAction: (action) => void handleCompanionAction(action),
+    }),
     {
       label: win?.isVisible() ? 'Hide E-chan' : 'Show E-chan',
       click: () => {
@@ -672,7 +689,133 @@ let activeAudio = 0;
 let importBusy = false;
 let runningImport = false;
 let quitting = false;
+let companionStatus = emptyCompanionStatus();
+let companionBusy = false;
+/** @type {ReturnType<typeof setInterval> | null} */
+let companionPollTimer = null;
 const MAX_STDERR = 16 * 1024;
+
+/** @param {import('./companion.js').CompanionTrayStatus} s */
+function companionSig(s) {
+  return JSON.stringify([
+    s.running,
+    s.connected,
+    s.peers.map((p) => [p.id, p.replies]),
+    s.replyTargets,
+    s.candidates,
+    s.policy.autoShareNew,
+    s.policy.sharedSessions,
+    s.policy.route,
+    s.policy.captions,
+    s.pairing?.confirmCode ?? null,
+    s.pairing?.claim?.claimId ?? null,
+    s.devices.filter((d) => d.revokedAt === null).map((d) => d.id),
+  ]);
+}
+
+function syncCompanionPoller() {
+  const active = !quitting && (companionStatus.running || Boolean(companionStatus.pairing));
+  if (active && !companionPollTimer) {
+    companionPollTimer = setInterval(() => {
+      if (!companionBusy && !quitting) void refreshCompanion({ onlyIfChanged: true });
+    }, 2000);
+    companionPollTimer.unref?.();
+  } else if (!active && companionPollTimer) {
+    clearInterval(companionPollTimer);
+    companionPollTimer = null;
+  }
+}
+
+/**
+ * Refreshes live or persisted Companion status for the tray submenu.
+ * @param {{ rebuild?: boolean, onlyIfChanged?: boolean }} [opts]
+ */
+async function refreshCompanion({ rebuild = true, onlyIfChanged = false } = {}) {
+  const prevSig = companionSig(companionStatus);
+  try {
+    companionStatus = await readCompanionStatus();
+  } catch (error) {
+    console.error('companion status:', /** @type {Error} */ (error).message);
+  }
+  syncCompanionPoller();
+  if (!quitting && rebuild && (!onlyIfChanged || companionSig(companionStatus) !== prevSig)) {
+    buildMenu();
+  }
+}
+
+/** @param {import('./companion.js').CompanionTrayAction} action */
+async function handleCompanionAction(action) {
+  if (companionBusy || quitting) return;
+  companionBusy = true;
+  buildMenu();
+  try {
+    if (action.kind === 'allow-replies' || action.kind === 'allow-desktop-replies') {
+      const desktop = action.kind === 'allow-desktop-replies';
+      const decision = await dialog.showMessageBox({
+        type: 'warning',
+        title: 'E-chan Companion',
+        message: desktop
+          ? 'Allow this device to queue instructions in Codex Desktop for 15 minutes?'
+          : 'Allow this device to send instructions to Codex CLI for 15 minutes?',
+        detail: [
+          `Device ID: ${action.deviceId}`,
+          `Thread: ${action.key}`,
+          `Device: ${action.name}`,
+          `Conversation: ${action.label}`,
+          '',
+          'Messages can trigger tools under the existing session permissions. This replaces any previous reply grant.',
+          desktop
+            ? 'E-chan tries to withdraw undelivered messages after 15 seconds. They may arrive later, even after you close the app or disable replies.'
+            : 'Closing the CLI may leave the session running. Choose Disable replies to end access.',
+        ].join('\n'),
+        buttons: ['Cancel', 'Allow replies'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (decision.response !== 1 || quitting) return;
+    }
+    const res = await runCompanionTrayAction(action);
+    companionStatus = await readCompanionStatus();
+    if (action.kind === 'stop' && res.ok && companionStatus.running) {
+      for (let i = 0; i < 10 && companionStatus.running; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        companionStatus = await readCompanionStatus();
+      }
+    }
+    if (!res.ok) {
+      console.error('companion tray action failed:', res.error);
+      if (!E2E) dialog.showErrorBox('E-chan Companion', res.error);
+      return;
+    }
+    if (res.pairing) {
+      const copyTarget = res.pairing.url ?? res.pairing.code;
+      if (!E2E) {
+        if (copyTarget) clipboard.writeText(copyTarget);
+        const lines = [
+          res.pairing.url ? `Pairing URL (copied): ${res.pairing.url}` : null,
+          `Pairing code: ${res.pairing.code}`,
+          `Confirm code: ${res.pairing.confirmCode} (expires in 90s)`,
+          '',
+          'Open the URL on your phone, tap Pair, then click Approve in the Companion tray menu.',
+        ].filter((l) => l !== null);
+        void dialog.showMessageBox({
+          type: 'info',
+          title: 'E-chan Companion Pairing',
+          message: `Confirm code: ${res.pairing.confirmCode}`,
+          detail: lines.join('\n'),
+        });
+      }
+    }
+  } catch (error) {
+    const message = /** @type {Error} */ (error).message;
+    console.error('companion tray action failed:', message);
+    if (!E2E) dialog.showErrorBox('E-chan Companion', message);
+  } finally {
+    companionBusy = false;
+    syncCompanionPoller();
+    if (!quitting) buildMenu();
+  }
+}
 
 /** Native-picker import actions wired from the tray. @param {'model-folder' | 'viewer-html' | 'voice'} kind */
 function startImportPicker(kind) {
@@ -1270,8 +1413,13 @@ async function start() {
   tray.setToolTip('E-chan');
   if (process.platform === 'win32') {
     tray.on('click', () => {
-      buildMenu();
-      tray?.popUpContextMenu();
+      void (
+        existsSync(companionPath()) ? refreshCompanion({ rebuild: false }) : Promise.resolve()
+      ).then(() => {
+        if (quitting) return;
+        buildMenu();
+        tray?.popUpContextMenu();
+      });
     });
   }
   try {
@@ -1281,6 +1429,7 @@ async function start() {
   }
   buildMenu();
   refreshVoices();
+  if (existsSync(companionPath())) void refreshCompanion();
 
   // Cursor gaze: where the mouse is relative to her face, anywhere on the screen.
   /** @type {[number, number]} */
@@ -1427,7 +1576,9 @@ async function start() {
     mkdirSync(dataDir(), { recursive: true, mode: 0o700 });
     configWatcher = watch(dataDir(), (_event, name) => {
       if (!name || name === 'config.json') syncConfig();
-      else if (name === 'models') {
+      else if (/^companion[.-]/.test(name)) {
+        void refreshCompanion({ onlyIfChanged: true });
+      } else if (name === 'models') {
         ensureModelWatchers();
         rebuildMenuSoon();
       }
@@ -1440,6 +1591,10 @@ async function start() {
   app.on('before-quit', () => {
     quitting = true;
     stopTopmostWatch();
+    if (companionPollTimer) {
+      clearInterval(companionPollTimer);
+      companionPollTimer = null;
+    }
     configWatcher?.close();
     for (const entry of [...modelWatchers.values()]) entry.stop();
     persist.flush();

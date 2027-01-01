@@ -7,6 +7,8 @@ export default [
     ignores: [
       'node_modules/',
       'coverage/',
+      'companion/android/build/',
+      'companion/android/.gradle/',
       'test-results/',
       'playwright-report/',
       'src/tools/cubism/runtime/',
@@ -19,7 +21,7 @@ export default [
   },
   {
     // e2e callbacks passed to page.evaluate run in the renderer.
-    files: ['src/renderer/**/*.js', 'e2e/**/*.js'],
+    files: ['src/renderer/**/*.js', 'companion/web/**/*.js', 'e2e/**/*.js'],
     languageOptions: { globals: { ...globals.browser } },
   },
   {
