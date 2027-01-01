@@ -196,6 +196,7 @@ test('Companion binds each confirmed reply to its original target across notific
     expect(await command(['replies', 'off'])).toBe(0);
     await expect(send).toBeDisabled();
     await expect(note).toContainText('許可');
+    await expect(page.locator('#reply-target')).toHaveText('');
     await expect(page.locator('#reply-text')).toHaveValue('');
     await page.locator('#reply-close').click();
     await page.locator('#drawer-close').click();

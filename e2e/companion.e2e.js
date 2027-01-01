@@ -201,10 +201,29 @@ test('Web clears withdrawn and pending captions, stops unshared audio and acknow
     await expect(page.locator('#unread-badge')).toHaveText('0');
     expect(bridge.listInbox()[0].played).toBe(true);
     await buffer();
+    await ipc.sendState({ ...data, kind: 'approval', at: 2, label: 'sample', harness: 'codex' });
+    await expect(page.locator('#state-text')).toHaveText('許可確認が発生');
+    // Keep resume pending while the policy snapshot removes the playing session.
+    await page.evaluate(() => {
+      const original = AudioContext.prototype.resume;
+      AudioContext.prototype.resume = function () {
+        AudioContext.prototype.resume = original;
+        return new Promise((resolve) => {
+          Reflect.set(window, 'finishResume', () => resolve(undefined));
+        });
+      };
+      const button = document.getElementById('pause-btn');
+      Reflect.set(window, 'resumed', button?.onclick?.(new PointerEvent('click')));
+    });
     bridge.updatePolicy({ sharedSessions: [] });
     await expect(page.locator('#unread-badge')).toHaveText('0');
     await expect(pause).toBeDisabled();
     await expect(caption).not.toHaveText('initial');
+    await page.evaluate(async () => {
+      Reflect.get(window, 'finishResume')();
+      await Reflect.get(window, 'resumed');
+    });
+    await expect(page.locator('#state-text')).not.toHaveText('許可確認が発生');
   } finally {
     await bridge.close();
   }

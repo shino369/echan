@@ -102,7 +102,7 @@ async function readJsonBody(req) {
  *   wsOptions?: Parameters<typeof acceptWebSocket>[3],
  *   now?: () => number,
  *   daemonIpcPath?: string,
- *   verifyDaemon?: (id:string) => Promise<boolean>,
+ *   verifyDaemon?: (id:string) => Promise<boolean | (()=>boolean)>,
  *   openCodex?: typeof import('./codex.js').openCodex,
  *   openDesktop?: typeof import('./codex.js').openCodex,
  *   log: (line: string) => void,
@@ -129,13 +129,17 @@ export async function startCompanionBridge({
   openDesktop,
   daemonIpcPath = daemonSocketPath({ token: ipcToken }),
   verifyDaemon = async (id) => {
+    let connected = () => false;
     const res = await request({
       socketPath: daemonIpcPath,
       token: ipcToken,
       path: '/v1/status',
       timeoutMs: 1500,
+      observeConnection: (check) => {
+        connected = check;
+      },
     });
-    return res.status === 200 && res.json?.daemonId === id;
+    return res.status === 200 && res.json?.daemonId === id && connected;
   },
   log,
   onExit,
@@ -224,15 +228,30 @@ export async function startCompanionBridge({
   const candidates = new Map();
   // These identifiers stay inside private IPC. Re-enabling an old key or
   // unmuting one device must never revive a previously admitted delivery.
-  /** @type {Map<string,string>} */
+  /** @type {Map<string,{id:string, audio:number}>} */
   const shareIds = new Map();
+  let captionRevision = 0;
+  // Only the bridge interprets this private admission ID. State, voice and text
+  // have progressively narrower lifetimes. A selection change never revokes state.
+  /** @param {string} key */
+  function admissionId(key) {
+    const share = shareIds.get(key);
+    return share && `${share.id}:${share.audio}:${captionRevision}`;
+  }
   /** @param {PeerConn} peer @param {string} key */
   const listener = (peer, key) => peer.listenIds.get(key) ?? peer.id;
-  /** @param {{sessionKey?:unknown,shareId?:string}} msg */
-  function currentShare(msg) {
+  /** @param {{sessionKey?:unknown,shareId?:string}} msg @param {'state'|'audio'|'text'} scope */
+  function currentShare(msg, scope) {
+    if (msg.shareId === undefined) return true;
+    if (typeof msg.sessionKey !== 'string' || typeof msg.shareId !== 'string') return false;
+    const share = shareIds.get(msg.sessionKey);
+    if (!share) return false;
+    const [id, audio, revision] = msg.shareId.split(':');
     return (
-      msg.shareId === undefined ||
-      (typeof msg.sessionKey === 'string' && shareIds.get(msg.sessionKey) === msg.shareId)
+      share.id === id &&
+      (scope === 'state' ||
+        (audio === String(share.audio) &&
+          (scope === 'audio' || revision === String(captionRevision))))
     );
   }
 
@@ -344,7 +363,7 @@ export async function startCompanionBridge({
 
   /** @param {{sessionKey?:unknown,routeGen?:number,inboxOnly?:boolean,shareId?:string}} msg */
   function acceptsSpeech(msg) {
-    if (!currentShare(msg)) return false;
+    if (!currentShare(msg, 'audio')) return false;
     if (msg.inboxOnly) return msg.routeGen !== undefined && mayRetain(msg.sessionKey, msg.routeGen);
     if (
       typeof msg.sessionKey === 'string' &&
@@ -804,6 +823,7 @@ export async function startCompanionBridge({
     const prevShared = new Set(policy.sharedSessions);
     const previousSelection = policy.selectedSession;
     const previousMode = policy.selectionMode;
+    const previousCaptions = policy.captions;
     const nextMerged = normalizeCompanionPolicy({ ...policy, ...patch, enabled: true });
     if (patch.sharedSessions) {
       nextMerged.excludedSessions = changeShares(
@@ -830,13 +850,14 @@ export async function startCompanionBridge({
         policy.sharedSessions.some((key) => !nextShared.has(key)));
     if (scopeChanged) nextMerged.routeGen = policy.routeGen + 1;
     policy = saveCompanionPolicy(policyFile, nextMerged);
+    if (policy.captions !== previousCaptions) captionRevision++;
     if (scopeChanged && interrupted) {
       interrupted.routeGen = policy.routeGen;
       discardOffline();
     }
     // Invalidate in-flight admissions even if the same session is selected again before dispatch.
     if (previousMode !== policy.selectionMode || previousSelection !== policy.selectedSession) {
-      for (const key of shareIds.keys()) if (!selected(key)) shareIds.delete(key);
+      for (const [key, share] of shareIds) if (!selected(key)) share.audio++;
     }
     for (const [gen, stream] of liveStreams) {
       const key = sessionIdToKey.get(stream.sessionId);
@@ -1376,7 +1397,7 @@ export async function startCompanionBridge({
         if (candidate) {
           observeSession(candidate);
           if (policy.sharedSessions.includes(candidate.key) && !shareIds.has(candidate.key))
-            shareIds.set(candidate.key, randomBytes(12).toString('hex'));
+            shareIds.set(candidate.key, { id: randomBytes(12).toString('hex'), audio: 0 });
         }
         // Only the private producer sees session keys. A quiet delivery to
         // a busy phone needs no playback slot on that phone.
@@ -1388,7 +1409,7 @@ export async function startCompanionBridge({
             (p) => p.audioQueue.length < MAX_PACER_ITEMS / 2 && p.burstRemaining.size < 64
           ),
           ...(candidate && {
-            shareId: shareIds.get(candidate.key),
+            shareId: admissionId(candidate.key),
             audience: [...peers]
               .filter((p) => !p.muted.has(candidate.key))
               .map((p) => listener(p, candidate.key)),
@@ -1409,7 +1430,7 @@ export async function startCompanionBridge({
         };
       },
       onState: (ev) => {
-        if (!currentShare(ev)) return;
+        if (!currentShare(ev, 'state')) return;
         // The daemon owns the entire session registry, not just this event's ID.
         if (typeof ev.daemonId === 'string' && ev.daemonId && ev.daemonId !== activeDaemon) {
           activeDaemon = ev.daemonId;
@@ -1460,10 +1481,11 @@ export async function startCompanionBridge({
         if (!acceptsSpeech(ev)) return;
         recordSessionMapping(ev.sessionId, ev.sessionKey);
         const lines = Array.isArray(ev.lines) ? ev.lines : [];
+        const captions = policy.captions && currentShare(ev, 'text');
         /** @type {Array<{ offset: number, text: string | null, tag: string | null }>} */
         const safeLines = lines.map((/** @type {any} */ l) => ({
           offset: 0,
-          text: policy.captions && typeof l.text === 'string' ? l.text : null,
+          text: captions && typeof l.text === 'string' ? l.text : null,
           tag: typeof l.tag === 'string' ? l.tag : null,
         }));
         inbox.add({
@@ -1509,7 +1531,7 @@ export async function startCompanionBridge({
           : setTimeout(() => cancelStream(meta.generation), streamIdleMs).unref();
         liveStreams.set(meta.generation, {
           idle,
-          captions: policy.captions,
+          captions: policy.captions && currentShare(meta, 'text'),
           quiet,
           streamId,
           sessionId: meta.sessionId,

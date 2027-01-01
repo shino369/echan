@@ -81,6 +81,7 @@ export function replyComposer(send) {
       b.hidden = !access || b.dataset.replyTo !== access.sessionId;
     }
     if (!pinned || pinned.grantId === access?.grantId) return;
+    el('reply-target').textContent = '';
     field.value = '';
     field.disabled = true;
     ticket = null;

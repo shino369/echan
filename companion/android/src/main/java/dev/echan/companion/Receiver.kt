@@ -347,7 +347,9 @@ internal class Receiver(
         view = view.copy(online = true, sessions = sessions, selected = selected, allShared = all,
             // Count revocations on receipt. StateFlow can conflate consecutive off/on snapshots.
             captionEpoch = if (view.captions && !captions) view.captionEpoch + 1 else view.captionEpoch,
-            captions = captions, caption = view.caption?.takeIf { captions && it.session in retained },
+            captions = captions, caption = view.caption?.takeIf {
+                captions && it.session in retained && (it.replay || all || selected == it.session)
+            },
             lastSpeech = view.lastSpeech?.takeIf { it.session in retained },
             inbox = msg.optJSONArray("inbox").clips(captions))
         access(grant)

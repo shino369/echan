@@ -347,6 +347,7 @@ function renderSessions(sessions) {
   sessionList.textContent = '';
   if (!sessions.length) {
     sessionInfo.textContent = '';
+    stateText.textContent = ws?.readyState === 1 ? '接続中' : '未接続';
     const li = document.createElement('li');
     li.className = 'row-item';
     li.textContent = '共有中のセッションはまだないよ';
@@ -367,6 +368,7 @@ function renderSessions(sessions) {
     sessionList.appendChild(li);
   }
   const latest = sessions[sessions.length - 1];
+  stateText.textContent = STATE_LABELS[latest.kind] ?? latest.kind;
   sessionInfo.textContent = `${latest.label} · ${STATE_LABELS[latest.kind] ?? latest.kind}`;
 }
 
@@ -474,7 +476,6 @@ function handleServerMessage(msg) {
       sessionsById.delete(msg.sessionId);
       sessionsById.set(msg.sessionId, msg);
       renderSessions([...sessionsById.values()]);
-      stateText.textContent = STATE_LABELS[msg.kind] ?? msg.kind;
       break;
     case 'speech.begin':
       if (msg.routeGen >= currentRouteGen) startStream(msg);
@@ -693,22 +694,23 @@ unlockBtn.onclick = async () => {
     tickPlayback(activeStream);
   }
 };
-
 pauseBtn.onclick = async () => {
-  if (!activeStream || !audioCtx) return;
-  activeStream.paused = !activeStream.paused;
-  if (activeStream.paused) {
-    cancelAnimationFrame(activeStream.raf);
+  const st = activeStream;
+  if (!st || !audioCtx) return;
+  st.paused = !st.paused;
+  if (st.paused) {
+    cancelAnimationFrame(st.raf);
     speech = null;
     setMeter(0);
     await audioCtx.suspend();
-    pauseBtn.textContent = '再開';
+    if (activeStream === st && st.paused) pauseBtn.textContent = '再開';
   } else {
     await audioCtx.resume();
+    if (activeStream !== st || st.paused) return;
     audioUnlocked = true;
     unlockBtn.hidden = true;
     pauseBtn.textContent = '一時停止';
-    tickPlayback(activeStream);
+    tickPlayback(st);
   }
 };
 

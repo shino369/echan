@@ -119,6 +119,32 @@ describe('companion bridge end-to-end (2c)', () => {
     };
     return { bridge, dev, ipc, key, connect, drop, post };
   }
+  test('caption withdrawal also redacts late audio and fallback text admitted before it', async () => {
+    const { bridge, ipc, key, connect } = await offlinePhone();
+    const { socket, packets } = await connect();
+    try {
+      bridge.updatePolicy({ captions: true });
+      const { routeGen } = bridge.setRoute('phone').policy;
+      const admitted = await ipc.admit({ key, label: 'A' });
+      const data = { routeGen, sessionKey: key, sessionId: 's1', shareId: admitted?.shareId };
+      const s = ipc.makeRemoteSink({ ...data, captions: true, onDrop: vi.fn() });
+      s.line?.('held');
+      bridge.updatePolicy({ captions: false });
+      bridge.updatePolicy({ captions: true });
+      s.play(Buffer.alloc(96), 24000);
+      await s.finish();
+      await ipc.sendCaption({ ...data, lines: [{ text: 'late caption' }] });
+      await vi.waitFor(() => expect(packets.some((p) => p.type === 'speech.end')).toBe(true));
+      expect(packets.some((p) => p.type === 'binary')).toBe(true);
+      expect(JSON.stringify([bridge.listInbox(), packets])).not.toMatch(/held|late caption/);
+      const freshId = (await ipc.admit({ key, label: 'A' }))?.shareId;
+      await ipc.sendCaption({ ...data, shareId: freshId, lines: [{ text: 'fresh' }] });
+      expect(bridge.listInbox()[0].lines[0].text).toBe('fresh');
+    } finally {
+      socket.close();
+    }
+  });
+
   test('a selection change fences late admissions and drops a running stream even after reselect', async () => {
     const { bridge, ipc, key, connect } = await offlinePhone();
     const { socket, packets } = await connect();
@@ -145,6 +171,16 @@ describe('companion bridge end-to-end (2c)', () => {
       current.play(Buffer.alloc(40), 24000);
       await vi.waitFor(() => expect(packets.some((p) => p.type === 'binary')).toBe(true));
       bridge.updatePolicy({ selectedSession: b });
+      await ipc.sendState({
+        ...meta,
+        kind: 'approval',
+        harness: 'codex',
+        label: 'approval A',
+        at: 2,
+      });
+      await vi.waitFor(() =>
+        expect(packets.some((p) => p.type === 'state' && p.label === 'approval A')).toBe(true)
+      );
       await ipc.sendCaption({ ...meta, lines: [{ text: 'late' }] });
       const next = make();
       next.play(Buffer.alloc(40), 24000);

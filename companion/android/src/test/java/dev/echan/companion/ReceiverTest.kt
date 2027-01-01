@@ -137,6 +137,20 @@ class ReceiverTest {
         assertEquals(2, sent.size)
     }
 
+    @Test fun withdrawingASelectionCannotPromoteAnotherExcludedSubtitle() {
+        r.receive(shared(true))
+        r.arm(true)
+        r.receive(begin.put("orderedPlayback", true))
+        val lines = JSONArray().put(JSONObject().put("text", "muted"))
+        r.receive(message("speech.caption", "sessionId" to "s2", "lines" to lines, "reason" to "muted"))
+        r.receive(message("speech.cancel", "routeGen" to 2, "streamId" to 7))
+        val next = shared(true).put("selectionMode", "single").put("selectedSession", "s3")
+        next.getJSONArray("sessions").put(JSONObject().put("sessionId", "s3").put("label", "C"))
+        r.receive(next)
+        assertNull(r.state.value.caption)
+    }
+
+
     @Test fun pendingLineStaysRedactedWhenCaptionsAreReenabled() {
         r.receive(shared(false))
         r.arm(true)
