@@ -10,7 +10,7 @@ import {
   companionPath,
   companionSocketPath,
   dataDir,
-  ensureAuthToken,
+  ensureCompanionAuthToken,
   readAuthToken,
 } from '../src/shared/paths.js';
 import { changeShares, COMPANION_ROUTES } from '../src/daemon/companion.js';
@@ -21,6 +21,8 @@ import {
 } from '../src/daemon/companion-store.js';
 
 const BRIDGE_ENTRY = fileURLToPath(new URL('../companion/bridge/main.js', import.meta.url));
+const POLICY_RECOVERY =
+  'Unreadable Companion policy. Recover with echan companion route pc --force.';
 
 export const COMPANION_USAGE = `Usage: echan companion <subcommand> [options]
 
@@ -83,13 +85,15 @@ export async function runCompanion(args, deps) {
       const editing =
         action === 'policy' ||
         (action === 'route' && (json.route === 'pc' || json.route === 'hold'));
-      // An existing profile may still be serving with its original in-memory
-      // credential. An unreadable policy only permits explicit PC recovery.
-      if (saved.present && (saved.ok || !editing))
+      // A failed read of an existing profile cannot authorize an offline edit.
+      const recovery =
+        action === 'route' && json.route === 'pc' && json.force === true && !saved.ok;
+      if (saved.present && !recovery) {
+        if (editing && !saved.ok) deps.err(POLICY_RECOVERY);
         throw new Error('Missing Companion credentials. Check the local profile.');
-      // Establish credentials with the first offline configuration so future
-      // commands can confirm an absent bridge without guessing.
-      if (!saved.present && editing) ensureAuthToken(dir);
+      }
+      // The first offline configuration also establishes credentials.
+      if (!saved.present && editing) ensureCompanionAuthToken(env);
       throw new NotRunningError('Companion bridge is not running.');
     }
     const socketPath = companionSocketPath({ env, token });
@@ -105,8 +109,14 @@ export async function runCompanion(args, deps) {
   }
 
   if (sub === 'start') {
+    let token;
+    try {
+      token = ensureCompanionAuthToken(env);
+    } catch {
+      deps.err('Cannot verify Companion credentials. Check the existing profile before starting.');
+      return 1;
+    }
     /* c8 ignore start -- spawns detached background bridge process */
-    const token = ensureAuthToken(dir);
     const spawn = deps.spawn ?? nodeSpawn;
     const child = spawn(process.execPath, [BRIDGE_ENTRY, ...rest], {
       cwd: path.resolve(path.dirname(BRIDGE_ENTRY), '../..'),
@@ -338,8 +348,7 @@ export async function runCompanion(args, deps) {
   /** @param {Parameters<typeof updateOfflinePolicy>[1]} patch */
   function offline(patch) {
     const saved = updateOfflinePolicy(policyFile, patch);
-    if (!saved)
-      deps.err('Unreadable Companion policy. Recover with echan companion route pc --force.');
+    if (!saved) deps.err(POLICY_RECOVERY);
     return saved;
   }
 

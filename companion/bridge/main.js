@@ -9,7 +9,7 @@ import {
   companionPath,
   companionSocketPath,
   dataDir,
-  ensureAuthToken,
+  ensureCompanionAuthToken,
   modelDir,
 } from '../../src/shared/paths.js';
 import { startCompanionBridge } from './bridge.js';
@@ -28,7 +28,7 @@ async function main() {
     strict: true,
   });
   const dir = dataDir();
-  const token = ensureAuthToken(dir);
+  const token = ensureCompanionAuthToken();
   const log = fileLog(path.join(dir, 'companion.log'));
   const port = Number(values.port) || 0;
   const httpsPort = Number(values['https-port']) || 8444;

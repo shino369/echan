@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createCompanionIpcClient } from '../../companion/bridge/ipc.js';
 import { readCompanionStatus } from '../../src/main/companion.js';
 import { runCompanion } from '../../cli/companion.js';
+import * as store from '../../src/daemon/companion-store.js';
 import { startCompanionBridge } from '../../companion/bridge/bridge.js';
 import {
   companionDevicesPath,
@@ -151,6 +152,43 @@ describe('echan companion CLI (2e)', () => {
     expect(JSON.parse(io.out[0]).running).toBe(false);
     expect(await runCompanion(['stop'], deps)).toBe(0);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  test('a start retry cannot replace the credential of an existing profile', async () => {
+    const env = { ...process.env, ECHAN_HOME: fresh('comp-retry-') };
+    const fs = await import('node:fs');
+    fs.writeFileSync(companionPath({ env }), '{"enabled":true,"route":"hold","routeGen":1}');
+    const io = captureIo();
+    const spawn = vi.fn(() => ({ on: vi.fn(), unref: vi.fn() }));
+    const request = vi.fn().mockResolvedValue({ status: 200, json: { policy: { route: 'pc' } } });
+    const deps = { ...io.deps, env, request, spawn: /** @type {any} */ (spawn) };
+    expect(await runCompanion(['start'], deps)).toBe(1);
+    expect(spawn).not.toHaveBeenCalled();
+    expect(fs.existsSync(path.join(env.ECHAN_HOME, 'auth.token'))).toBe(false);
+    expect(await runCompanion(['stop'], deps)).toBe(1);
+    expect(request).not.toHaveBeenCalled();
+    expect(io.out).toEqual([]);
+  });
+
+  test('a transient policy read error with no credential cannot authorize an offline edit', async () => {
+    const env = { ...process.env, ECHAN_HOME: fresh('comp-transient-') };
+    const fs = await import('node:fs');
+    const file = companionPath({ env });
+    const before = '{"enabled":true,"route":"hold","routeGen":1,"sharedSessions":["agy:x"]}';
+    fs.writeFileSync(file, before);
+    const load = vi.spyOn(store, 'loadCompanionPolicy').mockReturnValueOnce({
+      ...store.loadCompanionPolicy(file),
+      ok: false,
+      error: 'EBUSY',
+    });
+    try {
+      const io = captureIo();
+      expect(await runCompanion(['share'], { ...io.deps, env })).toBe(1);
+      expect(fs.readFileSync(file, 'utf8')).toBe(before);
+      expect(io.out).toEqual([]);
+    } finally {
+      load.mockRestore();
+    }
   });
 
   test('lost credentials cannot turn a live bridge into an offline profile', async () => {

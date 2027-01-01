@@ -1,7 +1,15 @@
 // Where the app keeps its state, model folder, and control socket. Shared by the Electron main
 // process and the CLI so both agree without asking each other.
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -178,6 +186,25 @@ export const userMotionsPath = (ctx) => path.join(dataDir(ctx), 'motions.user.js
 export const settingsPath = (ctx) => path.join(dataDir(ctx), 'config.json');
 /** Companion routing policy file (absent until Companion is enabled). @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const companionPath = (ctx) => path.join(dataDir(ctx), 'companion.json');
+
+/**
+ * A live bridge keeps its startup credential. Replacing it would point a
+ * subsequent Windows shutdown request at a different pipe.
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export function ensureCompanionAuthToken(env = process.env) {
+  const dir = dataDir({ env });
+  const token = readAuthToken(dir);
+  if (token) return token;
+  if (
+    lstatSync(authTokenPath({ env }), { throwIfNoEntry: false }) ||
+    lstatSync(companionPath({ env }), { throwIfNoEntry: false })
+  )
+    throw new Error(
+      'Cannot verify Companion credentials. Check the existing profile before starting.'
+    );
+  return ensureAuthToken(dir);
+}
 /** Companion paired devices registry (hashed tokens only, absent until paired). @param {Parameters<typeof dataDir>[0]} [ctx] */
 export const companionDevicesPath = (ctx) => path.join(dataDir(ctx), 'companion-devices.json');
 /** Where the clone lives, for hooks copied out of it (kyoten plugin). @param {Parameters<typeof dataDir>[0]} [ctx] */
