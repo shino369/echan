@@ -7,6 +7,7 @@
  * llama-server for the tagger.
  */
 import { spawn as spawnChild, spawnSync } from 'node:child_process';
+import { createConnection } from 'node:net';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,7 +33,15 @@ import {
   loadConfig,
   resolveModelPreset,
 } from './config.js';
-import { claimGeneration, stopRecorded } from './proc.js';
+import {
+  claimGeneration,
+  stopRecorded,
+  matchesSpeechServer,
+  lsofHasPid,
+  sameSpeechProcess,
+  ownedStop,
+  speechPort,
+} from './proc.js';
 import { toSpeech } from './speech.js';
 import { readJevKey, resolveTagger } from './tag.js';
 import { voxCommand } from './vox.js';
@@ -47,6 +56,7 @@ const LOOPBACK = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
 /** @typedef {import('./config.js').VoiceConfig} VoiceConfig */
 /** @typedef {{check:()=>void,saved:()=>void}} ActivationGuard */
+/** @typedef {{before: Record<string,any>, after: Record<string,any>}} TtsEdit */
 
 /**
  * @param {VoiceConfig} config
@@ -249,6 +259,7 @@ export function stopSpeechEngine(stateDir, deps = {}) {
  * @param {Parameters<typeof startEngine>[1] & {
  *   stop?: typeof stopRecorded,
  *   claim?: typeof claimGeneration,
+ *   listening?: () => Promise<boolean>,
  *   stopDeadlineMs?: number,
  * }} deps
  * @returns {Promise<StartResult>}
@@ -257,8 +268,9 @@ export async function reloadEngine(config, stateDir, deps) {
   stopSpeechEngine(stateDir, { stop: deps.stop, claim: deps.claim });
   const pollMs = deps.pollMs ?? 200;
   const stopDeadline = Date.now() + (deps.stopDeadlineMs ?? 15_000);
+  const listening = deps.listening ?? deps.up;
   while (Date.now() < stopDeadline) {
-    if (!(await deps.up())) return startEngine(config, deps);
+    if (!(await listening())) return startEngine(config, deps);
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
   return {
@@ -819,15 +831,26 @@ function readRawConfigMock(configPath, files) {
  * @param {(currentTts: Record<string, any>) => Record<string, any>} updater
  * @param {Pick<typeof fs, 'readFileSync' | 'writeFileSync'>} [files]
  * @param {ActivationGuard} [guard]
+ * @param {TtsEdit} [edit]
  * @returns {Record<string, any>}
  */
-function updateVoiceTts(configPath, updater, files, guard) {
+function updateVoiceTts(configPath, updater, files, guard, edit) {
   if (!files)
     return updateTtsConfig(
       configPath,
       (current) => {
         guard?.check();
-        return updater(current);
+        const next = updater(current);
+        // Snapshot the edit under the same lock as the write, before probing the engine.
+        if (edit) {
+          if (current.port !== undefined && speechPort(current.port) === null)
+            throw new Error(
+              'Invalid tts.port. Set a port from 1 to 65535 before switching voices.'
+            );
+          edit.before = current;
+          edit.after = next;
+        }
+        return next;
       },
       { afterSave: guard?.saved }
     );
@@ -851,7 +874,7 @@ function updateVoiceTts(configPath, updater, files, guard) {
  * @param {string} name
  * @param {{
  *   fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'> & Partial<Pick<typeof fs, 'existsSync'>>,
- *   configFile?: string, userVoicesDir?: string, codecOf?: (file: string) => string | null
+ *   configFile?: string, userVoicesDir?: string, codecOf?: (file: string) => string | null, edit?: TtsEdit
  * }} [deps]
  * @returns {{ voice: string, customVoiceFile: string | null }}
  */
@@ -900,7 +923,9 @@ export function applyVoicePreset(dir, name, deps = {}) {
         updateVoiceTts(
           configPath,
           (cur) => ({ ...cur, voice: own, voiceFile: match.stored }),
-          files
+          files,
+          undefined,
+          deps.edit
         );
         return { voice: own, customVoiceFile: null };
       }
@@ -928,7 +953,9 @@ export function applyVoicePreset(dir, name, deps = {}) {
       else if (existing) customVoiceFile = existing;
       return next;
     },
-    files
+    files,
+    undefined,
+    deps.edit
   );
   return { voice, customVoiceFile };
 }
@@ -1071,7 +1098,7 @@ export function voicePresetLines(config, deps = {}) {
  * @param {{
  *   model?: string, device?: string, steps?: number | null, codecDecoder?: string | null
  * }} update
- * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'>, configFile?: string, guard?:ActivationGuard }} [deps]
+ * @param {{ fs?: Pick<typeof fs, 'readFileSync' | 'writeFileSync'>, configFile?: string, guard?:ActivationGuard, edit?:TtsEdit }} [deps]
  * @returns {{
  *   preset: string | null,
  *   model: string,
@@ -1221,7 +1248,8 @@ export function applyModelConfig(_dir, update, deps = {}) {
       return next;
     },
     deps.fs,
-    deps.guard
+    deps.guard,
+    deps.edit
   );
   return result;
 }
@@ -1295,7 +1323,8 @@ export function engineUp(port) {
 /** @param {string} name @param {number} pid */
 function writePid(name, pid) {
   fs.mkdirSync(STATE_DIR, { recursive: true });
-  fs.writeFileSync(path.join(STATE_DIR, name), JSON.stringify({ pid }));
+  const started = name === 'server.pid' ? processIdentity(pid)?.started : undefined;
+  fs.writeFileSync(path.join(STATE_DIR, name), JSON.stringify({ pid, started }));
 }
 
 /** What startEngine and reloadEngine need, for the engine on `config.port`. @param {VoiceConfig} config */
@@ -1309,9 +1338,128 @@ const engineDeps = (config) => ({
 
 const ENGINE_DOWN = 'engine is down: run voice.js on to start it';
 
+/** @param {number} pid @param {number} [port] */
+function processIdentity(pid, port) {
+  const windows = process.platform === 'win32';
+  const result = windows
+    ? spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          '[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);' +
+            (port
+              ? `if (!(Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -LocalPort ${port} -OwningProcess ${pid} -ErrorAction SilentlyContinue)) {exit 1};`
+              : '') +
+            `$p = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'; if ($p) { ([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds(); $p.CommandLine }`,
+        ],
+        { encoding: 'utf8', windowsHide: true, timeout: 8000 }
+      )
+    : spawnSync('ps', ['-ww', '-p', String(pid), '-o', 'lstart=', '-o', 'command='], {
+        encoding: 'utf8',
+        timeout: 5000,
+        env: { ...process.env, LC_ALL: 'C' },
+      });
+  if (result.status !== 0 || !result.stdout.trim()) return null;
+  const line = result.stdout.trim();
+  const cut = windows ? line.indexOf('\n') : 24;
+  const started = windows ? Number(line.slice(0, cut)) : Date.parse(line.slice(0, cut));
+  if (!(started > 0)) return null;
+  return { started: String(started), command: line.slice(cut).trim() };
+}
+
+/** Restrict the lookup to the local listening socket and the recorded PID.
+ * @param {number} pid @param {number} port
+ */
+function ownsListener(pid, port) {
+  if (process.platform === 'win32') return true; // Checked in the same PowerShell query.
+  if (process.platform === 'linux') {
+    const address = '0100007F:' + port.toString(16).toUpperCase().padStart(4, '0');
+    const socket = fs
+      .readFileSync('/proc/self/net/tcp', 'utf8')
+      .split('\n')
+      .map((line) => line.trim().split(/\s+/))
+      .find((fields) => fields[1] === address && fields[3] === '0A');
+    if (!socket?.[9]) return false;
+    const fd = '/proc/' + pid + '/fd';
+    return fs.readdirSync(fd).some((name) => {
+      try {
+        return fs.readlinkSync(path.join(fd, name)) === 'socket:[' + socket[9] + ']';
+      } catch {
+        return false;
+      }
+    });
+  }
+  const probe = spawnSync(
+    'lsof',
+    ['-nP', '-a', '-p', String(pid), '-iTCP@127.0.0.1:' + port, '-sTCP:LISTEN', '-Fp'],
+    { encoding: 'utf8', timeout: 5000 }
+  );
+  return probe.status === 0 && lsofHasPid(probe.stdout, pid);
+}
+
+/** @param {string} stateDir @param {string} speech @param {number} configuredPort */
+function speechServerPid(stateDir, speech, configuredPort) {
+  try {
+    const file = path.join(stateDir, 'server.pid');
+    const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const { pid } = record;
+    const port = speechPort(configuredPort);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || port === null) return null;
+    const identity = processIdentity(pid, port);
+    if (
+      !identity ||
+      !matchesSpeechServer(identity.command, speech, port) ||
+      !ownsListener(pid, port)
+    )
+      return null;
+    // Legacy records predate start stamps. A newer process cannot have written that PID file.
+    const matches =
+      'started' in record
+        ? sameSpeechProcess(record.started, identity.started)
+        : Number(identity.started) <= fs.statSync(file).mtimeMs;
+    return matches ? Number(pid) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A slow HTTP response still means a listener is occupying the port.
+ * @param {number} port
+ */
+async function engineListening(port) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: '127.0.0.1', port });
+    const done = (/** @type {boolean} */ busy) => {
+      socket.destroy();
+      resolve(busy);
+    };
+    socket.setTimeout(2000, () => done(true));
+    socket.once('connect', () => done(true));
+    socket.once('error', (err) =>
+      done(/** @type {NodeJS.ErrnoException} */ (err).code !== 'ECONNREFUSED')
+    );
+  });
+}
+
 /** Reloads a running engine and reports the result. @param {VoiceConfig} config */
 async function reloadRunningEngine(config) {
-  const result = await reloadEngine(config, STATE_DIR, engineDeps(config));
+  const ownershipError = () =>
+    new Error(
+      `Missing or stale server.pid for the running speech engine on port ${config.port}. Stop it from the installation that started it, then retry.`
+    );
+  if (!fs.existsSync(path.join(STATE_DIR, 'server.pid'))) throw ownershipError();
+  const result = await reloadEngine(config, STATE_DIR, {
+    ...engineDeps(config),
+    listening: () => engineListening(config.port),
+    claim: claimGeneration,
+    stop: ownedStop(() => {
+      const owner = speechServerPid(STATE_DIR, config.speech, config.port);
+      if (!owner) throw ownershipError();
+      return owner;
+    }),
+  });
   if (!result.ok) throw new Error(result.message);
   console.log(result.message);
 }
@@ -1372,12 +1520,45 @@ const modelChanged = (prev, next) =>
 function restoreTts(file, previous, saved) {
   updateTtsConfig(file, (current) => {
     for (const key of new Set([...Object.keys(previous), ...Object.keys(saved)])) {
+      if (
+        key === 'irodori' &&
+        isObject(current[key]) &&
+        !isDeepStrictEqual(current[key], saved[key])
+      ) {
+        const options = { ...current[key] };
+        for (const option of ['steps', 'codecDecoder']) {
+          if (!isDeepStrictEqual(options[option], saved[key]?.[option])) continue;
+          if (Object.hasOwn(previous[key] ?? {}, option)) options[option] = previous[key][option];
+          else delete options[option];
+        }
+        current[key] = options;
+        continue;
+      }
       if (!isDeepStrictEqual(current[key], saved[key])) continue;
       if (Object.hasOwn(previous, key)) current[key] = previous[key];
       else delete current[key];
     }
     return current;
   });
+}
+
+/**
+ * Keep the saved selection in sync with the running engine on failed model and voice switches.
+ * @param {VoiceConfig} config
+ * @param {VoiceConfig} prev
+ * @param {string} configFile
+ * @param {TtsEdit} edit
+ */
+async function reloadOrRestore(config, prev, configFile, edit) {
+  try {
+    await reloadRunningEngine(config);
+  } catch (error) {
+    restoreTts(configFile, edit.before, edit.after);
+    if (await engineListening(prev.port)) throw error;
+    const restored = await startEngine(prev, engineDeps(prev));
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message}\nPrevious model: ${restored.message}`, { cause: error });
+  }
 }
 
 /**
@@ -1401,12 +1582,14 @@ async function changeModel(prev, opts, configFile, command, guard) {
       throw new Error('PDD models require speech.cpp 0.19.0 or later\nFix: run speech update');
     }
   }
-  const previous = loadRawConfig(configFile).tts ?? {};
-  const applied = applyModelConfig(DIR, opts, { configFile, guard });
+  const edit = { before: {}, after: {} };
+  const applied = applyModelConfig(DIR, opts, { configFile, guard, edit });
   const config = loadConfig(configFile, { voiceDir: DIR });
   printModel(command === 'model' ? 'config.json updated' : 'model', applied);
   const changed = modelChanged(prev, config);
-  const running = (changed || command === 'model') && (await engineUp(config.port));
+  const running =
+    (changed || command === 'model') &&
+    ((await engineUp(config.port)) || (await engineListening(config.port)));
   if (!changed || !running) {
     if (command === 'model') {
       console.log(
@@ -1415,15 +1598,7 @@ async function changeModel(prev, opts, configFile, command, guard) {
     }
     return { config, reloaded: false };
   }
-  const saved = loadRawConfig(configFile).tts ?? {};
-  try {
-    await reloadRunningEngine(config);
-  } catch (error) {
-    restoreTts(configFile, previous, saved);
-    const restored = await startEngine(prev, engineDeps(prev));
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`${message}\nPrevious model: ${restored.message}`, { cause: error });
-  }
+  await reloadOrRestore(config, prev, configFile, edit);
   return { config, reloaded: true };
 }
 
@@ -1622,7 +1797,8 @@ async function main(argv = process.argv.slice(2), own, guard) {
       return 0;
     }
     const prev = config;
-    const applied = applyVoicePreset(DIR, rest.join(' '), { configFile });
+    const edit = { before: {}, after: {} };
+    const applied = applyVoicePreset(DIR, rest.join(' '), { configFile, edit });
     config = loadConfig(configFile, { voiceDir: DIR });
     console.log(`config.json updated: voice="${applied.voice}" (${config.voiceFile})`);
     if (applied.customVoiceFile) {
@@ -1630,7 +1806,10 @@ async function main(argv = process.argv.slice(2), own, guard) {
         `note: your voiceFile "${applied.customVoiceFile}" still wins: remove it from config.json to use the ${applied.voice} file`
       );
     }
-    await reloadIfUp(config, prev.voice !== config.voice || prev.voiceFile !== config.voiceFile);
+    if (!(await engineUp(config.port)) && !(await engineListening(config.port)))
+      console.log(ENGINE_DOWN);
+    else if (prev.voice !== config.voice || prev.voiceFile !== config.voiceFile)
+      await reloadOrRestore(config, prev, configFile, edit);
     return 0;
   }
   if (command === 'asr') {
@@ -1682,7 +1861,13 @@ async function main(argv = process.argv.slice(2), own, guard) {
     return failed ? 1 : 0;
   }
   if (command === 'off') {
-    if (await stopEngineAndWait(config, STATE_DIR)) {
+    const stop = ownedStop(() => speechServerPid(STATE_DIR, config.speech, config.port));
+    if (
+      await stopEngineAndWait(config, STATE_DIR, {
+        stop: (dir) => stopEngine(dir, { claim: claimGeneration, stop }),
+        up: () => engineListening(config.port),
+      })
+    ) {
       console.log('engine and playback stopped');
       return 0;
     }

@@ -226,7 +226,34 @@ export function minimalMotions(rig) {
       cues[name] = { description: `the ${expression} expression`, expression, duration: 3 };
     }
   }
-  return { schema: 1, ...(resolveClip(rig, 'Idle') && { idleClip: 'Idle' }), cues };
+  // Exports without motions.json still need a stationary target to turn cursor tracking off.
+  // Recognize Emma by her authored outfit switches, independent of the import folder name.
+  const outfit = rig.parameters.find((p) => p.id === 'ParamOutfit');
+  const wardrobe =
+    outfit &&
+    outfit.min <= 0 &&
+    outfit.max >= 2 &&
+    ['emma_B3_Lily', 'emma_C1_Nightfall', 'emma_D6_Nidone'].every((name) =>
+      rig.expressions.includes(name)
+    );
+  return {
+    schema: 1,
+    ...(resolveClip(rig, 'Idle') && { idleClip: 'Idle' }),
+    looks: { user: [0, 0] },
+    ...(wardrobe && {
+      states: {
+        outfit: {
+          default: 'lily',
+          options: {
+            lily: { ParamOutfit: 0 },
+            nightfall: { ParamOutfit: 1 },
+            nidone: { ParamOutfit: 2 },
+          },
+        },
+      },
+    }),
+    cues,
+  };
 }
 
 /**

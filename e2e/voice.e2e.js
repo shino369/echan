@@ -250,6 +250,11 @@ test('restores the model settings when reloading throws before the engine stops'
   const before = config().tts;
   const blockedVoiceDir = path.join(ctx.home, 'blocked-voice');
   mkdirSync(path.join(blockedVoiceDir, 'state', 'generation'), { recursive: true });
+  // The test process hosts the fake engine. Reach the blocked generation write before any stop.
+  writeFileSync(
+    path.join(blockedVoiceDir, 'state', 'server.pid'),
+    JSON.stringify({ pid: process.pid })
+  );
   await expect(
     promisify(execFile)(
       process.execPath,

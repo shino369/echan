@@ -10,7 +10,7 @@
   <img src="docs/preview.webp" width="480" alt="エージェントが失敗していたテストを修正したターミナルの隣で、画面の方に身を乗り出して両拳を上げ、得意げにウインクしながらセリフ枠で「おじさん、テスト全部通ったよ♡ えらいでしょ？」と話すエーちゃん">
 </p>
 
-エーちゃんのモデルはこのリポジトリには含まれていません。個人利用の条件（[LICENSE](LICENSE) を参照）のもとで公式リリースアセットを取得するか、[live2d-from-image](https://github.com/shino369/live2d-from-image) で書き出した独自のモデルをインポートしてください。
+エーちゃんと Emma（GPTちゃん、白竜のエマ）のモデルは公式リリースから別途ダウンロードできます。ご自身の端末での個人・非商用利用に限ります（[LICENSE](LICENSE) を参照）。[live2d-from-image](https://github.com/shino369/live2d-from-image) で書き出した独自のモデルもインポートできます。
 
 設計：[docs/design.md](docs/design.md) · アバターの内部仕様：[docs/avatar.md](docs/avatar.md) · 音声の内部仕様：[docs/voice.md](docs/voice.md)
 
@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/6e03bd7e-e33c-4885-ba8d-2cfbea1d484d
 - **2 段階のエージェント制御** — 小規模なモデルでも安定して扱える短いキュー名（`echan cue teasing`、`echan state outfit=pop`）に加え、任意のリグパラメーター、表情、クリップ、タイムラインを直接制御できます。
 - **4 通りの独立した動作モード** — 音声＋アバター、音声のみ、アバターのみ、両方オフの 4 通りから選べます。
 - **ローカル専用の IPC** — ユーザーごとの Unix ソケット（パーミッション 0600）または Windows 名前付きパイプを使用し、ユーザーごとの `auth.token` で認証します。TCP ポートや外部ホスティングサービスは使いません。
-- **独自のモデルと音声に対応** — `echan fetch` で固定版のエーちゃん v2.3 モデルを導入できるほか、任意の [live2d-from-image](https://github.com/shino369/live2d-from-image) WebGL 書き出しデータや独自のリファレンス音声を取り込めます。
+- **独自のモデルと音声に対応** — `echan fetch` でエーちゃん v2.3 と Emma を導入できるほか、任意の [live2d-from-image](https://github.com/shino369/live2d-from-image) WebGL 書き出しデータや独自のリファレンス音声を取り込めます。
 
 ## 動作要件
 
@@ -41,14 +41,18 @@ https://github.com/user-attachments/assets/6e03bd7e-e33c-4885-ba8d-2cfbea1d484d
 ```bash
 git clone https://github.com/shino369/echan.git && cd echan
 pnpm install
-node cli/echan.js fetch          # E-chan v2.3 model (verified against assets.json)
+node cli/echan.js fetch          # install missing models (E-chan v2.3 and Emma)
 node cli/echan.js voice install  # speech.cpp engine via its official installer (skip if installed)
 node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
-node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
+node cli/echan.js avatar on      # show the selected avatar (and/or: voice on)
 node cli/echan.js install        # hooks and skills for Claude Code, Codex, agy
 ```
 
-`fetch` はバージョン固定のエーちゃんモデルリリースアセット（`model-v2.3`）をダウンロードし、[assets.json](assets.json) と照合してバイトサイズと SHA-256 を検証します。このモデルは個人・非商用のローカル利用に限定されます。詳細は [LICENSE](LICENSE) を参照してください。
+`fetch` はエーちゃん（`model-v2.3`）と Emma（`v0.3.9`）のうち、未導入のモデルだけをインストールします。ダウンロードしたファイルのサイズと SHA-256 を [assets.json](assets.json) と照合します。既存のモデルフォルダーと現在のモデル選択はそのままです。
+
+Emma に切り替えるには `node cli/echan.js model Emma` を実行するか、トレイの **Model → Emma** を選びます。初期衣装は **lily** です。**Outfit** で **nightfall** や **nidone** に着替えられます。**Follow cursor** で、Emma がカーソルを目で追うかどうかを切り替えられます。初期設定はオンです。
+
+片方だけをインストールするには `fetch --model emma` または `fetch --model echan` を使います。`--model` を省略した場合、`--file` と `--force` はエーちゃんだけが対象です。
 
 `voice install` は speech.cpp の公式インストーラー（`install.ps1` または `install.sh`）をダウンロードして実行します。`--version X.Y.Z` は使用するリリースを指定し、`--no-modify-path` は `PATH` を変更しません。Irodori のモデル重みは初めて `voice on` を実行したときにダウンロードされます。Drama-3 は手動でのダウンロードが必要です（[docs/voice.md](docs/voice.md) を参照）。
 
@@ -67,7 +71,7 @@ node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.js
 node cli/echan.js import <Cubism モデルのフォルダー | path/to/model.model3.json>
 ```
 
-`import` はランタイム、リグ、`rig.json` をデータフォルダーの `models/avatars/<name>/`（macOS では `~/Library/Application Support/echan/models/avatars/`、Windows では `%APPDATA%\echan\models\avatars\`。名前は `--name <name>` を指定しなければ取り込み元から決まります）に書き出し、`config.json` で選択して起動中のアプリを再読み込みします。`--model3` はビューアーのクリップに名前を付けるためのものです。`--out <dir>` は選択を変えずに直接フォルダーへ書き出します。`fetch` で入れた内蔵のエーちゃんモデルは `<data>/model/` のままです。
+`import` はランタイム、リグ、`rig.json` をデータフォルダーの `models/avatars/<name>/`（macOS では `~/Library/Application Support/echan/models/avatars/`、Windows では `%APPDATA%\echan\models\avatars\`。名前は `--name <name>` を指定しなければ取り込み元から決まります）に書き出し、`config.json` で選択して起動中のアプリを再読み込みします。`--model3` はビューアーのクリップに名前を付けるためのものです。`--out <dir>` は選択を変えずに直接フォルダーへ書き出します。`fetch` でのインストール先は、エーちゃんが `<data>/model/`、Emma が `<data>/models/avatars/Emma/` です。
 
 モデルの切り替えはトレイの **Model** メニューか `node cli/echan.js model <name>` で行います（`model` だけならインストール済みモデルと現在の選択を一覧表示）。トレイの **Import** メニューではモデルのフォルダー・ビューアー HTML・音声サンプルを OS のファイル選択ダイアログから取り込めます。**Open models folder** は `models/`（`avatars/` と `voices/` を置く場所）を開くので、フォルダーを手で追加・削除もできます。
 
@@ -182,7 +186,7 @@ node cli/echan.js uninstall --scope global
 ```bash
 pnpm plugin add --url shino369/echan --hook echan --skill echan asmr   # or --dir <echan>
 pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
-pnpm plugin run echan fetch                 # the E-chan model (verified against assets.json)
+pnpm plugin run echan fetch                 # install missing models (E-chan v2.3 and Emma)
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
@@ -214,12 +218,13 @@ pnpm test:e2e # Playwright against Electron; needs an imported model (or ECHAN_E
 ### モデルのリリース手順（メンテナー向け）
 
 ```bash
-node cli/echan.js pack-model --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
+node cli/echan.js pack-model --model echan --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
 gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
+node cli/echan.js pack-model --model Emma --version 0.3.9 --out /tmp
 ```
 
-`fetch` がそのアーカイブのみを受け入れるよう、リリースに合わせて `assets.json` をコミットしてください。
+`emma-model-0.3.9.tar.gz` をアプリのリリース `v0.3.9` に添付してください。`fetch` が両方のアーカイブを検証できるよう、更新した `assets.json` をコミットしてください。
 
 ## ライセンス
 
-プログラム本体（デスクトップアプリ、CLI、フック、スキル、モーションセット、テスト、ドキュメント）は MIT ライセンスです。エーちゃんのモデル、イラスト、アプリアイコン（`assets/`）、README プレビュー（`docs/preview.webp`）、デモ動画は対象外であり、ZipZipPipe によるオリジナルキャラクターコンセプトに基づき、shino369 が全著作権を留保します（個人・非商用のローカル利用のみ許可）。Google の公式キャラクターではありません。同梱の Yusei Magic と LXGW WenKai TC のフォント（OFL 1.1）およびインポートされる PSD2Live ランタイム（MIT）は、それぞれのライセンスに従います。詳細は [LICENSE](LICENSE) を参照してください。
+プログラム本体（デスクトップアプリ、CLI、フック、スキル、モーションセット、テスト、ドキュメント）は MIT ライセンスです。エーちゃんと Emma のモデルとイラスト、アプリアイコン（`assets/`）、README プレビュー（`docs/preview.webp`）、デモ動画は、ご自身の端末での個人・非商用利用に限ります。これらの作品の権利は shino369 が、キャラクター原案の権利は ZipZipPipe がそれぞれ保有します。エーちゃんは Google の公式キャラクターではありません。Emma は OpenAI とは無関係で、同社の公認を受けていません。同梱の Yusei Magic と LXGW WenKai TC のフォント（OFL 1.1）およびインポートされる PSD2Live ランタイム（MIT）は、それぞれのライセンスに従います。詳細は [LICENSE](LICENSE) を参照してください。

@@ -46,6 +46,72 @@ function run(/** @type {LipSync} */ lip, /** @type {Float32Array} */ signal) {
 }
 
 describe('LipSync', () => {
+  it('distinguishes a high I resonance from the second harmonic of a bright voice', () => {
+    // A strong 425 Hz fundamental, its second harmonic, and a much higher
+    // resonance near 3.4 kHz, as in sustained Japanese I from the calm voice.
+    const samples = Float32Array.from({ length: RATE }, (_, i) => {
+      const phase = (2 * Math.PI * 425 * i) / RATE;
+      return (
+        0.25 *
+        (Math.sin(phase) +
+          0.16 * Math.sin(phase * 2) +
+          0.1 * Math.sin(phase * 8) +
+          0.07 * Math.sin(phase * 9))
+      );
+    });
+    const { vowels } = run(new LipSync(RATE), samples);
+    expect(vowels.ParamI).toBeGreaterThan(vowels.ParamO);
+    expect(vowels.ParamI).toBeGreaterThan(vowels.ParamE);
+  });
+
+  it('retains O when the second harmonic dominates the higher resonance', () => {
+    const samples = Float32Array.from({ length: RATE }, (_, i) => {
+      const phase = (2 * Math.PI * 425 * i) / RATE;
+      return 0.15 * (Math.sin(phase) + 1.5 * Math.sin(phase * 2) + 0.05 * Math.sin(phase * 8));
+    });
+    const { vowels } = run(new LipSync(RATE), samples);
+    expect(vowels.ParamO).toBeGreaterThan(0.7);
+  });
+
+  it('only uses a single unambiguous vowel for a spoken line, with the original volume gate', () => {
+    const lip = new LipSync(RATE);
+    const tone = vowel(900, 1440, 0.7);
+    for (const [line, id] of [
+      ['「あー！」', 'A'],
+      ['いーーーーっ！', 'I'],
+      ['ウウー', 'U'],
+      ['『いー！』', 'I'],
+      ['えぇ…', 'E'],
+      ['お～', 'O'],
+    ]) {
+      lip.setLine(line);
+      const heard = run(lip, tone);
+      expect(heard.vowels['Param' + id]).toBeGreaterThan(0.9);
+      expect(heard.open).toBeGreaterThan(0.5);
+      expect(heard.vowels.ParamRoundU).toBe(heard.vowels.ParamU);
+      expect(heard.vowels.ParamRoundO).toBe(heard.vowels.ParamO);
+    }
+    const silence = run(lip, new Float32Array(RATE));
+    expect(silence.open).toBe(0);
+    expect(silence.vowels.ParamO).toBe(0);
+    for (const line of ['いーね', 'イエ', 'いー、おー', 'いっしょ', '', 'I']) {
+      lip.setLine('いー');
+      lip.setLine(line);
+      expect(run(lip, tone).vowels.ParamA).toBeGreaterThan(0.7);
+    }
+  });
+
+  it('keeps a known sustained U when high frequencies obscure the formants', () => {
+    const lip = new LipSync(RATE);
+    lip.setLine('うーーーー！');
+    const noisy = Float32Array.from(
+      { length: RATE / 2 },
+      (_, i) => 0.16 * Math.sin((2 * Math.PI * 4150 * i) / RATE)
+    );
+    expect(run(lip, noisy).vowels.ParamU).toBeGreaterThan(0.9);
+    expect(run(lip, new Float32Array(RATE)).vowels.ParamU).toBe(0);
+  });
+
   it('keeps the mouth closed on silence', () => {
     const result = run(new LipSync(RATE), new Float32Array(RATE));
     expect(result.open).toBe(0);

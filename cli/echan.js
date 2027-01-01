@@ -53,7 +53,8 @@ import { startApp } from '../src/daemon/app.js';
 import { install, uninstall } from '../install/index.js';
 import { dshHome, HARNESSES } from '../install/targets.js';
 import { recordClone, setup } from './setup.js';
-import { download, installModel, packModel, pinnedModel } from './assets.js';
+import { checkInstallTarget, download, installModel, packModel, pinnedModel } from './assets.js';
+import { assertModelSpelling } from '../src/tools/import-files.js';
 import { installSpeech } from './speech.js';
 import { loadConfig, VOICE_LANGUAGES } from '../src/voice/config.js';
 import { importViewer } from '../src/tools/import-viewer.js';
@@ -128,9 +129,9 @@ Setup
                                   DSH setup, use --harness dsh --scope global
   uninstall [--harness …] [--scope …] [--project <dir>]
                                   Remove exactly what install added
-  fetch [--file <archive>] [--force]
-                                  Install the E-chan model release (personal-use terms in LICENSE),
-                                  checked against the SHA-256 pinned in assets.json
+  fetch [--model echan|emma] [--file <archive>] [--force]
+                                  Install missing E-chan and Emma models, preserving the selection.
+                                  --file and --force default to E-chan. See LICENSE for personal use.
   pack-model --version <v> [--model <name>] [--out <dir>]
                                   Maintainer: pack the active model (or --model <name>) as a release
                                   asset and pin it
@@ -781,27 +782,68 @@ async function runSetup(args, deps) {
 async function runFetch(args, deps) {
   const { values } = parseArgs({
     args,
-    options: { file: { type: 'string' }, force: { type: 'boolean', default: false } },
+    options: {
+      model: { type: 'string' },
+      file: { type: 'string' },
+      force: { type: 'boolean', default: false },
+    },
   });
   const root = deps.root ?? ROOT;
-  const model = pinnedModel(path.join(root, 'assets.json'));
-  const target = deps.modelDir ?? modelDir();
-  let archive = values.file && path.resolve(values.file);
+  const file = path.join(root, 'assets.json');
+  const selected = values.model?.toLowerCase();
+  if (selected !== undefined && selected !== 'emma' && selected !== 'echan')
+    throw new UsageError('fetch --model takes echan or emma');
+  // A local file and the legacy replacement flag always address one archive.
+  const pins = JSON.parse(readFileSync(file, 'utf8'));
+  // A missing or all-null optional pin is a placeholder. Partial releases must still validate.
+  const emptyEmma =
+    pins.emma == null ||
+    (typeof pins.emma === 'object' &&
+      !Array.isArray(pins.emma) &&
+      Object.values(pins.emma).every((v) => v == null));
+  const both = !selected && !values.file && !values.force && !emptyEmma;
+  const names = both ? ['echan', 'emma'] : [selected ?? 'echan'];
+  for (const name of names) {
+    const emma = name === 'emma';
+    const model = pinnedModel(pins, emma ? 'emma' : 'model');
+    const target = emma
+      ? modelDirFor('Emma', cliCtx(deps))
+      : (deps.modelDir ?? modelDir(cliCtx(deps)));
+    const label = emma ? 'Emma' : 'E-chan';
+    if (!values.file && !values.force && isModelDir(target)) {
+      if (emma) assertModelSpelling(target);
+      deps.out(`Keeping installed ${label} model in ${target}`);
+      continue;
+    }
+    await fetchOne(
+      deps,
+      { model, modelDir: target, library: emma, force: values.force },
+      label,
+      values.file
+    );
+  }
+  deps.out('The model is for personal use only; see LICENSE.');
+  return 0;
+}
+
+/** @param {Deps} deps @param {import('./assets.js').InstallTarget} destination @param {string} label @param {string|undefined} local */
+async function fetchOne(deps, destination, label, local) {
+  const { model, modelDir: target } = destination;
+  let archive = local && path.resolve(local);
   /** @type {string | null} */
   let temp = null;
   try {
     if (!archive) {
+      checkInstallTarget(destination);
       mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
       temp = mkdtempSync(path.join(path.dirname(target), '.download-'));
       archive = path.join(temp, model.name);
       deps.out(`Downloading ${model.name} (${(model.bytes / 1e6).toFixed(1)} MB)`);
       await download(model, archive, deps.fetch);
     }
-    const result = await installModel({ archive, model, modelDir: target, force: values.force });
-    deps.out(`Installed E-chan model ${model.version} in ${result.modelDir}`);
+    const result = await installModel({ archive, ...destination });
+    deps.out(`Installed ${label} model ${model.version} in ${result.modelDir}`);
     if (result.kept) deps.out(`The previous model is kept in ${result.kept}`);
-    deps.out('The model is for personal use only; see LICENSE.');
-    return 0;
   } finally {
     if (temp) rmSync(temp, { recursive: true, force: true });
   }
@@ -841,6 +883,8 @@ async function runPackModel(args, deps) {
     }
   }
   const { file, model } = await packModel({
+    // The active model or ECHAN_MODEL can select Emma even without an explicit flag.
+    emma: /^emma(?:-r\d+)?$/i.test(path.basename(source)),
     modelDir: source,
     licenseFile: path.join(root, 'LICENSE'),
     outDir: path.resolve(values.out ?? '.'),

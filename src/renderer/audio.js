@@ -11,7 +11,7 @@ const WINDOW = 2048;
  * @typedef {{
  *   id: number, rate: number, generation: string | null, clock: StreamClock, lip: LipSync, carry: Uint8Array,
  *   chunks: { start: number, samples: Float32Array }[], sources: AudioBufferSourceNode[],
- *   ended: boolean, finish: () => void, done: Promise<void>
+ *   lineOffset: number, ended: boolean, finish: () => void, done: Promise<void>
  * }} Stream
  */
 
@@ -73,6 +73,7 @@ export function createAudio({ muted, onChunk, onEnd }) {
       generation,
       clock: new StreamClock(rate, LEAD),
       lip: new LipSync(rate),
+      lineOffset: -1,
       carry: new Uint8Array(0),
       chunks: [],
       sources: [],
@@ -130,7 +131,15 @@ export function createAudio({ muted, onChunk, onEnd }) {
     if (!stream || !ctx) return null;
     if (gain) gain.gain.value = muted() ? 0 : 1;
     const heard = ctx.currentTime - (ctx.outputLatency || 0);
-    for (const chunk of chunks.due(stream.generation, stream.clock.position(heard))) onChunk(chunk);
+    for (const chunk of chunks.due(stream.generation, stream.clock.position(heard))) {
+      // Any accepted line ends the previous hint, even an unscoped
+      // dialogue event. Only a matching stream can supply a new one.
+      if (chunk.offset < stream.lineOffset) continue;
+      stream.lineOffset = chunk.offset;
+      const timed = stream.generation && stream.generation === chunk.generation;
+      stream.lip.setLine(timed ? chunk.text : '');
+      onChunk(chunk);
+    }
     const at = stream.clock.sampleAt(heard);
     // Before the first sample (lead) or in an underrun gap the window is silent.
     const window = new Float32Array(WINDOW);

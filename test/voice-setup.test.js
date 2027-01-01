@@ -91,7 +91,7 @@ function putWorker(/** @type {string} */ file) {
   const source =
     process.platform === 'win32'
       ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'where.exe')
-      : '/bin/true';
+      : '/usr/bin/true';
   copyFileSync(source, file);
   chmodSync(file, 0o700);
 }

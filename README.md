@@ -15,8 +15,9 @@ dialogue box, and reactions to the agent's work. Voice and avatar switch on and 
   <img src="docs/preview.webp" width="480" alt="E-chan beside a terminal where an agent fixed failing tests; she leans toward it, raises her fists, and winks smugly, saying おじさん、テスト全部通ったよ♡ えらいでしょ？ in her dialogue box">
 </p>
 
-The E-chan model is not committed to this repository: fetch the official release asset under
-personal-use terms (see [LICENSE](LICENSE)), or import your own
+Download the E-chan and Emma (GPTちゃん, 白竜のエマ) models separately from the official releases
+for personal, non-commercial use on your own machine (see [LICENSE](LICENSE)). You can also
+import your own
 [live2d-from-image](https://github.com/shino369/live2d-from-image) export.
 
 Design: [docs/design.md](docs/design.md) · Avatar internals: [docs/avatar.md](docs/avatar.md) ·
@@ -40,7 +41,7 @@ https://github.com/user-attachments/assets/6e03bd7e-e33c-4885-ba8d-2cfbea1d484d
 - **Four independent modes** — run voice + avatar, voice only, avatar only, or both off.
 - **Local-only IPC** — per-user Unix socket (mode 0600) or Windows named pipe authenticated with a
   per-user `auth.token`. No TCP port and no hosted service.
-- **Bring your own model & voice** — install the pinned E-chan v2.3 model with `echan fetch`, or
+- **Bring your own model & voice** — install E-chan v2.3 and Emma with `echan fetch`, or
   bring any [live2d-from-image](https://github.com/shino369/live2d-from-image) WebGL export and
   custom reference audio.
 
@@ -58,16 +59,23 @@ https://github.com/user-attachments/assets/6e03bd7e-e33c-4885-ba8d-2cfbea1d484d
 ```bash
 git clone https://github.com/shino369/echan.git && cd echan
 pnpm install
-node cli/echan.js fetch          # E-chan v2.3 model (verified against assets.json)
+node cli/echan.js fetch          # install missing models (E-chan v2.3 and Emma)
 node cli/echan.js voice install  # speech.cpp engine via its official installer (skip if installed)
 node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
-node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
+node cli/echan.js avatar on      # show the selected avatar (and/or: voice on)
 node cli/echan.js install        # hooks and skills for Claude Code, Codex, agy
 ```
 
-`fetch` downloads the pinned E-chan model release asset (`model-v2.3`) and verifies its byte size
-and SHA-256 against [assets.json](assets.json). The model is for personal, non-commercial local use
-only; see [LICENSE](LICENSE).
+`fetch` installs E-chan (`model-v2.3`) and Emma (`v0.3.9`), skipping any installed models. It
+checks each download’s size and SHA-256 against [assets.json](assets.json) and leaves existing
+model folders and your current selection unchanged.
+
+To switch to Emma, run `node cli/echan.js model Emma` or choose **Model → Emma** in the tray.
+Her default outfit is **lily**. Choose **nightfall** or **nidone** under **Outfit** to change it.
+The **Follow cursor** toggle controls whether Emma watches the pointer. It’s on by default.
+
+To install just one model, use `fetch --model emma` or `fetch --model echan`. Without `--model`,
+`--file` and `--force` apply only to E-chan.
 
 `voice install` downloads speech.cpp's official installer (`install.ps1` or `install.sh`) and runs
 it; `--version X.Y.Z` picks a release and `--no-modify-path` leaves `PATH` alone. Irodori weights
@@ -94,8 +102,8 @@ node cli/echan.js import <path/to/cubism-model-folder | path/to/model.model3.jso
 folder (macOS `~/Library/Application Support/echan/models/avatars/`, Windows
 `%APPDATA%\echan\models\avatars\`; the name comes from the source unless `--name <name>` is
 given), selects it in `config.json`, and reloads a running app. `--model3` gives a viewer's clips
-their names; `--out <dir>` writes straight to a folder without changing the selection. The
-built-in E-chan model from `fetch` stays in `<data>/model/`.
+their names; `--out <dir>` writes straight to a folder without changing the selection. `fetch`
+installs E-chan in `<data>/model/` and Emma in `<data>/models/avatars/Emma/`.
 
 Switch models from the tray's **Model** menu or `node cli/echan.js model <name>` (`model` alone
 lists installed models and the active one). The tray's **Import** menu picks a model folder,
@@ -272,7 +280,7 @@ clone's), the `cue`, `state`, `text`, and `params` commands, and `cues` and `rig
 ```bash
 pnpm plugin add --url shino369/echan --hook echan --skill echan asmr   # or --dir <echan>
 pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
-pnpm plugin run echan fetch                 # the E-chan model (verified against assets.json)
+pnpm plugin run echan fetch                 # install missing models (E-chan v2.3 and Emma)
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
@@ -327,17 +335,20 @@ run locally after `node cli/echan.js fetch` (or with `ECHAN_E2E_MODEL`).
 ### Releasing the model (maintainer)
 
 ```bash
-node cli/echan.js pack-model --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
+node cli/echan.js pack-model --model echan --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
 gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
+node cli/echan.js pack-model --model Emma --version 0.3.9 --out /tmp
 ```
 
-Commit `assets.json` with the release so `fetch` accepts exactly that archive.
+Attach `emma-model-0.3.9.tar.gz` to the app release `v0.3.9`. Commit the updated `assets.json`
+so `fetch` can verify both archives.
 
 ## License
 
-The program (desktop app, CLI, hooks, skill, motion set, tests, and docs) is MIT. The E-chan model,
-artwork, app icons (`assets/`), README preview (`docs/preview.webp`), and demo videos are
-excluded: all rights reserved by shino369 (personal, non-commercial local use only), based on
-ZipZipPipe's original character concept. Not an official character of Google. The bundled Yusei
-Magic and LXGW WenKai TC fonts (OFL 1.1) and imported PSD2Live runtime (MIT) keep their own
-licenses. See [LICENSE](LICENSE).
+The program (desktop app, CLI, hooks, skill, motion set, tests, and docs) is MIT. The E-chan and
+Emma models and artwork, app icons (`assets/`), README preview (`docs/preview.webp`), and demo
+videos are for personal, non-commercial use on your own machine only. shino369 reserves all rights
+to these works. ZipZipPipe retains the rights to the original character designs. E-chan is not an
+official Google character. OpenAI has no affiliation with Emma and does not endorse her.
+The bundled Yusei Magic and LXGW WenKai TC fonts (OFL 1.1) and imported PSD2Live runtime (MIT)
+keep their own licenses. See [LICENSE](LICENSE).

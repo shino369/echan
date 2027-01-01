@@ -21,6 +21,9 @@ const BELOW_TOP = 0.42;
 
 /** @param {HTMLElement} el */
 export function createBubble(el) {
+  let tailX = TAIL_X;
+  /** @type {number|undefined} */
+  let eyeLine;
   let enabled = true;
   let spoken = false;
   /** @type {ReturnType<typeof setTimeout> | undefined} */
@@ -56,7 +59,7 @@ export function createBubble(el) {
       width: rect.width,
       area: onScreen(),
       viewportWidth: width,
-      tailX: width * TAIL_X,
+      tailX: width * tailX,
       preferredTail: rect.width - borderRight - width * GAP - halfTail,
       minTail,
       maxTail,
@@ -101,7 +104,8 @@ export function createBubble(el) {
     el.style.right = 'auto';
     const topEdge = area.y > 0 ? area.y + margin : 0;
     const baseBottom = parseFloat(style.bottom);
-    const maxDrop = Math.max(0, height * HEAD_LINE - (height - baseBottom));
+    const above = eyeLine === undefined ? HEAD_LINE : eyeLine - 0.06;
+    const maxDrop = Math.max(0, height * above - (height - baseBottom));
     let dropped = 0;
     if (area.y > 0) {
       const needed = topEdge - el.getBoundingClientRect().top;
@@ -131,7 +135,7 @@ export function createBubble(el) {
       if (boxHeight <= visibleBottom - visibleTop) {
         el.classList.add('below');
         const top = Math.min(
-          Math.max(height * BELOW_TOP, visibleTop),
+          Math.max(height * (eyeLine === undefined ? BELOW_TOP : eyeLine + 0.11), visibleTop),
           Math.max(visibleTop, visibleBottom - boxHeight)
         );
         el.style.top = `${top}px`;
@@ -169,8 +173,11 @@ export function createBubble(el) {
       enabled = on;
       if (!on) hide();
     },
-    /** @param {(Area & { language?: import('../voice/config.js').VoiceLanguage }) | null} area */
-    setArea(area) {
+    /** @param {(Area & { desktop?: Area, language?: import('../voice/config.js').VoiceLanguage }) | null} area
+     * @param {import('../shared/geometry.js').Point} [head] */
+    setArea(area, head) {
+      tailX = head?.x ?? TAIL_X;
+      eyeLine = head?.y;
       visible = area;
       const lang = area?.language === 'zh' ? 'zh-TW' : area?.language;
       if (lang && lang !== el.lang) {

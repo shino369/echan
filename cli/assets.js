@@ -19,6 +19,7 @@ import {
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { MODEL_FILES } from '../src/shared/assets.js';
+import { assertModelSpelling } from '../src/tools/import-files.js';
 
 /** Every model file but the optional web_ui.json. */
 export const REQUIRED_FILES = MODEL_FILES.filter((f) => f !== 'web_ui.json');
@@ -34,7 +35,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 
 /**
  * @typedef {{ version: string, name: string, tag: string, sha256: string, bytes: number }} ModelAsset
- * @typedef {{ schema: 1, model: ModelAsset | { [K in keyof ModelAsset]: null } }} Assets
+ * @typedef {{ schema: 1, model: ModelAsset | { [K in keyof ModelAsset]: null }, emma?: ModelAsset }} Assets
  */
 
 /** @param {string} file @returns {Promise<string>} */
@@ -138,11 +139,17 @@ function extractSafeTarGz(archive, dest) {
 }
 
 /**
- * Packs [modelDir] and LICENSE into `echan-model-<version>.tar.gz` in [outDir] and pins it in
- * [assetsFile].
- * @param {{ modelDir: string, licenseFile: string, outDir: string, version: string, assetsFile: string }} o
+ * Pack only the allowed runtime files and LICENSE. Preserve the other model pin.
+ * @param {{ modelDir: string, licenseFile: string, outDir: string, version: string, assetsFile: string, emma?:boolean }} o
  */
-export async function packModel({ modelDir, licenseFile, outDir, version, assetsFile }) {
+export async function packModel({
+  modelDir,
+  licenseFile,
+  outDir,
+  version,
+  assetsFile,
+  emma = false,
+}) {
   if (!VERSION_RE.test(version)) throw new Error(`version must look like 2.2, got "${version}"`);
   for (const f of REQUIRED_FILES) {
     if (!existsSync(path.join(modelDir, f)))
@@ -153,29 +160,32 @@ export async function packModel({ modelDir, licenseFile, outDir, version, assets
     const files = MODEL_FILES.filter((f) => existsSync(path.join(modelDir, f)));
     for (const f of files) copyFileSync(path.join(modelDir, f), path.join(stage, f));
     copyFileSync(licenseFile, path.join(stage, 'LICENSE'));
-    const name = `echan-model-${version}.tar.gz`;
+    const name = `${emma ? 'emma' : 'echan'}-model-${version}.tar.gz`;
     const out = path.join(outDir, name);
     tar(['-czf', out, ...files, 'LICENSE'], stage);
     /** @type {ModelAsset} */
     const model = {
       version,
       name,
-      tag: `model-v${version}`,
+      tag: emma ? `v${version}` : `model-v${version}`,
       sha256: await sha256File(out),
       bytes: statSync(out).size,
     };
-    writeFileSync(assetsFile, JSON.stringify({ schema: 1, model }, null, 2) + '\n');
+    const pins = existsSync(assetsFile) ? JSON.parse(readFileSync(assetsFile, 'utf8')) : {};
+    pins.schema = 1;
+    pins[emma ? 'emma' : 'model'] = model;
+    writeFileSync(assetsFile, JSON.stringify(pins, null, 2) + '\n');
     return { file: out, model };
   } finally {
     rmSync(stage, { recursive: true, force: true });
   }
 }
 
-/** @param {string} assetsFile @returns {ModelAsset} */
-export function pinnedModel(assetsFile) {
+/** @param {string | Assets} source @param {'model'|'emma'} [key] @returns {ModelAsset} */
+export function pinnedModel(source, key = 'model') {
   /** @type {Assets} */
-  const assets = JSON.parse(readFileSync(assetsFile, 'utf8'));
-  const m = assets.model;
+  const assets = typeof source === 'string' ? JSON.parse(readFileSync(source, 'utf8')) : source;
+  const m = assets[key];
   if (!m?.sha256 || !m.name || !m.tag || !m.version || !m.bytes) {
     throw new Error(
       'no model release is pinned in assets.json yet\nFix: git pull for a newer assets.json, or bring your own model: echan import <Model.html>'
@@ -198,6 +208,13 @@ export function pinnedModel(assetsFile) {
     throw new Error('assets.json has an invalid pinned model entry');
   }
   return /** @type {ModelAsset} */ (m);
+}
+
+/** Recovery flags target one model even when the initial command fetched both.
+ * @param {ModelAsset} model
+ */
+function fetchCommand(model) {
+  return model.name.startsWith('emma-model-') ? 'echan fetch --model emma' : 'echan fetch';
 }
 
 /**
@@ -226,9 +243,11 @@ export async function download(model, file, fetchImpl = fetch) {
   }
   if (!res || !res.ok || !res.body) {
     const status = res?.status ?? 0;
-    throw new Error(
-      `download failed (HTTP ${status}) from ${url}${status === 404 ? '; a private repo needs: gh release download ' + model.tag + ' -R ' + REPO + ' -p ' + model.name + ', then echan fetch --file <it>' : ''}`
-    );
+    const recovery =
+      status === 404
+        ? `\nFor a private release, run gh release download ${model.tag} -R ${REPO} -p ${model.name}, then ${fetchCommand(model)} --file ${model.name}`
+        : '';
+    throw new Error(`download failed (HTTP ${status}) from ${url}${recovery}`);
   }
   const limit = Math.min(model.bytes, MAX_ASSET_BYTES);
   const out = createWriteStream(file, { mode: 0o600 });
@@ -282,24 +301,36 @@ export async function download(model, file, fetchImpl = fetch) {
   }
 }
 
+/** @typedef {{modelDir:string,model:ModelAsset,library?:boolean,force?:boolean}} InstallTarget */
+
+/** Check before downloading and again before replacing any existing files.
+ * @param {InstallTarget} target */
+export function checkInstallTarget({ modelDir, model, force, library }) {
+  if (library) assertModelSpelling(modelDir);
+  if (existsSync(modelDir) && !force) {
+    throw new Error(
+      `${modelDir} already exists. Run ${fetchCommand(model)} --force to replace it (the old folder is kept)`
+    );
+  }
+}
+
 /**
  * Checks [archive] against the pin and installs its model files into [modelDir]. An existing
- * model is kept as `model.old-<time>` with --force, else refused.
- * @param {{ archive: string, model: ModelAsset, modelDir: string, force?: boolean, maxBytes?: number, now?: () => Date }} o
+ * model is backed up with --force, else refused. The returned kept path points
+ * to the old folder or link, outside the set of selectable models.
+ * @param {InstallTarget & {archive:string,maxBytes?:number,now?:()=>Date}} o
  */
 export async function installModel({
   archive,
   model,
   modelDir,
+  library = false,
   force = false,
   maxBytes = MAX_ASSET_BYTES,
   now = () => new Date(),
 }) {
-  if (existsSync(modelDir) && !force) {
-    throw new Error(
-      `${modelDir} already has a model; pass --force to replace it (the old one is kept)`
-    );
-  }
+  const target = { modelDir, model, force, library };
+  checkInstallTarget(target);
   const info = statSync(archive);
   if (!info.isFile()) {
     throw new Error(`${archive} is not a regular file`);
@@ -329,7 +360,11 @@ export async function installModel({
     /** @type {string | undefined} */
     let kept;
     if (existsSync(modelDir)) {
-      kept = `${modelDir}.old-${now().toISOString().replace(/[:.]/g, '-')}`;
+      checkInstallTarget(target);
+      const name = `${path.basename(modelDir)}.old-${now().toISOString().replace(/[:.]/g, '-')}`;
+      // A sibling keeps relative links valid and stays on the same volume.
+      // The model picker excludes dot-prefixed library entries.
+      kept = path.join(parent, library ? '.' + name : name);
       renameSync(modelDir, kept);
     }
     try {

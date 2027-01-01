@@ -26,8 +26,9 @@ test.afterAll(async () => ctx?.app.close());
 
 const RATE = 44100;
 
-/** An "a"-like vowel (220 Hz pulses through resonators at 900 and 1440 Hz) as s16le. @param {number} seconds */
-function vowelPcm(seconds) {
+/** A vowel (220 Hz pulses through two resonators, default "a") as s16le.
+ * @param {number} seconds @param {number} [f1] @param {number} [f2] */
+function vowelPcm(seconds, f1 = 900, f2 = 1440) {
   const n = Math.round(RATE * seconds);
   const y = new Float64Array(n);
   /** @param {Float64Array} x @param {number} f @param {number} bw */
@@ -40,7 +41,7 @@ function vowelPcm(seconds) {
     return out;
   };
   for (let i = 0; i < n; i += Math.round(RATE / 220)) y[i] = 1;
-  const v = resonate(resonate(y, 900, 90), 1440, 110);
+  const v = resonate(resonate(y, f1, 90), f2, 110);
   let peak = 0;
   for (const s of v) peak = Math.max(peak, Math.abs(s));
   const pcm = Buffer.alloc(n * 2);
@@ -111,6 +112,89 @@ async function addCubism(name, mouthId) {
     outDir: path.join(ctx.home, 'models', 'avatars', name),
   });
 }
+
+test('uses a held kana only for the matching samples of the spoken line', async () => {
+  // This ambiguous O-like signal is intentionally the same throughout.
+  const generation = 'kana';
+  for (const [offset, text] of [
+    [0, 'ふつう'],
+    [RATE, '[優しく]いーーーーっ！'],
+    [RATE * 2, 'おはよう'],
+    [RATE * 3, 'いー'],
+  ]) {
+    await request({
+      socketPath: ctx.sock,
+      token: ctx.token,
+      method: 'POST',
+      path: '/v1/chunk',
+      json: { generation, offset, text },
+    });
+  }
+  const { exited } = playPcm(vowelPcm(5, 550, 980), generation);
+  const sequence = /** @type {string[]} */ ([]);
+  let sentLate = false;
+  let ended = false;
+  void exited.then(() => {
+    ended = true;
+  });
+  while (!ended) {
+    const { values, speaking } = await state();
+    if (speaking) {
+      const vowel =
+        values.ParamI > 0.8 && values.ParamMouthOpenY < 0.35
+          ? 'I'
+          : values.ParamO > 0.65
+            ? 'O'
+            : '';
+      if (vowel && sequence.at(-1) !== vowel) sequence.push(vowel);
+      if (!sentLate && sequence.length === 3) {
+        const delayed = await request({
+          socketPath: ctx.sock,
+          token: ctx.token,
+          method: 'POST',
+          path: '/v1/chunk',
+          json: { generation, offset: RATE, text: 'いー' },
+        });
+        expect(delayed.status).toBe(200);
+        // An unscoped line sent during playback is a valid line boundary.
+        const next = await request({
+          socketPath: ctx.sock,
+          token: ctx.token,
+          method: 'POST',
+          path: '/v1/chunk',
+          json: { offset: RATE * 4, text: 'おはよう' },
+        });
+        expect(next.status).toBe(200);
+        sentLate = true;
+      }
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  expect(await exited).toEqual({ status: 200 });
+  expect(sequence).toEqual(['O', 'I', 'O', 'I', 'O']);
+  expect(sentLate).toBe(true);
+});
+
+test('keeps the jaw shallow during a sustained voiced i', async () => {
+  // At this pitch a 300 Hz resonator puts the measured first formant near
+  // 350 Hz, clear of the boundary with E. Sample throughout the voiced segment.
+  const { exited } = playPcm(vowelPcm(1.4, 300, 2645));
+  let consecutive = 0;
+  await expect
+    .poll(
+      async () => {
+        const { values } = await state();
+        const shallow =
+          values.ParamI > 0.8 && values.ParamMouthOpenY > 0.05 && values.ParamMouthOpenY < 0.35;
+        consecutive = shallow ? consecutive + 1 : 0;
+        return consecutive;
+      },
+      { timeout: 2000, intervals: [50] }
+    )
+    .toBeGreaterThanOrEqual(3);
+  expect(await exited).toEqual({ status: 200 });
+  await expect.poll(async () => (await state()).speaking).toBe(false);
+});
 
 test('lip-syncs streamed speech and closes the mouth after it', async () => {
   const started = Date.now();

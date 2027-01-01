@@ -483,8 +483,12 @@ test('DSH sends its route and the per-harness override to both bubble and voice 
     );
     // The standalone DSH bridge reuses the installed Claude command.
     await hook(payload, 'claude', voiceDir);
-    if (voice) await expect.poll(() => asked.at(-1), { timeout: 8000 }).toContain('まとめたよ。');
-    else await expect.poll(bubbleText, { timeout: 8000 }).toBe('まとめたよ。');
+    if (voice) {
+      await expect.poll(() => asked.at(-1), { timeout: 8000 }).toContain('まとめたよ。');
+      // The request precedes the audio lead. An empty bubble can still mean playback is pending.
+      await expect.poll(async () => (await state()).speaking, { timeout: 8000 }).toBe(true);
+      await expect.poll(async () => (await state()).speaking, { timeout: 5000 }).toBe(false);
+    } else await expect.poll(bubbleText, { timeout: 8000 }).toBe('まとめたよ。');
   }
 });
 

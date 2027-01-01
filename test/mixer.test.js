@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { emmaSpeech } from '../src/shared/emma-vowels.js';
 import { BLINK, BREATH, GAZE, Mixer, compose } from '../src/shared/mixer.js';
 import { loadMotionSet } from '../src/shared/motions.js';
 import { parseCommand } from '../src/shared/protocol.js';
@@ -267,6 +268,113 @@ describe('Mixer', () => {
     expect(run(0.08).overrides.ParamMouthOpenY.weight).toBeLessThan(1);
     expect(run(0.3).overrides.ParamMouthOpenY).toBeUndefined();
     expect(mixer.state().speaking).toBe(false);
+  });
+
+  describe('five-vowel speech', () => {
+    const letters = [...'AIUEO'];
+    const params = ['U', 'E', 'O', 'RoundU', 'RoundO'].map((name) => ({
+      id: 'Param' + name,
+      min: 0,
+      max: 1,
+      default: 0,
+    }));
+    const rig = { ...RIG_WITH_MOUTH, parameters: [...RIG_WITH_MOUTH.parameters, ...params] };
+    const create = (mouth = ['ParamMouthOpenY']) =>
+      new Mixer({ set: loadMotionSet(RAW, rig), rig, mouth });
+    const pose = (mixer = create(), weights = [1, 0, 0, 0, 0], open = 1) => {
+      const vowels = Object.fromEntries(letters.map((l, i) => ['Param' + l, weights[i]]));
+      return mixer.tick(1 / 60, { speech: { open, vowels } }).overrides;
+    };
+    it('closes Emma’s jaw and vowel drawings together on quiet I and stream fade', () => {
+      const mixer = new Mixer({ set: loadMotionSet(RAW, rig), rig, mapVowels: emmaSpeech });
+      const i = [0, 1, 0, 0, 0];
+      pose(mixer, i, 0.2);
+      for (let n = 1; n < 30; n++) {
+        const quiet = pose(mixer, i, 0.2);
+        expect(quiet.ParamMouthOpenY.value).toBe(0);
+        expect(quiet.ParamI.value).toBe(0);
+      }
+      expect(pose(mixer, i).ParamI.value).toBeCloseTo(1);
+      for (let n = 0; n < 8; n++) {
+        const fade = mixer.tick(1 / 60).overrides;
+        const jaw = fade.ParamMouthOpenY.value * fade.ParamMouthOpenY.weight;
+        expect(jaw === 0 || jaw >= 0.07).toBe(true);
+        if (jaw === 0) expect(fade.ParamI.value).toBe(0);
+      }
+      mixer.hold('ParamMouthOpenY', 0, 0, null);
+      const held = pose(mixer, i);
+      expect(held.ParamMouthOpenY.value).toBe(0);
+      expect(held.ParamI.value).toBe(0);
+    });
+    it('fades speech into the actual cue opening without a dip through zero', () => {
+      const set = loadMotionSet(RAW, rig);
+      set.cues.idle.params.ParamMouthOpenY = 0.08;
+      const mixer = new Mixer({ set, rig, mapVowels: emmaSpeech });
+      for (let i = 0; i < 80; i++) pose(mixer, [0, 1, 0, 0, 0]);
+      for (let n = 1; n <= 9; n++) {
+        const jaw = mixer.tick(1 / 60).overrides.ParamMouthOpenY;
+        expect(jaw.value * jaw.weight).toBeCloseTo(0.2465 * (1 - n / 9) + (0.08 * n) / 9, 6);
+      }
+    });
+    it('passes full speech through untouched for a rig with only two vowel controls', () => {
+      const partial = new Mixer({
+        set: loadMotionSet(RAW, RIG_WITH_MOUTH),
+        rig: RIG_WITH_MOUTH,
+        mapVowels: emmaSpeech,
+      });
+      expect(pose(partial, [0, 1, 0, 0, 0], 0.91).ParamMouthOpenY.value).toBe(0.91);
+    });
+    it('separates vowels even when the volume envelope saturates', () => {
+      const mixer = create();
+      const [a, i, u, e, o] = letters.map((l) =>
+        pose(
+          mixer,
+          letters.map((k) => Number(l === k))
+        )
+      );
+      const heights = [i, u, e, o, a].map((v) => v.ParamMouthOpenY.value);
+      expect(heights[0]).toBeLessThan(0.35);
+      expect(heights[4]).toBeGreaterThan(0.9);
+      expect(heights).toEqual([...heights].sort((x, y) => x - y));
+      expect(e.ParamMouthOpenY.value - i.ParamMouthOpenY.value).toBeGreaterThan(0.2);
+      expect(o.ParamMouthOpenY.value - u.ParamMouthOpenY.value).toBeGreaterThan(0.25);
+      expect(u.ParamRoundU.value).toBeCloseTo(1);
+      expect(o.ParamRoundO.value).toBeCloseTo(1);
+      expect(e.ParamRoundU.value).toBe(0);
+    });
+    it('keeps a strong vowel distinct while blending adjacent sounds continuously', () => {
+      const mixer = create();
+      const front = pose(mixer, [0.001, 0.435, 0.024, 0.016, 0.004], 0.98);
+      expect(front.ParamI.value).toBeGreaterThan(0.85);
+      expect(front.ParamMouthOpenY.value).toBeLessThan(0.35);
+      const left = pose(mixer, [0, 0, 0.501, 0, 0.499]);
+      const right = pose(mixer, [0, 0, 0.499, 0, 0.501]);
+      expect(left.ParamU.value).toBeCloseTo(0.5, 1);
+      expect(left.ParamRoundU.value).toBe(left.ParamU.value);
+      expect(right.ParamRoundO.value).toBe(right.ParamO.value);
+      expect(left.ParamMouthOpenY.value).toBeCloseTo(right.ParamMouthOpenY.value, 2);
+    });
+    it('retains loudness, fades uncertain shapes and leaves direct mouth control on top', () => {
+      const mixer = create();
+      const weak = pose(mixer, [0, 0.015, 0.01, 0, 0], 0.02);
+      expect(weak.ParamI.value).toBeLessThan(0.05);
+      expect(weak.ParamMouthOpenY.value).toBeLessThanOrEqual(0.02);
+      const silent = pose(mixer, [0, 0, 0, 0, 0], 0);
+      expect(silent.ParamMouthOpenY.value).toBe(0);
+      expect(silent.ParamU.value).toBe(0);
+      expect(pose(mixer, [1, 0, 0, 0, 0], 0.5).ParamMouthOpenY.value).toBeCloseTo(
+        pose(mixer).ParamMouthOpenY.value / 2
+      );
+      mixer.hold('ParamMouthOpenY', 0.67, 0, null);
+      expect(pose(mixer, [0, 1, 0, 0, 0]).ParamMouthOpenY.value).toBe(0.67);
+    });
+    it('leaves custom roles and volume-only input unchanged', () => {
+      const mixer = create(['ParamAngleY']);
+      expect(pose(mixer, [0, 1, 0, 0, 0], 0.91).ParamAngleY.value).toBe(0.91);
+      expect(create().tick(0.1, { speech: { open: 0.8 } }).overrides.ParamMouthOpenY.value).toBe(
+        0.8
+      );
+    });
   });
 
   it('lays direct values over cue overlays', () => {

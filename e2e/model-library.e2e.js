@@ -187,7 +187,20 @@ test.beforeAll(async () => {
   sources = realpathSync(mkdtempSync(path.join(tmpdir(), 'echan-lib-src-')));
   mkdirSync(path.join(home, 'models'), { recursive: true });
   addModel('alpha');
-  addModel('beta');
+  // Give the second test rig extra horizontal canvas without distributing another model.
+  const beta = path.join(addModel('beta'), 'p2l.js');
+  writeFileSync(
+    beta,
+    readFileSync(beta, 'utf8') +
+      `
+    const create = P2LPlayer.create.bind(P2LPlayer);
+    P2LPlayer.create = async (...args) => {
+      const player = await create(...args);
+      player.width *= 1.5;
+      return player;
+    };
+  `
+  );
   writeFileSync(path.join(home, 'config.json'), JSON.stringify({ model: 'alpha' }));
   ctx = await launch({ ...menuVoiceEnv(home), ECHAN_MODEL: '' });
   ctx.app.process().stderr?.on('data', (chunk) => {
@@ -216,6 +229,49 @@ test('starts on config.json model and lists installed models in the tray', async
 test('switches model from the tray menu and reloads the avatar', async () => {
   await clickModel('beta');
   await loadedModel('beta');
+  const framing = await ctx.page.evaluate(() => {
+    const { player } = /** @type {any} */ (window).__echan;
+    player.draw();
+    const { rect, scale } = player.layout();
+    return { width: rect.width / innerWidth, height: (player.height * scale) / rect.height };
+  });
+  expect(framing.width).toBeCloseTo(1);
+  expect(framing.height).toBeGreaterThan(0.9);
+  // A saved E-chan position can put its old transparent left margin off screen.
+  const win = await ctx.app.browserWindow(ctx.page);
+  await win.evaluate((w) =>
+    w.webContents.send('bubble:area', { x: 80, y: 0, width: 400, height: 760 })
+  );
+  await expect
+    .poll(() =>
+      ctx.page.evaluate(async () => {
+        const { player } = /** @type {any} */ (window).__echan;
+        const src = '../shared/framing.js';
+        const { artBounds } = await import(src);
+        player.draw();
+        const { left, scale } = player.layout();
+        return left + artBounds(player).left * scale;
+      })
+    )
+    .toBeGreaterThan(80);
+  // A bottom-anchored 2x window on a 1040 px work area, at half test scale.
+  await win.evaluate((w) =>
+    w.webContents.send('bubble:area', { x: 0, y: 240, width: 480, height: 520 })
+  );
+  await expect
+    .poll(
+      () =>
+        ctx.page.evaluate(() => {
+          const { bubble } = /** @type {any} */ (window).__echan;
+          bubble.say('Hello', 5);
+          const el = /** @type {HTMLElement} */ (document.getElementById('bubble'));
+          const rect = el.getBoundingClientRect();
+          const eyes = 240 + 97;
+          return rect.bottom < eyes - 12 || rect.top > eyes + 12;
+        }),
+      { timeout: 2000 }
+    )
+    .toBe(true);
   await expect.poll(() => config().model).toBe('beta');
   await expect.poll(async () => (await health()).modelName).toBe('beta');
   expect((await health()).model).toBe(path.join(home, 'models', 'avatars', 'beta'));
@@ -232,11 +288,69 @@ test('switches model from the tray menu and reloads the avatar', async () => {
   expect(shot.status).toBe(200);
 });
 
+test('resynchronizes gaze and the visible bubble when layout catches up with the area event', async () => {
+  if (config().model !== 'beta') {
+    await clickModel('beta');
+    await loadedModel('beta');
+    await expect.poll(() => config().model).toBe('beta');
+  }
+  // Simulate the stale stage height seen when Electron reports the new bounds
+  // before Chromium commits the final resize. No second IPC will arrive.
+  const win = await ctx.app.browserWindow(ctx.page);
+  await ctx.app.evaluate(({ ipcMain }) => {
+    const state = /** @type {any} */ (globalThis);
+    state.heads = [];
+    const onChange = (/** @type {unknown} */ _event, /** @type {any} */ msg) => {
+      if (msg?.head) state.heads.push(msg.head.y);
+    };
+    ipcMain.on('avatar:changed', onChange);
+    state.stopHeadProbe = () => ipcMain.off('avatar:changed', onChange);
+  });
+  try {
+    const heights = () =>
+      ctx.app.evaluate(() => /** @type {number[]} */ (/** @type {any} */ (globalThis).heads));
+    await ctx.page.evaluate(() => {
+      const stage = /** @type {HTMLElement} */ (document.getElementById('stage'));
+      stage.style.height = '240px';
+      /** @type {any} */ (window).__echan.bubble.say('Hello', 12);
+    });
+    await win.evaluate((w) =>
+      w.webContents.send('bubble:area', { x: 0, y: 240, width: 480, height: 520 })
+    );
+    await expect.poll(async () => (await heights()).at(-1)).toBeGreaterThan(0.65);
+    const bubble = ctx.page.locator('#bubble');
+    const top = () => bubble.evaluate((el) => el.getBoundingClientRect().top);
+    const before = await top();
+    await ctx.page.evaluate(() => {
+      const stage = /** @type {HTMLElement} */ (document.getElementById('stage'));
+      stage.style.height = '';
+      window.dispatchEvent(new Event('resize'));
+      window.dispatchEvent(new Event('resize'));
+    });
+    await expect.poll(async () => (await heights()).at(-1), { timeout: 2000 }).toBeLessThan(0.52);
+    expect(await heights()).toHaveLength(2);
+    // Correctly projected eyes leave too little space above. The bubble flips below them.
+    expect(before).toBeLessThan(330);
+    expect(await top()).toBeGreaterThan(365);
+    await expect(bubble).toHaveClass(/below/);
+  } finally {
+    await ctx.app.evaluate(() => {
+      const state = /** @type {any} */ (globalThis);
+      state.stopHeadProbe();
+      delete state.stopHeadProbe;
+      delete state.heads;
+    });
+  }
+});
+
 test('switches, lists, and refuses models from the CLI', async () => {
   const switched = await cli(['model', 'alpha']);
   expect(switched.code).toBe(0);
   expect(switched.out).toContain('model: alpha');
   await loadedModel('alpha');
+  expect(
+    await ctx.page.locator('#stage').evaluate((el) => el.clientWidth / innerWidth)
+  ).toBeCloseTo(0.75);
   await expect.poll(() => config().model).toBe('alpha');
   await expect.poll(async () => (await health()).modelName).toBe('alpha');
   await expect.poll(modelItems).toEqual([

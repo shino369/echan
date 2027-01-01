@@ -6,5 +6,12 @@
     "tag": "model-v2.3",
     "sha256": "4d9b872fd4740cee82c4ab71cf23b285825a08461bc924c8f62048bbf8bc248a",
     "bytes": 33131672
+  },
+  "emma": {
+    "version": "0.3.9",
+    "name": "emma-model-0.3.9.tar.gz",
+    "tag": "v0.3.9",
+    "sha256": "c90da680aada48c4073894e8571f687a43a22ad2c01c047d77019ab47d721dee",
+    "bytes": 18787525
   }
 }

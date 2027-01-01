@@ -18,6 +18,38 @@ export const GAZE = 4;
 /** Parameters the runtime's gaze adds to after overrides; holding one turns gaze off. */
 const GAZE_PARAMS = /^Param(Angle[XYZ]|EyeBall[XY]|BodyAngle[XYZ])$/;
 const SPEECH_FADE = 0.15;
+// Jaw travel at full volume for each vowel. The renderer only applies this
+// mapping to a standard jaw with five independent, normalized vowel controls.
+const VOWEL_OPEN = { ParamA: 1, ParamI: 0.23, ParamU: 0.33, ParamE: 0.5, ParamO: 0.78 };
+const VOWELS = /** @type {(keyof typeof VOWEL_OPEN)[]} */ (Object.keys(VOWEL_OPEN));
+
+/** Preserve the analyser's timing and volume, but don't let a loud I or U
+ * open the jaw as far as A. Cubing the smoothed weights emphasizes the
+ * leading vowel without snapping to a winner between sounds.
+ * @param {Speech} speech @returns {Speech} */
+function articulate(speech) {
+  const { open, vowels } = speech;
+  if (!vowels || !VOWELS.every((id) => Number.isFinite(vowels[id]))) return speech;
+  const shaped = { ...vowels };
+  let sum = 0,
+    peak = 0;
+  for (const id of VOWELS) {
+    peak = Math.max(peak, vowels[id]);
+    shaped[id] = vowels[id] ** 3;
+    sum += shaped[id];
+  }
+  // A faint formant at the end of a syllable must not become a full pose.
+  const confidence = Math.min(1, peak / 0.42, open / 0.12);
+  const gain = sum > 0 ? confidence / sum : 0;
+  let jaw = 0.35 * (1 - confidence);
+  for (const id of VOWELS) {
+    shaped[id] *= gain;
+    jaw += shaped[id] * VOWEL_OPEN[id];
+  }
+  shaped.ParamRoundU = shaped.ParamU;
+  shaped.ParamRoundO = shaped.ParamO;
+  return { open: open * jaw, vowels: shaped };
+}
 const LOOK_TIME = 0.15;
 const DEFAULT_RELEASE = 0.3;
 /** Hook cues come at most this often (stop excepted). */
@@ -34,7 +66,7 @@ const HOOK_GAP = 2;
  *   behaviors: number, play?: string | null, expression?: string | null,
  *   text?: { text: string, seconds: number }
  * }} Frame
- * @typedef {{ open: number, vowels?: Record<string, number> }} Speech
+ * @typedef {{ open: number, vowels?: Record<string, number>, minOpen?:number }} Speech
  * @typedef {{ cursor?: [number, number], speech?: Speech | null }} Inputs
  * @typedef {{ tracks: Record<string, import('./timeline.js').Key[]>, duration: number, loop: boolean, t: number }} Timeline
  * @typedef {{
@@ -61,12 +93,28 @@ export function compose(lower, upper) {
 
 export class Mixer {
   /**
-   * @param {{ set: MotionSet, rig: Rig, mouth?: string[], state?: Record<string, string>, ui?: Record<string, boolean>, look?: string }} options
+   * @param {{ set: MotionSet, rig: Rig, mouth?: string[], state?: Record<string, string>, ui?: Record<string, boolean>, look?: string,
+   *   mapVowels?: (speech: Speech, dt: number, previous: Speech|null) => Speech }} options
    */
-  constructor({ set, rig, mouth = ['ParamMouthOpenY'], state = {}, ui = {}, look }) {
+  constructor({
+    set,
+    rig,
+    mouth = ['ParamMouthOpenY'],
+    state = {},
+    ui = {},
+    look,
+    mapVowels = articulate,
+  }) {
     this.set = set;
     this.rig = rig;
     this.mouth = mouth;
+    this.mapVowels = mapVowels;
+    this.vowelJaw =
+      mouth.length === 1 &&
+      mouth[0] === 'ParamMouthOpenY' &&
+      [...mouth, ...VOWELS].every((id) =>
+        rig.parameters.some((p) => p.id === id && p.min === 0 && p.max === 1 && p.default === 0)
+      );
     /** @type {Record<string, string>} */
     this.states = defaultState(set);
     try {
@@ -282,20 +330,15 @@ export class Mixer {
       lay(id, { value, weight: overlay });
 
     if (inputs.speech) {
+      this.lastSpeech = this.vowelJaw
+        ? this.mapVowels(inputs.speech, dt, this.speechWeight > 0 ? this.lastSpeech : null)
+        : inputs.speech;
       this.speechWeight = 1;
-      this.lastSpeech = inputs.speech;
     } else {
       this.speechWeight = Math.max(0, this.speechWeight - dt / SPEECH_FADE);
     }
-    if (this.lastSpeech && this.speechWeight > 0) {
-      const mouth = { ...this.lastSpeech.vowels };
-      for (const id of this.mouth) mouth[id] = this.lastSpeech.open;
-      for (const [id, value] of Object.entries(mouth)) {
-        if (this.rig.parameters.some((p) => p.id === id))
-          lay(id, { value, weight: this.speechWeight });
-      }
-    }
-
+    // Evaluate direct controls first so speech knows when the jaw is
+    // being held shut. Their values still take priority at composition.
     let gazeHeld = false;
     const timelines = new Set(
       [...this.direct.values()].map((e) => e.timeline).filter((tl) => tl !== undefined)
@@ -308,8 +351,25 @@ export class Mixer {
         continue;
       }
       if (GAZE_PARAMS.test(id)) gazeHeld = true;
-      lay(id, out);
     }
+
+    if (this.lastSpeech && this.speechWeight > 0) {
+      // A vowel alone can expose the open drawing. Close the whole pose
+      // at the rig's safe minimum without losing interpolation history.
+      const { open, minOpen = 0, vowels } = this.lastSpeech;
+      const cue = overrides.ParamMouthOpenY;
+      const below = cue ? cue.value * cue.weight : 0;
+      const level = open * this.speechWeight + below * (1 - this.speechWeight);
+      const jaw = this.direct.get('ParamMouthOpenY')?.out;
+      const closed = level < minOpen || (jaw && level + (jaw.value - level) * jaw.weight < minOpen);
+      const mouth = { ...vowels };
+      for (const id of this.mouth) mouth[id] = open;
+      for (const [id, value] of Object.entries(mouth)) {
+        if (this.rig.parameters.some((p) => p.id === id))
+          lay(id, closed ? { value: 0, weight: 1 } : { value, weight: this.speechWeight });
+      }
+    }
+    for (const [id, entry] of this.direct) lay(id, entry.out);
 
     const mode = this.lookMode();
     const target = gazeHeld ? [0, 0] : mode === 'cursor' ? this.cursor : this.set.looks[mode];

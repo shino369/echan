@@ -12,6 +12,9 @@ export const BASE_FORMANTS = /** @type {const} */ ({
 export const FORMANT_SCALE = 1.15;
 const VOWELS = /** @type {const} */ (['a', 'i', 'u', 'e', 'o']);
 const GATE = 0.012;
+// A line can name one unambiguous Japanese vowel. Never infer timing for
+// ordinary words, mixed vowels or translations from dialogue text.
+const KANA = [/^[あぁアァ]+$/, /^[いぃイィ]+$/, /^[うぅウゥ]+$/, /^[えぇエェ]+$/, /^[おぉオォ]+$/];
 
 /**
  * Linear prediction coefficients by Levinson-Durbin, or null for silence.
@@ -83,8 +86,19 @@ export class LipSync {
     this.open = 0;
     this.f1 = 0;
     this.f2 = 0;
+    /** @type {typeof VOWELS[number] | undefined} */
+    this.held = undefined;
     /** @type {Record<string, number>} */
     this.w = { a: 0, i: 0, u: 0, e: 0, o: 0 };
+  }
+
+  /** Applied when the audio clock reaches the line. @param {string} text */
+  setLine(text) {
+    const kana = text
+      .normalize('NFKC')
+      .replace(/[\sー~〜。、!?.…「」『』]/gu, '')
+      .replace(/[っッ]$/u, '');
+    this.held = VOWELS[KANA.findIndex((pattern) => pattern.test(kana))];
   }
 
   /**
@@ -107,9 +121,14 @@ export class LipSync {
 
     let f1 = 0;
     let f2 = 0;
-    if (rms > GATE * 0.7 && zcr < 3000) [f1, f2] = this.formantPair(samples);
+    // High crossing rates make LPC unreliable, but don't invalidate an
+    // explicit timed vowel. Both paths still release when the audio fades.
+    const audible = level > 0.03;
+    if (audible && zcr < 3000 && !this.held) [f1, f2] = this.formantPair(samples);
     const k = 1 - Math.exp(-dt / 0.06);
-    if (f1 > 0 && f2 > 0 && level > 0.03) {
+    if (audible && this.held) {
+      for (const v of VOWELS) this.w[v] += (Number(v === this.held) - this.w[v]) * k;
+    } else if (f1 > 0 && f2 > 0) {
       this.f1 += (f1 - this.f1) * (this.f1 ? 0.5 : 1);
       this.f2 += (f2 - this.f2) * (this.f2 ? 0.5 : 1);
       /** @type {Record<string, number>} */
@@ -160,6 +179,13 @@ export class LipSync {
     let best = null;
     for (const q of peaks) {
       if (q[0] >= Math.max(c1[0] + 250, 650) && q[0] <= 3000 && (!best || q[1] > best[1])) best = q;
+    }
+    // High I can put the second resonance above 3 kHz. A weaker
+    // second harmonic near 2*F1 would otherwise look like O. Only
+    // reconsider that harmonic when a distinct upper peak is present.
+    if (best && c1[0] <= 450 && Math.abs(best[0] - 2 * c1[0]) <= 75 && best[1] < c1[1] * 0.25) {
+      const upper = peaks.find(([f, p]) => f > 3000 && p >= best[1] * 0.08);
+      if (upper) return [c1[0], upper[0]];
     }
     return [c1[0], best ? best[0] : 0];
   }

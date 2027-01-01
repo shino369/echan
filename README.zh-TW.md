@@ -10,7 +10,7 @@
   <img src="docs/preview.webp" width="480" alt="E-chan 站在終端機旁，畫面中的代理程式剛修好失敗的測試；她朝終端機微微前傾、握拳舉起雙手，得意地眨著單眼，對話框寫著「おじさん、テスト全部通ったよ♡ えらいでしょ？」">
 </p>
 
-本儲存庫未收錄 E-chan 模型檔案：你可以依個人使用條款下載官方發布的模型資產（詳見 [LICENSE](LICENSE)），或匯入自己透過 [live2d-from-image](https://github.com/shino369/live2d-from-image) 匯出的模型。
+E-chan 和 Emma（GPTちゃん、白竜のエマ）的模型可從官方發布頁面另行下載，僅供個人在自己的裝置上作非商業用途（詳見 [LICENSE](LICENSE)）。你也可以匯入自己透過 [live2d-from-image](https://github.com/shino369/live2d-from-image) 匯出的模型。
 
 設計文件：[docs/design.md](docs/design.md) · 桌面角色內部架構：[docs/avatar.md](docs/avatar.md) · 語音內部架構：[docs/voice.md](docs/voice.md)。
 
@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/6e03bd7e-e33c-4885-ba8d-2cfbea1d484d
 - **雙層式代理程式控制** — 提供簡短的動作提示（cue）名稱（`echan cue teasing`、`echan state outfit=pop`），讓小型模型也能穩定操作；同時支援直接控制任意綁定參數、表情、動作片段或時間軸。
 - **四種獨立運作模式** — 可自由切換「語音＋桌面角色」、僅語音、僅桌面角色，或全部關閉。
 - **僅限本機的 IPC 通訊** — 使用依使用者隔離的 Unix socket（權限 0600）或 Windows 具名管線（named pipe），並以個別使用者的 `auth.token` 權杖進行驗證。不開啟 TCP 連接埠，也不依賴雲端託管服務。
-- **自訂模型與語音** — 可用 `echan fetch` 安裝指定版本的 E-chan v2.3 模型，或改用任意 [live2d-from-image](https://github.com/shino369/live2d-from-image) 的 WebGL 匯出檔與自訂參考音訊。
+- **自訂模型與語音** — 可用 `echan fetch` 安裝 E-chan v2.3 和 Emma，或改用任意 [live2d-from-image](https://github.com/shino369/live2d-from-image) 的 WebGL 匯出檔與自訂參考音訊。
 
 ## 系統需求
 
@@ -41,14 +41,18 @@ https://github.com/user-attachments/assets/6e03bd7e-e33c-4885-ba8d-2cfbea1d484d
 ```bash
 git clone https://github.com/shino369/echan.git && cd echan
 pnpm install
-node cli/echan.js fetch          # E-chan v2.3 model (verified against assets.json)
+node cli/echan.js fetch          # install missing models (E-chan v2.3 and Emma)
 node cli/echan.js voice install  # speech.cpp engine via its official installer (skip if installed)
 node cli/echan.js setup          # checks each requirement, with Fix lines if anything is missing
-node cli/echan.js avatar on      # show E-chan on the desktop (and/or: voice on)
+node cli/echan.js avatar on      # show the selected avatar (and/or: voice on)
 node cli/echan.js install        # hooks and skills for Claude Code, Codex, agy
 ```
 
-`fetch` 會下載指定版本的 E-chan 模型發布資產（`model-v2.3`），並依 [assets.json](assets.json) 驗證其位元組大小與 SHA-256 雜湊值。此模型僅供個人非商業本機使用，詳見 [LICENSE](LICENSE)。
+`fetch` 會安裝 E-chan（`model-v2.3`）和 Emma（`v0.3.9`），並略過已安裝的模型。下載後會依 [assets.json](assets.json) 核對檔案大小與 SHA-256 雜湊值。現有的模型資料夾和目前選用的模型都會維持不變。
+
+要切換到 Emma，請執行 `node cli/echan.js model Emma`，或從系統匣選擇 **Model → Emma**。Emma 的預設服裝是 **lily**，可在 **Outfit** 選單中換成 **nightfall** 或 **nidone**。**Follow cursor** 開關可控制 Emma 的視線是否跟著游標移動，預設為開啟。
+
+若只想安裝其中一個模型，請使用 `fetch --model emma` 或 `fetch --model echan`。省略 `--model` 時，`--file` 和 `--force` 只適用於 E-chan。
 
 `voice install` 會下載 speech.cpp 的官方安裝程式（`install.ps1` 或 `install.sh`）並執行；`--version X.Y.Z` 可指定要安裝的發布版本，`--no-modify-path` 則不會更動 `PATH`。Irodori 的模型權重會在首次執行 `voice on` 時下載；Drama-3 則需手動下載（詳見 [docs/voice.md](docs/voice.md)）。
 
@@ -67,7 +71,7 @@ node cli/echan.js import <path/to/Model.html> --model3 <path/to/layout.model3.js
 node cli/echan.js import <Cubism 模型資料夾 | path/to/model.model3.json>
 ```
 
-`import` 會將執行階段、綁定模型與 `rig.json` 寫入資料夾 `models/avatars/<name>/`（macOS 為 `~/Library/Application Support/echan/models/avatars/`，Windows 為 `%APPDATA%\echan\models\avatars\`；未指定 `--name <name>` 時名稱由來源決定），在 `config.json` 中選用它並重新載入執行中的應用程式。`--model3` 用於指定預覽器動作片段的名稱；`--out <dir>` 則直接寫入指定資料夾而不變更目前選擇。透過 `fetch` 安裝的內建 E-chan 模型仍位於 `<data>/model/`。
+`import` 會將執行階段、綁定模型與 `rig.json` 寫入資料夾 `models/avatars/<name>/`（macOS 為 `~/Library/Application Support/echan/models/avatars/`，Windows 為 `%APPDATA%\echan\models\avatars\`；未指定 `--name <name>` 時名稱由來源決定），在 `config.json` 中選用它並重新載入執行中的應用程式。`--model3` 用於指定預覽器動作片段的名稱；`--out <dir>` 則直接寫入指定資料夾而不變更目前選擇。`fetch` 會將 E-chan 安裝到 `<data>/model/`，將 Emma 安裝到 `<data>/models/avatars/Emma/`。
 
 可從系統匣的 **Model** 選單或 `node cli/echan.js model <name>` 切換模型（只執行 `model` 會列出已安裝模型與目前使用中的模型）。系統匣的 **Import** 選單可透過作業系統的檔案選擇對話框匯入模型資料夾、預覽器 HTML 或語音樣本；**Open models folder** 則開啟 `models/`（內含 `avatars/` 與 `voices/`），可手動新增或刪除資料夾。
 
@@ -182,7 +186,7 @@ node cli/echan.js uninstall --scope global
 ```bash
 pnpm plugin add --url shino369/echan --hook echan --skill echan asmr   # or --dir <echan>
 pnpm plugin run echan setup --clone <dir>   # an existing clone, or where to clone it
-pnpm plugin run echan fetch                 # the E-chan model (verified against assets.json)
+pnpm plugin run echan fetch                 # install missing models (E-chan v2.3 and Emma)
 pnpm plugin run echan voice on              # and/or avatar on
 ```
 
@@ -214,12 +218,13 @@ pnpm test:e2e # Playwright against Electron; needs an imported model (or ECHAN_E
 ### 發布模型（維護者）
 
 ```bash
-node cli/echan.js pack-model --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
+node cli/echan.js pack-model --model echan --version 2.3 --out /tmp   # pins name, size, SHA-256 in assets.json
 gh release create model-v2.3 /tmp/echan-model-2.3.tar.gz -R shino369/echan
+node cli/echan.js pack-model --model Emma --version 0.3.9 --out /tmp
 ```
 
-請將更新後的 `assets.json` 隨該次發布一併提交，以確保 `fetch` 只接受該份壓縮檔。
+請將 `emma-model-0.3.9.tar.gz` 附加到應用程式的 `v0.3.9` 發布版本，並提交更新後的 `assets.json`，讓 `fetch` 能驗證這兩個壓縮檔。
 
 ## 授權條款
 
-本程式（桌面應用程式、CLI、hook、技能、動作組、測試與文件）採用 MIT 授權條款。E-chan 模型、美術插畫、應用程式圖示（`assets/`）、README 預覽圖（`docs/preview.webp`）與示範影片不包含在內：其所有權利皆由 shino369 保留（僅供個人非商業本機使用），角色原型取材自 ZipZipPipe 的原創角色構想，並非 Google 官方角色。隨附的 Yusei Magic 和 LXGW WenKai TC 字型（OFL 1.1）與匯入的 PSD2Live 執行階段（MIT）各自保留其原有授權條款。詳見 [LICENSE](LICENSE)。
+本程式（桌面應用程式、CLI、hook、技能、動作組、測試與文件）採用 MIT 授權條款。E-chan 和 Emma 的模型與插畫、應用程式圖示（`assets/`）、README 預覽圖（`docs/preview.webp`）及示範影片僅供個人在自己的裝置上作非商業用途。shino369 保留這些作品的所有權利，ZipZipPipe 則保留原始角色設計的權利。E-chan 並非 Google 的官方角色。Emma 與 OpenAI 無關，也未獲 OpenAI 認可。隨附的 Yusei Magic 和 LXGW WenKai TC 字型（OFL 1.1）與匯入的 PSD2Live 執行階段（MIT）各自保留其原有授權條款。詳見 [LICENSE](LICENSE)。

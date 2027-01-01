@@ -1,7 +1,7 @@
 // Where a reply's audio goes. Voice only: ffplay (or the configured player) reading s16le PCM on
 // stdin, started on the first sentence and fed silence between sentences (kyoten-voice's player).
 import { spawn as nodeSpawn } from 'node:child_process';
-import { PassThrough } from 'node:stream';
+import { Readable } from 'node:stream';
 import { request as clientRequest } from '../shared/client.js';
 import { lazyPlayer, playerArgs } from '../voice/say.js';
 
@@ -22,15 +22,15 @@ let streams = 0;
  * cue land with the voice. When the app refuses or goes away, the rest plays through `fallback`.
  *
  * @param {{
- *   socketPath: string, log: (line: string) => void, fallback: () => Sink,
+ *   socketPath: string, log: (line: string) => void, fallback: () => Sink, leadMs?: number,
  *   request?: typeof clientRequest, token?: string | null,
  * }} deps
  * @returns {Sink}
  */
-export function appSink({ socketPath, log, fallback, request = clientRequest, token }) {
+export function appSink({ socketPath, log, fallback, request = clientRequest, token, leadMs = 0 }) {
   const generation = `echan-${process.pid}-${++streams}`;
   const abort = new AbortController();
-  /** @type {PassThrough | null} */
+  /** @type {Readable | null} */
   let stream = null;
   /** @type {Promise<void>} */
   let done = Promise.resolve();
@@ -44,6 +44,7 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
   /** @type {Buffer[]} PCM written to the app stream, replayed if it reads the stream and refuses. */
   let written = [];
   let samples = 0;
+  let leadSamples = 0;
   let rate = 0;
   let dead = false;
   /** @type {Error | undefined} */
@@ -68,8 +69,11 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
       for (const buf of written) other.play(buf, rate);
     } else {
       // A connection failure leaves the unread buffered PCM; already-sent PCM may have played.
-      const source = /** @type {PassThrough} */ (stream);
-      if (source.readableLength < samples * 2) failure = reason;
+      const source = /** @type {Readable} */ (stream);
+      // The fallback provides its own lead. Discard only unread padding, never speech.
+      const padding = source.readableLength - samples * 2;
+      if (padding > 0) source.read(padding);
+      if (padding < 0) failure = reason;
       /** @type {Buffer[]} */
       const unread = [];
       let chunk = /** @type {Buffer | null} */ (source.read());
@@ -87,7 +91,13 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
   /** @param {number} r */
   function open(r) {
     rate = r;
-    stream = new PassThrough();
+    // Keep pending PCM in one readable queue, including writes above its high-water mark.
+    stream = new Readable({ read() {} });
+    // Warm up the device once per stream. The renderer clocks cues in PCM samples.
+    if (Number.isFinite(leadMs) && leadMs > 0) {
+      leadSamples = Math.round((Math.min(leadMs, 30000) * rate) / 1000);
+      stream.push(Buffer.alloc(leadSamples * 2));
+    }
     const query = new URLSearchParams({ rate: String(r), generation });
     done = request({
       socketPath,
@@ -112,9 +122,12 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
     },
     play: (pcm, r) => {
       if (stopped) return;
+      // Match the desktop relay's rate range before allocating the device lead.
+      if (!Number.isInteger(r) || r < 8000 || r > 96000)
+        throw new RangeError('Invalid PCM sample rate');
       if (dead || (rate && r !== rate)) {
         if (!dead && stream) {
-          stream.end();
+          stream.push(null);
           stream = null;
           dead = true;
           written = [];
@@ -129,7 +142,7 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
       if (pending !== null) {
         const json = {
           generation,
-          offset: samples,
+          offset: leadSamples + samples,
           text: pending,
           ...(pendingCue !== undefined && { cue: pendingCue }),
         };
@@ -144,13 +157,13 @@ export function appSink({ socketPath, log, fallback, request = clientRequest, to
           token,
         }).catch(lost);
       }
-      /** @type {PassThrough} */ (stream).write(pcm);
+      /** @type {Readable} */ (stream).push(pcm);
       written.push(pcm);
       samples += pcm.length / 2;
     },
     finish: async () => {
       if (stopped) return;
-      stream?.end();
+      stream?.push(null);
       await done;
       await other?.finish();
       if (failure) throw failure;
@@ -177,27 +190,30 @@ export function playerSink(config, { spawn = nodeSpawn, log }) {
   /** @type {Error | undefined} */
   let failure;
   let stopped = false;
-  const playback = lazyPlayer((rate) => {
-    const [cmd, args] = playerArgs(config.player ?? null, rate);
-    const proc = spawn(cmd, args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
-    child = proc;
-    proc.on('error', (error) => {
-      failure ??= error;
-      log(`player: ${error.message}`);
-    });
-    proc.stdin?.on('error', (error) => {
-      failure ??= error;
-      log(`player input: ${error.message}`);
-    });
-    closed = new Promise((resolve) => {
-      proc.once('close', (code, signal) => {
-        if (code !== 0) failure ??= new Error(`player exited with ${signal ?? code}`);
-        playback.stop();
-        resolve();
+  const playback = lazyPlayer(
+    (rate) => {
+      const [cmd, args] = playerArgs(config.player ?? null, rate);
+      const proc = spawn(cmd, args, { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+      child = proc;
+      proc.on('error', (error) => {
+        failure ??= error;
+        log(`player: ${error.message}`);
       });
-    });
-    return { write: (pcm) => proc.stdin?.write(pcm) };
-  }, config.leadMs);
+      proc.stdin?.on('error', (error) => {
+        failure ??= error;
+        log(`player input: ${error.message}`);
+      });
+      closed = new Promise((resolve) => {
+        proc.once('close', (code, signal) => {
+          if (code !== 0) failure ??= new Error(`player exited with ${signal ?? code}`);
+          playback.stop();
+          resolve();
+        });
+      });
+      return { write: (pcm) => proc.stdin?.write(pcm) };
+    },
+    Number.isFinite(config.leadMs) ? Math.min(config.leadMs, 30000) : 0
+  );
 
   return {
     play: (pcm, rate) => {

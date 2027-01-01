@@ -23,6 +23,7 @@ import {
 } from 'electron';
 import { resolveAsset } from '../shared/assets.js';
 import {
+  avatarArea,
   clampScale,
   gazeFromCursor,
   placeWindow,
@@ -263,10 +264,14 @@ function sendBubbleArea() {
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
   const bounds = win.getBounds();
   const area = visibleArea(bounds, screen.getDisplayMatching(bounds).workArea);
-  const key = `${area.x},${area.y},${area.width},${area.height},${bubbleLanguage}`;
+  const desktop = avatarArea(
+    bounds,
+    screen.getAllDisplays().map((d) => d.workArea)
+  );
+  const key = JSON.stringify([area, desktop, bubbleLanguage]);
   if (key === sentBubbleArea) return;
   sentBubbleArea = key;
-  win.webContents.send('bubble:area', { ...area, language: bubbleLanguage });
+  win.webContents.send('bubble:area', { ...area, desktop, language: bubbleLanguage });
 }
 
 ipcMain.on('avatar:reply', (event, msg) => {
@@ -277,11 +282,14 @@ ipcMain.on('avatar:reply', (event, msg) => {
   clearTimeout(entry.timer);
   entry.resolve(msg.result);
 });
+/** @type {import('../shared/geometry.js').Point|undefined} */
+let avatarHead;
 ipcMain.on('avatar:ready', (event, info) => {
   if (!fromAvatar(event)) return;
   const result = readiness.report(info);
   if (!result) return;
   if (result.ok) {
+    avatarHead = undefined;
     sentBubbleArea = '';
     sendBubbleArea();
   }
@@ -315,6 +323,12 @@ const MAX_OPTION_ITEMS = 64;
 
 ipcMain.on('avatar:changed', (event, info) => {
   if (!fromAvatar(event) || !isRecord(info)) return;
+  // A work-area change can move the model without changing any saved state.
+  if (isRecord(info.head)) {
+    const { x, y } = info.head;
+    if ([x, y].every((v) => Number.isFinite(v) && v >= 0 && v <= 1)) avatarHead = { x, y };
+    return;
+  }
   const next = { ...avatar };
   if (isRecord(info.state)) {
     /** @type {[string, string][]} */
@@ -1091,24 +1105,50 @@ function runVoice(args) {
   const setup =
     (args[0] === 'language' && args[1] !== 'ja' && loadFlags(settingsPath()).voice) ||
     (args[0] === 'on' && currentVoices().language !== 'ja');
+  const selecting = !setup;
   const child = spawn(
     process.execPath,
     [path.join(REPO_DIR, 'cli', 'echan.js'), 'voice', ...args],
     {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-      stdio: setup ? ['ignore', 'ignore', 'ignore', 'ipc'] : 'ignore',
+      stdio: setup
+        ? ['ignore', 'ignore', 'ignore', 'ipc']
+        : ['ignore', 'ignore', selecting ? 'pipe' : 'ignore'],
       windowsHide: true,
     }
   );
   if (setup) showVoiceSetup(child, HIDDEN);
+  let stderr = '';
+  child.stderr?.on('data', (chunk) => {
+    if (stderr.length < MAX_STDERR) stderr += String(chunk).slice(0, MAX_STDERR - stderr.length);
+  });
   let finished = false;
-  const done = () => {
+  /** @param {number | null} code */
+  const done = (code) => {
     if (finished) return;
     finished = true;
     voiceBusy = false;
+    if (quitting) return;
     refreshVoices();
+    if (selecting && code !== 0) {
+      const hint =
+        args[0] === 'language'
+          ? 'Check the voice settings and try again.'
+          : /server\.pid|previous engine did not stop/.test(stderr)
+            ? 'Stop the speech engine from the E-chan installation that started it, then try again.'
+            : 'Check the installed model and voice files, then try again.';
+      const target =
+        args[0] === 'model'
+          ? 'voice model'
+          : args[0] === 'language'
+            ? 'voice language'
+            : args[0] === 'voice'
+              ? 'speaking voice'
+              : 'voice ' + args[0];
+      dialog.showErrorBox('E-chan could not switch ' + target, hint);
+    }
   };
-  child.once('error', done);
+  child.once('error', () => done(null));
   child.once('close', done);
 }
 
@@ -1397,7 +1437,12 @@ async function start() {
   setInterval(() => {
     if (!win || !win.isVisible()) return;
     const p = screen.getCursorScreenPoint();
-    const gaze = gazeFromCursor(p, win.getBounds(), screen.getDisplayNearestPoint(p).bounds);
+    const gaze = gazeFromCursor(
+      p,
+      win.getBounds(),
+      screen.getDisplayNearestPoint(p).bounds,
+      avatarHead
+    );
     if (gaze[0] !== lastGaze[0] || gaze[1] !== lastGaze[1]) {
       lastGaze = gaze;
       win.webContents.send('cursor', gaze);

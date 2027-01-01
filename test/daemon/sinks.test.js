@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, test, vi } from 'vitest';
 import { appSink, playerSink } from '../../src/daemon/sinks.js';
 
 /** A fake player process: records stdin, closes when stdin ends or on kill. */
@@ -121,6 +121,69 @@ function recorder() {
 }
 
 describe('appSink', () => {
+  test('rejects an invalid sample rate before allocating the avatar lead', () => {
+    const app = fakeApp();
+    const sink = appSink({
+      socketPath: '/s',
+      log: () => {},
+      fallback: recorder,
+      request: app.request,
+      leadMs: 400,
+    });
+    expect(() => sink.play(Buffer.alloc(16), 96001)).toThrow(/rate/i);
+    expect(app.audio).toHaveLength(0);
+  });
+
+  test('preserves a six-second output lead for slow devices', async () => {
+    const app = fakeApp();
+    const sink = appSink({
+      socketPath: '/s',
+      log: () => {},
+      fallback: recorder,
+      request: app.request,
+      leadMs: 6000,
+    });
+    sink.line?.('slow output');
+    sink.play(pcm(10, 24000), 24000);
+    await sink.finish();
+    expect(app.chunks[0].offset).toBe(144000);
+  });
+
+  test('warms up avatar audio once and keeps each cue aligned with its PCM', async () => {
+    const app = fakeApp();
+    const sink = appSink({
+      socketPath: '/s',
+      log: () => {},
+      fallback: recorder,
+      request: app.request,
+      leadMs: 400,
+    });
+    sink.line?.('first');
+    sink.play(pcm(100).fill(1), 8000);
+    sink.line?.('second');
+    sink.play(pcm(50).fill(2), 8000);
+    await sink.finish();
+    expect(app.chunks.map((c) => c.offset)).toEqual([3200, 4000]);
+    expect(app.audio[0].bytes).toBe(pcm(550).length);
+  });
+
+  test('leaves the lead to the fallback player after a refused or unread stream', async () => {
+    for (const opts of [{ failAudio: true }, { audioStatus: 409 }]) {
+      const backup = recorder();
+      const sink = appSink({
+        socketPath: '/s',
+        log: () => {},
+        fallback: () => backup,
+        request: fakeApp(opts).request,
+        leadMs: 400,
+      });
+      const audio = pcm(2000, 96000).fill(7);
+      sink.play(audio, 96000);
+      await sink.finish();
+      expect(backup.play).toHaveBeenCalledExactlyOnceWith(audio, 96000);
+    }
+  });
+
   it('streams the audio and times each line to the sample its take starts at', async () => {
     const app = fakeApp();
     const sink = appSink({

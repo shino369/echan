@@ -192,7 +192,9 @@ async function main() {
     speak: speakJob,
     makeSink: (config, toApp) => {
       const player = () => playerSink(config, { log });
-      return toApp ? appSink({ socketPath: appSock, token, log, fallback: player }) : player();
+      return toApp
+        ? appSink({ socketPath: appSock, token, log, fallback: player, leadMs: config.leadMs })
+        : player();
     },
     app: appClient({ socketPath: appSock, token, startApp: () => startApp(), log }),
     companion,
