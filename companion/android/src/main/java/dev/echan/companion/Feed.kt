@@ -103,7 +103,8 @@ internal fun JSONArray?.conversations(keep: Set<String>): List<Conversation> {
         rows[session.id] = session
     }
     while (rows.size > 128) rows.remove(rows.keys.first { it !in keep })
-    return rows.values.toList()
+    // The bridge sends oldest first. Incremental state updates prepend the newest row.
+    return rows.values.toList().asReversed()
 }
 
 internal fun JSONArray?.objects(limit: Int): List<JSONObject> {

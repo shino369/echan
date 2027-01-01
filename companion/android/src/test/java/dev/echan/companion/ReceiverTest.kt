@@ -69,24 +69,38 @@ class ReceiverTest {
         assertEquals("surprised", motion.pose(5100, r.state.value, true))
     }
 
-    @Test fun anIncomingStateCannotEvictAnActiveRowBeforeItsMuteAck() {
+    private fun fullSnapshot(): JSONObject {
         val rows = JSONArray()
         for (i in 1..128) rows.put(JSONObject().put("sessionId", "s$i")
             .put("label", "Work $i").put("muteId", muteId))
-        val snapshot = snap(null).put("sessions", rows).put("selectionMode", "all-shared")
+        return snap(null).put("sessions", rows).put("selectionMode", "all-shared")
+            .put("selectedSession", JSONObject.NULL)
+    }
+
+    @Test fun aSnapshotAndNewStatesBothKeepNewestFirst() {
+        r.receive(fullSnapshot())
+        assertEquals("s128", r.state.value.displayedSession)
+        assertEquals((128 downTo 1).map { "s$it" }, r.state.value.sessions.map { it.id })
+        r.receive(message("state", "sessionId" to "s129", "label" to "Work 129"))
+        assertEquals((129 downTo 2).map { "s$it" }, r.state.value.sessions.map { it.id })
+    }
+
+    @Test fun anIncomingStateCannotEvictAnActiveRowBeforeItsMuteAck() {
+        val snapshot = fullSnapshot()
         r.receive(snapshot)
         r.arm(true)
-        r.receive(begin.put("sessionId", "s128"))
+        r.receive(begin.put("sessionId", "s1"))
         val live = audio.stream!!
-        r.muteSession(r.state.value.sessions.last(), true)
+        r.muteSession(r.state.value.sessions.single { it.id == "s1" }, true)
         r.receive(snapshot)
         r.receive(message("state", "sessionId" to "s129", "label" to "Work 129", "muteId" to "c".repeat(32)))
         assertSame(live, audio.stream)
+        assertFalse(r.state.value.sessions.any { it.id == "s2" })
         assertEquals(128, r.state.value.sessions.size)
         assertEquals("s129", r.state.value.sessions.first().id)
-        r.receive(message("session.muted", "sessionId" to "s128", "muteId" to muteId, "muted" to true))
+        r.receive(message("session.muted", "sessionId" to "s1", "muteId" to muteId, "muted" to true))
         assertNull(audio.stream)
-        assertTrue(r.state.value.sessions.first { it.id == "s128" }.muted)
+        assertTrue(r.state.value.sessions.first { it.id == "s1" }.muted)
         assertFalse(r.state.value.sessions.first().muted)
     }
 
@@ -218,7 +232,7 @@ class ReceiverTest {
         r.receive(message("speech.line", "routeGen" to 2, "streamId" to 7, "offset" to 0, "text" to "先に読む"))
         r.bytes(frame(0))
         r.heard(voice, 1)
-        val quiet = r.state.value.sessions.last()
+        val quiet = r.state.value.sessions.single { it.id == "s2" }
         r.muteSession(quiet, true)
         assertEquals("session.mute", sent.single().text("type"))
         assertEquals(muteId, sent.single().text("muteId"))
@@ -259,7 +273,7 @@ class ReceiverTest {
         assertNotNull(audio.stream)
         r.receive(shared(false, first = true))
         assertNotNull(audio.stream)
-        val old = r.state.value.sessions.first()
+        val old = r.state.value.sessions.single { it.id == "s1" }
         r.muteSession(old, false)
         assertFalse(sent.last().getBoolean("muted"))
         r.receive(message("session.retired", "sessionId" to "s1"))
