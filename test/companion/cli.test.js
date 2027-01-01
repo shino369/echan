@@ -153,6 +153,34 @@ describe('echan companion CLI (2e)', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  test('lost credentials cannot turn a live bridge into an offline profile', async () => {
+    const env = { ...process.env, ECHAN_HOME: fresh('comp-lost-') };
+    // The running process still has its startup credential in memory.
+    const token = 'a'.repeat(64);
+    const onExit = vi.fn();
+    const bridge = await startCompanionBridge({
+      policyFile: companionPath({ env }),
+      devicesFile: companionDevicesPath({ env }),
+      ipcSocketPath: companionSocketPath({ env, token }),
+      ipcToken: token,
+      secureCookie: false,
+      log: vi.fn(),
+      onExit,
+    });
+    closers.push(bridge.close);
+    const io = captureIo();
+    const request = vi.fn();
+    const fs = await import('node:fs');
+    const before = fs.readFileSync(companionPath({ env }), 'utf8');
+    for (const args of [['stop'], ['status'], ['share'], ['route', 'hold'], ['captions', 'off']]) {
+      expect(await runCompanion(args, { ...io.deps, env, request })).toBe(1);
+    }
+    expect(onExit).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(io.out).toEqual([]);
+    expect(fs.readFileSync(companionPath({ env }), 'utf8')).toBe(before);
+  });
+
   test('stop requires a positive exit acknowledgement', async () => {
     const env = { ...process.env, ECHAN_HOME: fresh('stop-comp-') };
     ensureAuthToken(env.ECHAN_HOME);

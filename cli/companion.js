@@ -79,6 +79,17 @@ export async function runCompanion(args, deps) {
     if (!token) {
       if (lstatSync(authTokenPath({ env }), { throwIfNoEntry: false }))
         throw new Error('Cannot read Companion credentials. Check the local profile.');
+      const saved = loadCompanionPolicy(policyFile);
+      const editing =
+        action === 'policy' ||
+        (action === 'route' && (json.route === 'pc' || json.route === 'hold'));
+      // An existing profile may still be serving with its original in-memory
+      // credential. An unreadable policy only permits explicit PC recovery.
+      if (saved.present && (saved.ok || !editing))
+        throw new Error('Missing Companion credentials. Check the local profile.');
+      // Establish credentials with the first offline configuration so future
+      // commands can confirm an absent bridge without guessing.
+      if (!saved.present && editing) ensureAuthToken(dir);
       throw new NotRunningError('Companion bridge is not running.');
     }
     const socketPath = companionSocketPath({ env, token });

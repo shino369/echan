@@ -30,10 +30,15 @@ describe('Electron tray Companion submenu (2e)', () => {
     const request = vi.fn().mockResolvedValue({ status: 200, json: { ok: true } });
     for (const damaged of [false, true]) {
       if (damaged) fs.mkdirSync(`${env.ECHAN_HOME}/auth.token`);
-      expect(await readCompanionStatus({ env, request })).toMatchObject({
-        running: false,
-        present: true,
-      });
+      const status = await readCompanionStatus({ env, request });
+      expect(status).toMatchObject({ running: false, present: true });
+      const onAction = vi.fn();
+      const items = companionMenuItems({ status, busy: false, onAction });
+      const sub = /** @type {any[]} */ (items[0].submenu);
+      expect(sub[0].label).toContain('Unconfirmed');
+      expect(sub.filter((i) => i.enabled).map((i) => i.label)).toEqual(['Refresh status']);
+      sub.at(-1).click();
+      expect(onAction).toHaveBeenCalledWith({ kind: 'refresh' });
       expect(request).not.toHaveBeenCalled();
     }
   });
@@ -107,7 +112,7 @@ describe('Electron tray Companion submenu (2e)', () => {
       env,
       request: /** @type {any} */ (vi.fn(async () => ({ status: 500, json: null }))),
     });
-    expect(non200.running).toBe(false);
+    expect(non200).toMatchObject({ running: false, unconfirmed: true });
     const minimal = await readCompanionStatus({
       env,
       request: /** @type {any} */ (vi.fn(async () => ({ status: 200, json: { ok: true } }))),

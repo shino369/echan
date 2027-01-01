@@ -4,12 +4,13 @@ import fs from 'node:fs';
 import { runCompanion } from '../../cli/companion.js';
 import { DEFAULT_COMPANION_POLICY, normalizeCompanionPolicy } from '../daemon/companion.js';
 import { loadCompanionPolicy } from '../daemon/companion-store.js';
-import { request as clientRequest } from '../shared/client.js';
+import { NotRunningError, request as clientRequest } from '../shared/client.js';
 import { companionPath, companionSocketPath, dataDir, readAuthToken } from '../shared/paths.js';
 
 /**
  * @typedef {{
  *   running: boolean,
+ *   unconfirmed?: boolean,
  *   present: boolean,
  *   url: string | null,
  *   connected: boolean,
@@ -65,12 +66,10 @@ export function emptyCompanionStatus() {
 export async function readCompanionStatus({ env = process.env, request = clientRequest } = {}) {
   const dir = dataDir({ env });
   const policyFile = companionPath({ env });
-  if (!fs.existsSync(policyFile)) {
-    return emptyCompanionStatus();
-  }
   try {
+    if (!fs.lstatSync(policyFile, { throwIfNoEntry: false })) return emptyCompanionStatus();
     const token = readAuthToken(dir);
-    if (!token) return offlineStatus(policyFile);
+    if (!token) return offlineStatus(policyFile, true);
     const socketPath = companionSocketPath({ env, token });
     const res = await request({
       socketPath,
@@ -95,17 +94,18 @@ export async function readCompanionStatus({ env = process.env, request = clientR
         inboxCount: Number(res.json.inboxCount) || 0,
       };
     }
-  } catch {
-    // Bridge is stopped or unreachable; read persisted policy fail-closed.
+  } catch (error) {
+    if (error instanceof NotRunningError) return offlineStatus(policyFile, false);
   }
-  return offlineStatus(policyFile);
+  return offlineStatus(policyFile, true);
 }
 
-/** @param {string} policyFile @returns {CompanionTrayStatus} */
-function offlineStatus(policyFile) {
+/** @param {string} policyFile @param {boolean} unconfirmed @returns {CompanionTrayStatus} */
+function offlineStatus(policyFile, unconfirmed) {
   const loaded = loadCompanionPolicy(policyFile, { phoneConnected: false });
   return {
     running: false,
+    unconfirmed,
     present: loaded.present,
     url: null,
     connected: false,
@@ -126,6 +126,7 @@ function offlineStatus(policyFile) {
 
 /** @param {CompanionTrayStatus} status */
 function statusLabel(status) {
+  if (status.unconfirmed) return 'Status: Unconfirmed (check Companion credentials and connection)';
   const route = status.policy.route.toUpperCase();
   if (!status.running) return `Status: Stopped (${route})`;
   if (status.connected && status.peers.length > 0) {
@@ -183,6 +184,15 @@ export function companionMenuItems({ status, busy, onAction }) {
   /** @type {Electron.MenuItemConstructorOptions[]} */
   const sub = [{ label: statusLabel(status), enabled: false }, { type: 'separator' }];
 
+  const refresh = {
+    label: 'Refresh status',
+    enabled: !busy,
+    click: () => onAction({ kind: 'refresh' }),
+  };
+  if (status.unconfirmed) {
+    sub.push(refresh);
+    return [{ label: 'Companion', submenu: sub }];
+  }
   if (!status.running) {
     sub.push(
       {
@@ -294,15 +304,7 @@ export function companionMenuItems({ status, busy, onAction }) {
         });
     }
   }
-
-  sub.push(
-    { type: 'separator' },
-    {
-      label: 'Refresh status',
-      enabled: !busy,
-      click: () => onAction({ kind: 'refresh' }),
-    }
-  );
+  sub.push({ type: 'separator' }, refresh);
 
   return [{ label: 'Companion', submenu: sub }];
 }
