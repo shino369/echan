@@ -97,6 +97,7 @@ async function readJsonBody(req) {
  *   secureCookie?: boolean,
  *   paceMs?: number | null,
  *   heartbeatMs?: number,
+ *   streamIdleMs?: number,
  *   inboxOptions?: Parameters<typeof createInbox>[0],
  *   wsOptions?: Parameters<typeof acceptWebSocket>[3],
  *   now?: () => number,
@@ -120,6 +121,7 @@ export async function startCompanionBridge({
   secureCookie = true,
   paceMs = null,
   heartbeatMs = 5000,
+  streamIdleMs = 120_000,
   inboxOptions = {},
   wsOptions = {},
   now = Date.now,
@@ -205,7 +207,7 @@ export async function startCompanionBridge({
    *   names: Map<string,string>,
    *   orderedPlayback: boolean,
    *   listenIds: Map<string,string>,
-   *   playback: {streamId:number, routeGen:number, sessionId:string, replay:boolean, sent:number,heard:number} | null,
+   *   playback: {streamId:number, routeGen:number, sessionId:string, generation:string, replay:boolean, sent:number,heard:number} | null,
    *   audioQueue: QueuedAudioItem[],
    *   burstRemaining: Map<number, number>,
    *   paceTimer: ReturnType<typeof setTimeout> | null,
@@ -320,7 +322,7 @@ export async function startCompanionBridge({
 
   /**
    * Active incoming daemon speech streams keyed by daemon generation ID.
-   * @type {Map<string, { streamId: number, sessionId: string, routeGen: number, rate: number, seq: number, lines: import('./inbox.js').InboxLine[], chunks: Buffer[], totalSamples: number, dropped: boolean,inboxKey:string|null,quiet:Set<string> }>}
+   * @type {Map<string, { streamId: number, sessionId: string, routeGen: number, rate: number, seq: number, lines: import('./inbox.js').InboxLine[], chunks: Buffer[], totalSamples: number, dropped: boolean,inboxKey:string|null,quiet:Set<string>, idle?:NodeJS.Timeout, captions:boolean }>}
    */
   const liveStreams = new Map();
   /** @type {ReturnType<typeof setTimeout>|undefined} */
@@ -331,15 +333,24 @@ export async function startCompanionBridge({
   }
   function retireSpeech() {
     discardOffline();
+    for (const st of liveStreams.values()) clearTimeout(st.idle);
     liveStreams.clear();
     for (const peer of peers) stopPeerPacer(peer);
   }
+  /** @param {string} key */
+  function selected(key) {
+    return policy.selectionMode === 'all-shared' || policy.selectedSession === key;
+  }
+
   /** @param {{sessionKey?:unknown,routeGen?:number,inboxOnly?:boolean,shareId?:string}} msg */
   function acceptsSpeech(msg) {
     if (!currentShare(msg)) return false;
-    if (typeof msg.sessionKey === 'string' && !policy.sharedSessions.includes(msg.sessionKey))
-      return false;
     if (msg.inboxOnly) return msg.routeGen !== undefined && mayRetain(msg.sessionKey, msg.routeGen);
+    if (
+      typeof msg.sessionKey === 'string' &&
+      (!policy.sharedSessions.includes(msg.sessionKey) || !selected(msg.sessionKey))
+    )
+      return false;
     return (
       policy.route !== 'hold' && (msg.routeGen === undefined || msg.routeGen === policy.routeGen)
     );
@@ -471,7 +482,12 @@ export async function startCompanionBridge({
 
   /** @param {Record<string, unknown>} msg @param {{ bypassBackpressure?: boolean }} [opts] */
   function broadcastControl(msg, opts) {
-    for (const peer of peers) sendControl(peer, msg, opts);
+    for (const peer of peers) {
+      if (msg.type === 'route') {
+        if (!sendControl(peer, msg, { bypassBackpressure: true }))
+          peer.ws.terminate('route unavailable');
+      } else sendControl(peer, msg, opts);
+    }
   }
 
   /** @param {PeerConn} peer @param {number} streamId */
@@ -487,46 +503,47 @@ export async function startCompanionBridge({
     }
   }
 
-  // Replay queues always include the final marker for their session.
-  // Remove unsent frames and silence already-buffered audio on the client.
+  /** @param {PeerConn} peer @param {{streamId:number, generation:string, routeGen:number, sessionId:string}} stream */
+  function cancelOnPeer(peer, { streamId, generation, routeGen, sessionId }) {
+    clearPeerStream(peer, streamId);
+    if (
+      !sendControl(
+        peer,
+        { type: 'speech.cancel', streamId, generation, routeGen, sessionId },
+        { bypassBackpressure: true }
+      )
+    )
+      peer.ws.terminate('cancel unavailable');
+  }
+
+  /** @param {string} generation */
+  function cancelStream(generation) {
+    const st = liveStreams.get(generation);
+    if (!st) return;
+    liveStreams.delete(generation);
+    clearTimeout(st.idle);
+    if (st.inboxKey) {
+      clearTimeout(inboxDeadline);
+      return;
+    }
+    for (const peer of peers) {
+      peer.slowDropped.delete(generation);
+      if (!st.quiet.has(peer.id)) cancelOnPeer(peer, { ...st, generation });
+      pumpPeerAudio(peer);
+    }
+  }
+
+  // speech.end can already be on a paused phone when the user withdraws a share.
   /** @param {string} sessionId */
   function purgeAudio(sessionId) {
     inbox.purgeSession(sessionId);
     for (const [gen, st] of liveStreams) {
-      if (st.sessionId !== sessionId) continue;
-      liveStreams.delete(gen);
-      if (st.inboxKey) continue;
-      for (const peer of peers) {
-        clearPeerStream(peer, st.streamId);
-        peer.slowDropped.delete(gen);
-      }
-      broadcastControl(
-        {
-          type: 'speech.cancel',
-          sessionId,
-          streamId: st.streamId,
-          generation: gen,
-          routeGen: st.routeGen,
-        },
-        { bypassBackpressure: true }
-      );
+      if (st.sessionId === sessionId) cancelStream(gen);
     }
     for (const peer of peers) {
-      if (peer.playback?.sessionId === sessionId) peer.playback = null;
+      if (peer.playback?.sessionId === sessionId) cancelOnPeer(peer, peer.playback);
       for (const end of [...peer.audioQueue]) {
-        if (end.kind !== 'end' || end.sessionId !== sessionId) continue;
-        clearPeerStream(peer, end.streamId);
-        sendControl(
-          peer,
-          {
-            type: 'speech.cancel',
-            sessionId,
-            streamId: end.streamId,
-            generation: end.generation,
-            routeGen: end.routeGen,
-          },
-          { bypassBackpressure: true }
-        );
+        if (end.kind === 'end' && end.sessionId === sessionId) cancelOnPeer(peer, end);
       }
       pumpPeerAudio(peer);
     }
@@ -744,7 +761,7 @@ export async function startCompanionBridge({
 
   /** @param {PeerConn} peer */
   function sendSnapshot(peer) {
-    sendControl(peer, {
+    const sent = sendControl(peer, {
       type: 'snapshot',
       route: policy.route,
       desiredRoute: policy.desiredRoute,
@@ -759,6 +776,7 @@ export async function startCompanionBridge({
       reply: replies.access(peer),
       inbox: publicInbox(),
     });
+    if (!sent) peer.ws.terminate('policy update unavailable');
   }
 
   /** @param {import('../../src/daemon/companion.js').CompanionRoute} nextRoute @param {{ force?: boolean }} [opts] */
@@ -784,6 +802,8 @@ export async function startCompanionBridge({
   /** @param {Partial<import('../../src/daemon/companion.js').CompanionPolicy>} patch */
   function updatePolicy(patch) {
     const prevShared = new Set(policy.sharedSessions);
+    const previousSelection = policy.selectedSession;
+    const previousMode = policy.selectionMode;
     const nextMerged = normalizeCompanionPolicy({ ...policy, ...patch, enabled: true });
     if (patch.sharedSessions) {
       nextMerged.excludedSessions = changeShares(
@@ -814,6 +834,18 @@ export async function startCompanionBridge({
       interrupted.routeGen = policy.routeGen;
       discardOffline();
     }
+    // Invalidate in-flight admissions even if the same session is selected again before dispatch.
+    if (previousMode !== policy.selectionMode || previousSelection !== policy.selectedSession) {
+      for (const key of shareIds.keys()) if (!selected(key)) shareIds.delete(key);
+    }
+    for (const [gen, stream] of liveStreams) {
+      const key = sessionIdToKey.get(stream.sessionId);
+      if (key && !selected(key)) cancelStream(gen);
+      else if (!policy.captions) {
+        stream.captions = false;
+        for (const line of stream.lines) line.text = null;
+      }
+    }
     // Purge history for any session removed from shared scope (Design §3.4), matching both
     // raw keys and mapped opaque session IDs (s1, s2, ...).
     for (const removed of prevShared) {
@@ -834,6 +866,11 @@ export async function startCompanionBridge({
     }
     replies.refresh();
     for (const peer of peers) {
+      const playing = peer.playback;
+      if (playing && !playing.replay) {
+        const key = sessionIdToKey.get(playing.sessionId);
+        if (key && !selected(key)) cancelOnPeer(peer, playing);
+      }
       for (const item of [...peer.audioQueue]) {
         if (
           item.kind === 'begin' &&
@@ -888,7 +925,15 @@ export async function startCompanionBridge({
     const { streamId, routeGen, sessionId, itemId } = info;
     const ordered = peer.orderedPlayback;
     if (ordered)
-      peer.playback = { streamId, sessionId, routeGen, replay: Boolean(itemId), sent: 0, heard: 0 };
+      peer.playback = {
+        streamId,
+        sessionId,
+        routeGen,
+        generation: info.generation,
+        replay: Boolean(itemId),
+        sent: 0,
+        heard: 0,
+      };
     const sent = sendControl(peer, {
       type: 'speech.begin',
       ...info,
@@ -1056,7 +1101,12 @@ export async function startCompanionBridge({
             patch.selectedSession = hostKey;
           }
         }
-        updatePolicy(patch);
+        try {
+          updatePolicy(patch);
+        } catch {
+          sendControl(peer, { type: 'error', error: 'cannot save subscription' });
+          sendSnapshot(peer);
+        }
         break;
       }
       case 'route.request': {
@@ -1453,7 +1503,13 @@ export async function startCompanionBridge({
         recordSessionMapping(meta.sessionId, meta.sessionKey);
         const streamId = ++streamSeq;
         const quiet = new Set();
+        // A producer can disappear after begin, even when its best-effort cancel fails.
+        const idle = meta.inboxOnly
+          ? undefined
+          : setTimeout(() => cancelStream(meta.generation), streamIdleMs).unref();
         liveStreams.set(meta.generation, {
+          idle,
+          captions: policy.captions,
           quiet,
           streamId,
           sessionId: meta.sessionId,
@@ -1498,7 +1554,9 @@ export async function startCompanionBridge({
       onSpeechLine: (ev) => {
         const st = liveStreams.get(ev.generation);
         if (!st) return;
-        const safeText = policy.captions && typeof ev.text === 'string' ? ev.text : null;
+        st.idle?.refresh();
+        const safeText =
+          st.captions && policy.captions && typeof ev.text === 'string' ? ev.text : null;
         st.lines.push({
           offset: ev.offset,
           text: safeText,
@@ -1527,6 +1585,7 @@ export async function startCompanionBridge({
       onSpeechAudio: ({ generation, pcm }) => {
         const st = liveStreams.get(generation);
         if (!st) return;
+        st.idle?.refresh();
         st.totalSamples += pcm.length / 2;
         if (inbox.enabled && !st.dropped) {
           if (st.totalSamples * 2 > memoryLimit) {
@@ -1562,6 +1621,7 @@ export async function startCompanionBridge({
         const st = liveStreams.get(meta.generation);
         if (!st) return;
         liveStreams.delete(meta.generation);
+        clearTimeout(st.idle);
         if (st.inboxKey) clearTimeout(inboxDeadline);
         if (
           st.inboxKey &&
@@ -1607,32 +1667,9 @@ export async function startCompanionBridge({
         }
         broadcastControl({ type: 'inbox.page', items: publicInbox() });
       },
-      onSpeechCancel: (meta) => {
-        const st = liveStreams.get(meta.generation);
-        if (!st) return;
-        liveStreams.delete(meta.generation);
-        if (st.inboxKey) {
-          clearTimeout(inboxDeadline);
-          return;
-        }
-        for (const peer of peers) {
-          peer.slowDropped.delete(meta.generation);
-          if (st.quiet.has(peer.id)) continue;
-          clearPeerStream(peer, st.streamId);
-          sendControl(
-            peer,
-            {
-              type: 'speech.cancel',
-              streamId: st.streamId,
-              generation: meta.generation,
-              routeGen: st.routeGen,
-            },
-            { bypassBackpressure: true }
-          );
-        }
-      },
-      onHold: ({ reason }) => {
-        if (policy.route === 'phone') {
+      onSpeechCancel: (meta) => cancelStream(meta.generation),
+      onHold: ({ reason, routeGen }) => {
+        if (policy.route === 'phone' && routeGen === policy.routeGen) {
           const held = transitionCompanionRoute(policyFile, 'hold', { phoneConnected: false });
           policy = held.policy;
           retireSpeech();

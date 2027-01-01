@@ -163,6 +163,10 @@ describe('remoteSink', () => {
     await expect(sink.finish()).rejects.toThrow('socket disconnected');
     expect(onDrop).toHaveBeenCalledOnce();
     expect(log).toHaveBeenCalledWith('remote audio: socket disconnected');
+    expect(transport.cancel).toHaveBeenCalledOnce();
+    expect(transport.cancel).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 's1', routeGen: 7 })
+    );
     // Further writes after drop are ignored cleanly.
     sink.play(pcm(50), 8000);
     expect(transport.audio).toHaveBeenCalledOnce();

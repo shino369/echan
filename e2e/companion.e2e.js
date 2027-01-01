@@ -139,6 +139,77 @@ test('Companion Web/PWA pairs, streams PCM with safe captions, rotates, replays 
   }
 });
 
+test('Web clears withdrawn and pending captions, stops unshared audio and acknowledges only completed playback', async ({
+  page,
+}) => {
+  const dir = fresh('web-policy-');
+  const env = { ...process.env, ECHAN_HOME: dir };
+  const token = ensureAuthToken(dir);
+  const socketPath = companionSocketPath({ env, token });
+  const bridge = await startCompanionBridge({
+    policyFile: companionPath({ env }),
+    devicesFile: companionDevicesPath({ env }),
+    ipcSocketPath: socketPath,
+    ipcToken: token,
+    secureCookie: false,
+    paceMs: 1,
+    log: () => {},
+  });
+  try {
+    const key = 'codex:web';
+    bridge.updatePolicy({ sharedSessions: [key], selectedSession: key, captions: true });
+    const pair = bridge.startPairing({ hostLabel: 'PC' });
+    await page.goto(bridge.url + '/#pair=' + pair.code);
+    await page.locator('#pair-submit').click();
+    await expect(page.locator('#confirm-code')).toHaveText(pair.confirmCode);
+    const { request } = await import('../src/shared/client.js');
+    await request({ socketPath, token, path: '/v1/admin/approve', method: 'POST', json: {} });
+    await expect(page.locator('#conn-dot')).toHaveAttribute('data-state', 'online');
+    const policy = bridge.setRoute('phone').policy;
+    const ipc = createCompanionIpcClient({
+      socketPath,
+      token,
+      initialPolicy: policy,
+      log: () => {},
+    });
+    const data = { sessionId: 's1', sessionKey: key, routeGen: policy.routeGen };
+    await ipc.sendState({ ...data, kind: 'stop', at: 1, label: 'sample', harness: 'codex' });
+    const pause = page.locator('#pause-btn');
+    const caption = page.locator('#caption');
+    async function buffer() {
+      const stream = ipc.makeRemoteSink({ ...data, captions: true, onDrop: () => {} });
+      stream.line?.('initial');
+      stream.play(Buffer.alloc(48000), 24000);
+      stream.line?.('future');
+      stream.play(Buffer.alloc(24000), 24000);
+      await stream.finish();
+      if (await page.locator('#unlock-btn').isVisible()) await page.locator('#unlock-btn').click();
+      await expect(caption).toHaveText('initial');
+      await pause.click();
+      await expect(pause).toHaveText('再開');
+      await expect(page.locator('#unread-badge')).toHaveText('1');
+    }
+    await buffer();
+    bridge.updatePolicy({ captions: false });
+    await expect(page.locator('#captions-btn')).toHaveText('字幕 OFF');
+    await expect(caption).not.toHaveText('initial');
+    bridge.updatePolicy({ captions: true });
+    await expect(page.locator('#captions-btn')).toHaveText('字幕 ON');
+    await pause.click();
+    await expect(pause).toBeDisabled();
+    await expect(caption).not.toHaveText('future');
+    await expect(page.locator('#unread-badge')).toHaveText('0');
+    expect(bridge.listInbox()[0].played).toBe(true);
+    await buffer();
+    bridge.updatePolicy({ sharedSessions: [] });
+    await expect(page.locator('#unread-badge')).toHaveText('0');
+    await expect(pause).toBeDisabled();
+    await expect(caption).not.toHaveText('initial');
+  } finally {
+    await bridge.close();
+  }
+});
+
 test('Electron tray Companion submenu reflects status, toggles captions, pairs, and stops bridge', async () => {
   const ctx = await launch();
   /** @type {Awaited<ReturnType<typeof startCompanionBridge>> | null} */

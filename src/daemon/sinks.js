@@ -281,10 +281,21 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
   /** @type {Promise<void>} */
   let chain = Promise.resolve();
 
+  function cancelActive() {
+    const gen = activeGen;
+    activeGen = null;
+    if (gen) {
+      void Promise.resolve()
+        .then(() => transport.cancel({ generation: gen, routeGen, sessionId }))
+        .catch(() => {});
+    }
+  }
+
   /** @param {unknown} error */
   function fail(error) {
+    if (stopped) return;
     dead = true;
-    activeGen = null;
+    cancelActive();
     failure = error instanceof Error ? error : new Error(String(error));
     log(`remote audio: ${failure.message}`);
     onDrop?.(failure);
@@ -325,14 +336,14 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
       if (generation && rate && r !== rate) {
         const prevGen = generation;
         const prevSamples = samples;
-        enqueue(() => {
-          if (activeGen === prevGen) activeGen = null;
-          return transport.end({
+        enqueue(async () => {
+          await transport.end({
             generation: prevGen,
             routeGen,
             sessionId,
             totalSamples: prevSamples,
           });
+          activeGen = null;
         });
         open(r);
       } else if (!generation) {
@@ -369,9 +380,9 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
       if (generation && !dead) {
         const gen = generation;
         const totalSamples = samples;
-        enqueue(() => {
-          if (activeGen === gen) activeGen = null;
-          return transport.end({ generation: gen, routeGen, sessionId, totalSamples });
+        enqueue(async () => {
+          await transport.end({ generation: gen, routeGen, sessionId, totalSamples });
+          activeGen = null;
         });
       }
       await chain;
@@ -380,13 +391,7 @@ export function remoteSink({ transport, sessionId, routeGen, captions = true, lo
     stop: () => {
       if (stopped) return;
       stopped = true;
-      if (activeGen && !dead) {
-        const gen = activeGen;
-        activeGen = null;
-        Promise.resolve()
-          .then(() => transport.cancel({ generation: gen, routeGen, sessionId }))
-          .catch(() => {});
-      }
+      cancelActive();
     },
   };
 }

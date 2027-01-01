@@ -171,6 +171,7 @@ function startStream(meta) {
     routeGen: meta.routeGen,
     rate,
     itemId: meta.itemId ?? null,
+    replay: Boolean(meta.replay),
     sessionId: meta.sessionId,
     clock: new StreamClock(rate, 0.12),
     schedule: new ChunkSchedule(),
@@ -247,7 +248,7 @@ function tickPlayback(st) {
     setMeter(speech.open, speech.vowels);
     const due = st.schedule.due(st.generation, sample).at(-1);
     if (due) {
-      if (due.text) caption(due.text, st.sessionId);
+      if (captionsEnabled && due.text) caption(due.text, st.sessionId);
       if (due.cue) {
         cueEl.textContent = due.cue;
         cueAvatar(due.cue);
@@ -345,6 +346,7 @@ function renderRoute(route, routeGen) {
 function renderSessions(sessions) {
   sessionList.textContent = '';
   if (!sessions.length) {
+    sessionInfo.textContent = '';
     const li = document.createElement('li');
     li.className = 'row-item';
     li.textContent = '共有中のセッションはまだないよ';
@@ -416,13 +418,19 @@ function renderInbox(items) {
   }
 }
 
+function clearCaptions() {
+  caption('返答を待っているよ', null);
+  // Keep expression cues and their offsets. Re-enabling captions cannot restore old text.
+  for (const chunk of activeStream?.schedule.pending ?? []) chunk.text = '';
+}
+
 function handleServerMessage(msg) {
   if (msg.type?.startsWith('reply.')) return replies.handle(msg);
   switch (msg.type) {
     case 'welcome':
       if (msg.modelAvailable && !audioOnly && !player) void loadAvatar();
       break;
-    case 'snapshot':
+    case 'snapshot': {
       replies.snapshot(msg.reply);
       renderRoute(msg.route, msg.routeGen);
       captionsEnabled = msg.captions !== false;
@@ -430,9 +438,28 @@ function handleServerMessage(msg) {
       captionsBtn.textContent = captionsEnabled ? '字幕 ON' : '字幕 OFF';
       sessionsById.clear();
       for (const s of msg.sessions ?? []) sessionsById.set(s.sessionId, s);
+      const selected = (id) => msg.selectionMode === 'all-shared' || msg.selectedSession === id;
+      const st = activeStream;
+      if (
+        st &&
+        (st.routeGen !== msg.routeGen ||
+          !sessionsById.has(st.sessionId) ||
+          (!st.replay && !selected(st.sessionId)))
+      )
+        stopPlayback();
+      if (!captionsEnabled) clearCaptions();
+      else if (
+        captionOwner &&
+        (!sessionsById.has(captionOwner) ||
+          (!selected(captionOwner) &&
+            !(activeStream?.replay && activeStream.sessionId === captionOwner)))
+      ) {
+        caption('返答を待っているよ', null);
+      }
       renderSessions([...sessionsById.values()]);
       renderInbox(msg.inbox ?? []);
       break;
+    }
     case 'route':
       if (msg.routeGen > currentRouteGen) stopPlayback();
       renderRoute(msg.route, msg.routeGen);
@@ -464,7 +491,7 @@ function handleServerMessage(msg) {
             {
               generation: msg.generation,
               offset: msg.offset,
-              text: msg.text ?? '',
+              text: captionsEnabled ? (msg.text ?? '') : '',
               ...(msg.tag ? { tag: msg.tag } : {}),
               ...(safeCue !== undefined ? { cue: safeCue } : {}),
             },
@@ -473,7 +500,7 @@ function handleServerMessage(msg) {
           activeStream.schedule.add(chunk);
         } catch {
           // Malformed markup/offset falls back to tag-stripped caption scheduled safely (T10).
-          const cleanText = stripSpeechTags(msg.text);
+          const cleanText = captionsEnabled ? stripSpeechTags(msg.text) : '';
           if (cleanText) {
             const rawOffset = Number(msg.offset);
             const safeOffset =
@@ -493,6 +520,7 @@ function handleServerMessage(msg) {
       break;
     case 'speech.end':
       if (activeStream && activeStream.streamId === msg.streamId) {
+        activeStream.itemId ??= msg.itemId ?? null;
         activeStream.ended = true;
       }
       break;
@@ -501,7 +529,7 @@ function handleServerMessage(msg) {
       break;
     case 'speech.caption': {
       const first = msg.lines?.find((l) => typeof l.text === 'string' && l.text);
-      if (first) caption(first.text, msg.sessionId);
+      if (captionsEnabled && first) caption(first.text, msg.sessionId);
       break;
     }
     case 'inbox.page':
@@ -559,6 +587,10 @@ function connectWs() {
     if (sock !== ws) return;
     replies.disconnect();
     stopPlayback();
+    clearCaptions();
+    sessionsById.clear();
+    renderSessions([]);
+    renderInbox([]);
     hostStatus.textContent = '未接続';
     connDot.dataset.state = 'offline';
     stateText.textContent = '未接続';
@@ -706,6 +738,7 @@ muteBtn.onclick = () => {
 
 captionsBtn.onclick = () => {
   captionsEnabled = !captionsEnabled;
+  if (!captionsEnabled) clearCaptions();
   captionsBtn.classList.toggle('active', captionsEnabled);
   captionsBtn.textContent = captionsEnabled ? '字幕 ON' : '字幕 OFF';
   sendControl({ type: 'subscribe', captions: captionsEnabled, requestId: nextReqId() });

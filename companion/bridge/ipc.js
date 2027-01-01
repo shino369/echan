@@ -285,6 +285,7 @@ export function createCompanionIpcClient({
     sendCaption: (event) => postJson('/v1/caption', event),
     /** @param {string} reason @param {number} routeGen */
     onHold: (reason, routeGen) => {
+      if (routeGen < policy.routeGen) return;
       policy = { ...policy, route: 'hold', routeGen };
       bufferOffline = false;
       connected = false;
