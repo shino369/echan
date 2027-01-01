@@ -149,6 +149,7 @@ describe('echan companion CLI (2e)', () => {
     const deps = { ...io.deps, env, request };
     for (const args of [
       ['share'],
+      ['status'],
       ['route', 'hold'],
       ['route', 'pc'],
       ['select', 'all'],
@@ -274,7 +275,7 @@ describe('echan companion CLI (2e)', () => {
       }
       expect(
         await runCompanion(['status'], { ...tf.deps, env, request: /** @type {any} */ (failReq) })
-      ).toBe(0);
+      ).toBe(1);
     }
     const tf = captureIo();
     // Empty share offline prints "(none)"

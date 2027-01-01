@@ -20,7 +20,7 @@ const nonce = () => randomBytes(16).toString('hex');
  *    ticket:Ticket|null,busy:boolean,queued:boolean,timer:ReturnType<typeof setTimeout>}} Grant
  *
  * @param {{now:()=>number,resolve:(deviceId:string,key:string)=>Binding|null,
- *   verifyDaemon:(id:string)=>Promise<boolean>,notify:(peerId:string,access:Access|null)=>void,open?:typeof openCodex,desktop?:typeof openCodex}} options
+ *   verifyDaemon:(id:string)=>Promise<boolean | (()=>boolean)>,notify:(peerId:string,access:Access|null)=>void,open?:typeof openCodex,desktop?:typeof openCodex}} options
  */
 export function createReplies({
   now,
@@ -133,6 +133,7 @@ export function createReplies({
       !view ||
       (view.mode === 'queue') !== queued ||
       !verified ||
+      (typeof verified === 'function' && !verified()) ||
       rev !== revision ||
       signal?.aborted ||
       !valid() ||
@@ -220,17 +221,20 @@ export function createReplies({
     const receipt = { deviceId: peer.deviceId, outcome: 'pending' };
     receipts.set(requestId, receipt);
     if (receipts.size > 64) receipts.delete([...receipts.keys()][0]);
+    let connected = () => true;
     try {
       if (now() >= ticket.expiresAt) {
         receipt.outcome = 'rejected';
         return receipt.outcome;
       }
-      const canSend = () => now() < ticket.expiresAt && matchesTurn(g, ticket.view.turnId);
+      const canSend = () =>
+        connected() && now() < ticket.expiresAt && matchesTurn(g, ticket.view.turnId);
       const allowed = async (pending = false) => {
         if (g !== grant) return false;
         const verified = await verifyDaemon(g.daemonId).catch(() => false);
         if (g !== grant) return false;
-        if (!verified || !live(g)) {
+        if (typeof verified === 'function') connected = verified;
+        if (!verified || !connected() || !live(g)) {
           clear();
           return false;
         }
@@ -243,6 +247,7 @@ export function createReplies({
       receipt.outcome = 'unknown';
     } finally {
       g.busy = false;
+      if (g === grant && !connected()) clear();
     }
     return receipt.outcome;
   }

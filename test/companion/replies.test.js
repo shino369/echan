@@ -80,7 +80,10 @@ function fixture() {
     close,
   }));
   const notify = vi.fn();
-  const verifyDaemon = vi.fn(async (/** @type {string} */ _id) => true);
+  const verifyDaemon = vi.fn(
+    /** @returns {Promise<boolean | (() => boolean)>} */
+    async (/** @type {string} */ _id) => true
+  );
   const desktop = vi.fn(open.getMockImplementation());
   const gate = createReplies({ now, resolve, open, desktop, notify, verifyDaemon });
   const allow = () => gate.allow(peer.deviceId, key);
@@ -201,6 +204,21 @@ describe('one local, device and session scoped reply grant', () => {
     gate.clear();
     expect(close).toHaveBeenCalledTimes(2);
   });
+  test('loss of the verified daemon between consent and the Codex write rejects the ticket', async () => {
+    const { gate, prepare, send, verifyDaemon } = fixture();
+    const ticket = await prepare();
+    let connected = true;
+    verifyDaemon.mockResolvedValueOnce(() => connected);
+    send.mockImplementationOnce(async (_target, _text, allowed, canSend) => {
+      expect(await allowed()).toBe(true);
+      connected = false;
+      return canSend?.() ? 'accepted' : 'rejected';
+    });
+    expect(await gate.submit(peer, ticket)).toBe('rejected');
+    expect(gate.access(peer)).toBeNull();
+    gate.clear();
+  });
+
   test('checks the live daemon before allowing and at dispatch even without a new hook', async () => {
     const { gate, allow, prepare, verifyDaemon, close } = fixture();
     verifyDaemon.mockRejectedValueOnce(Error('daemon gone'));

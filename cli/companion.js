@@ -135,8 +135,13 @@ export async function runCompanion(args, deps) {
         deps.out(JSON.stringify(res.json, null, 2));
         return 0;
       }
-    } catch {
-      // bridge stopped; fall back to reading persisted policy cleanly
+      deps.err('Could not confirm Companion status.');
+      return 1;
+    } catch (error) {
+      if (!(error instanceof NotRunningError)) {
+        deps.err('Could not confirm Companion status.');
+        return 1;
+      }
     }
     const loaded = loadCompanionPolicy(policyFile, { phoneConnected: false });
     deps.out(

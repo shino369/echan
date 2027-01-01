@@ -20,10 +20,19 @@ test.runIf(process.platform === 'win32').each([false, true])(
   async (custom) => {
     const root = fresh('bridge-process-');
     const voiceDir = path.join(root, 'voice');
-    /** @type {NodeJS.ProcessEnv} */
-    const env = { ...process.env, APPDATA: root, ECHAN_VOICE_DIR: voiceDir };
+    // Windows child environments are case-insensitive, even when the JS object isn't.
+    const inherited = { ...process.env, echan_home: path.join(root, 'inherited') };
+    const env = Object.fromEntries(
+      Object.entries(inherited).filter(
+        ([name]) => !['APPDATA', 'ECHAN_HOME', 'ECHAN_VOICE_DIR'].includes(name.toUpperCase())
+      )
+    );
+    env.APPDATA = root;
+    env.ECHAN_VOICE_DIR = voiceDir;
     if (custom) env.ECHAN_HOME = path.join(root, 'profile');
-    else delete env.ECHAN_HOME;
+    expect(Object.keys(env).filter((k) => k.toUpperCase() === 'ECHAN_HOME')).toEqual(
+      custom ? ['ECHAN_HOME'] : []
+    );
     const home = dataDir({ env });
     mkdirSync(home, { recursive: true });
     mkdirSync(voiceDir);
