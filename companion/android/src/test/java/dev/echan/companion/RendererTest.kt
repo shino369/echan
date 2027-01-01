@@ -17,7 +17,8 @@ class RendererTest {
         fun load(path: String) = content.read(Uri.parse(path))
         val root = "https://appassets.androidplatform.net"
         for (name in listOf("player/p2l.js", "player/p2l_runtime.wasm", "index.html", "motions.json",
-            "src/renderer/avatar.js", "src/shared/lipsync.js", "stage.js", "stage.css")) {
+            "src/renderer/avatar.js", "src/shared/lipsync.js", "src/shared/emma-vowels.js",
+            "stage.js", "stage.css")) {
             val response = load("$root/assets/$name")
             assertEquals(name, 200, response.statusCode)
             assertTrue(response.data.use { it.read() >= 0 })

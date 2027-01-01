@@ -42,6 +42,15 @@ describe('companion bridge end-to-end (2c)', () => {
     return { bridge, dir, token, env };
   }
 
+  test('serves the avatar mouth module without exposing arbitrary shared files', async () => {
+    const { bridge } = await bootBridge();
+    const module = await fetch(`${bridge.url}/src/shared/emma-vowels.js`);
+    expect(module.status).toBe(200);
+    expect(module.headers.get('content-type')).toContain('javascript');
+    expect(await module.text()).toContain('export function emmaMouthIndex');
+    expect((await fetch(`${bridge.url}/src/shared/paths.js`)).status).toBe(404);
+  });
+
   /** @param {string} baseUrl @param {string} deviceName @param {any} bridge */
   async function pairDevice(baseUrl, deviceName, bridge) {
     const started = bridge.startPairing({ hostLabel: 'test-pc' });

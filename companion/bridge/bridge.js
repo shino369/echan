@@ -354,7 +354,16 @@ export async function startCompanionBridge({
     ['/manifest.webmanifest', path.join(WEB_ROOT, 'manifest.webmanifest')],
     ['/motions.json', path.join(REPO_ROOT, 'motions.json')],
     ['/src/renderer/avatar.js', path.join(REPO_ROOT, 'src', 'renderer', 'avatar.js')],
-    ...['chunks', 'lipsync', 'mixer', 'motions', 'procedural', 'protocol', 'timeline'].map(
+    ...[
+      'chunks',
+      'emma-vowels',
+      'lipsync',
+      'mixer',
+      'motions',
+      'procedural',
+      'protocol',
+      'timeline',
+    ].map(
       (n) =>
         /** @type {[string, string]} */ ([
           `/src/shared/${n}.js`,

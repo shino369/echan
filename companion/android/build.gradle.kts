@@ -8,7 +8,7 @@ plugins {
 val rendererAssets = tasks.register<Sync>("rendererAssets") {
     from("../..") {
         include("motions.json", "src/renderer/avatar.js")
-        for (name in listOf("chunks", "lipsync", "mixer", "motions", "procedural", "protocol", "timeline")) {
+        for (name in listOf("chunks", "emma-vowels", "lipsync", "mixer", "motions", "procedural", "protocol", "timeline")) {
             include("src/shared/$name.js")
         }
     }

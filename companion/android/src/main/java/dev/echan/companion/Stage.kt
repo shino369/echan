@@ -59,7 +59,7 @@ internal class StageContent(context: Context, model: ModelData) {
         val allowed = setOf("/model/rig.json", "/model/rig.p2lrt", "/assets/index.html",
             "/assets/stage.js", "/assets/stage.css", "/assets/motions.json", "/assets/player/p2l.js",
             "/assets/player/p2l_runtime.wasm", "/assets/src/renderer/avatar.js") +
-            listOf("chunks", "lipsync", "mixer", "motions", "procedural", "protocol", "timeline")
+            listOf("chunks", "emma-vowels", "lipsync", "mixer", "motions", "procedural", "protocol", "timeline")
                 .map { "/assets/src/shared/$it.js" }
     }
 }
