@@ -13,14 +13,10 @@ import {
   ensureAuthToken,
   readAuthToken,
 } from '../src/shared/paths.js';
-import {
-  changeShares,
-  COMPANION_ROUTES,
-  normalizeCompanionPolicy,
-} from '../src/daemon/companion.js';
+import { changeShares, COMPANION_ROUTES } from '../src/daemon/companion.js';
 import {
   loadCompanionPolicy,
-  saveCompanionPolicy,
+  updateOfflinePolicy,
   transitionCompanionRoute,
 } from '../src/daemon/companion-store.js';
 
@@ -78,9 +74,13 @@ export async function runCompanion(args, deps) {
   /** @param {string} action @param {Record<string, unknown>} [json] */
   async function admin(action, json = {}) {
     const token = readAuthToken(dir);
-    // A malformed or unreadable credential would select a different Windows pipe.
-    if (!token && lstatSync(authTokenPath({ env }), { throwIfNoEntry: false }))
-      throw new Error('Cannot read Companion credentials. Check the local profile.');
+    // Never construct the uncredentialed Windows pipe. A damaged profile
+    // cannot safely be treated as evidence that the bridge is stopped.
+    if (!token) {
+      if (lstatSync(authTokenPath({ env }), { throwIfNoEntry: false }))
+        throw new Error('Cannot read Companion credentials. Check the local profile.');
+      throw new NotRunningError('Companion bridge is not running.');
+    }
     const socketPath = companionSocketPath({ env, token });
     const res = await req({
       socketPath,
@@ -161,13 +161,19 @@ export async function runCompanion(args, deps) {
 
   if (sub === 'stop') {
     try {
-      await admin('exit');
-      deps.out('Companion bridge stopped.');
-      return 0;
-    } catch {
-      deps.out('Companion bridge is not running.');
-      return 0;
+      const res = await admin('exit');
+      if (res.status === 200 && res.json?.ok === true) {
+        deps.out('Companion bridge stop requested.');
+        return 0;
+      }
+    } catch (error) {
+      if (error instanceof NotRunningError) {
+        deps.out('Companion bridge is not running.');
+        return 0;
+      }
     }
+    deps.err('Could not confirm Companion shutdown. Check companion status before retrying.');
+    return 1;
   }
 
   if (sub === 'pair') {
@@ -282,7 +288,7 @@ export async function runCompanion(args, deps) {
       if (nextRoute === 'pc' || nextRoute === 'hold') {
         const res = transitionCompanionRoute(policyFile, nextRoute, {
           phoneConnected: false,
-          force: force || nextRoute === 'pc',
+          force,
         });
         if (res.ok) {
           deps.out(`Route set to ${res.policy.route} offline (routeGen ${res.policy.routeGen}).`);
@@ -318,6 +324,14 @@ export async function runCompanion(args, deps) {
     return 1;
   }
 
+  /** @param {Parameters<typeof updateOfflinePolicy>[1]} patch */
+  function offline(patch) {
+    const saved = updateOfflinePolicy(policyFile, patch);
+    if (!saved)
+      deps.err('Unreadable Companion policy. Recover with echan companion route pc --force.');
+    return saved;
+  }
+
   if (sub === 'share') {
     const sharedSessions = rest.filter((s) => s.trim());
     try {
@@ -331,11 +345,8 @@ export async function runCompanion(args, deps) {
         deps.err('Could not confirm sharing. Check companion status before retrying.');
         return 1;
       }
-      const cur = loadCompanionPolicy(policyFile).policy;
-      const saved = saveCompanionPolicy(
-        policyFile,
-        normalizeCompanionPolicy({ ...cur, enabled: true, ...changeShares(cur, sharedSessions) })
-      );
+      const saved = offline((cur) => changeShares(cur, sharedSessions));
+      if (!saved) return 1;
       deps.out(`Shared sessions (offline): ${saved.sharedSessions.join(', ') || '(none)'}`);
       return 0;
     }
@@ -364,11 +375,7 @@ export async function runCompanion(args, deps) {
         deps.err('Could not confirm selection. Check companion status before retrying.');
         return 1;
       }
-      const cur = loadCompanionPolicy(policyFile).policy;
-      saveCompanionPolicy(
-        policyFile,
-        normalizeCompanionPolicy({ ...cur, enabled: true, ...patch })
-      );
+      if (!offline(() => patch)) return 1;
       deps.out(`Selection updated (offline): ${target}`);
       return 0;
     }
@@ -394,11 +401,7 @@ export async function runCompanion(args, deps) {
         deps.err('Could not confirm captions. Check companion status before retrying.');
         return 1;
       }
-      const cur = loadCompanionPolicy(policyFile).policy;
-      saveCompanionPolicy(
-        policyFile,
-        normalizeCompanionPolicy({ ...cur, enabled: true, captions })
-      );
+      if (!offline(() => ({ captions }))) return 1;
       deps.out(`Captions ${mode} (offline).`);
       return 0;
     }

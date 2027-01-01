@@ -70,6 +70,7 @@ export async function readCompanionStatus({ env = process.env, request = clientR
   }
   try {
     const token = readAuthToken(dir);
+    if (!token) return offlineStatus(policyFile);
     const socketPath = companionSocketPath({ env, token });
     const res = await request({
       socketPath,
@@ -97,6 +98,11 @@ export async function readCompanionStatus({ env = process.env, request = clientR
   } catch {
     // Bridge is stopped or unreachable; read persisted policy fail-closed.
   }
+  return offlineStatus(policyFile);
+}
+
+/** @param {string} policyFile @returns {CompanionTrayStatus} */
+function offlineStatus(policyFile) {
   const loaded = loadCompanionPolicy(policyFile, { phoneConnected: false });
   return {
     running: false,

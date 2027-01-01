@@ -24,6 +24,20 @@ describe('Electron tray Companion submenu (2e)', () => {
     for (const close of closers.splice(0)) await close();
   });
 
+  test('never requests live status with a missing or unreadable credential', async () => {
+    const env = { ...process.env, ECHAN_HOME: fresh('tray-profile-') };
+    saveCompanionPolicy(companionPath({ env }), normalizeCompanionPolicy({ enabled: true }));
+    const request = vi.fn().mockResolvedValue({ status: 200, json: { ok: true } });
+    for (const damaged of [false, true]) {
+      if (damaged) fs.mkdirSync(`${env.ECHAN_HOME}/auth.token`);
+      expect(await readCompanionStatus({ env, request })).toMatchObject({
+        running: false,
+        present: true,
+      });
+      expect(request).not.toHaveBeenCalled();
+    }
+  });
+
   test('readCompanionStatus makes zero IPC calls when companion.json is absent, reads offline policy when stopped, and reads live status when running', async () => {
     const dir = fresh('tray-status-');
     const env = { ...process.env, ECHAN_HOME: dir };

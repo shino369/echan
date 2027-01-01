@@ -141,6 +141,25 @@ export function saveCompanionPolicy(file, policy, { lockOptions, write = saveJso
 }
 
 /**
+ * Apply offline edits under one lock. Recovery defaults must never replace a damaged file.
+ * @param {string} file
+ * @param {(current: CompanionPolicy) => Partial<CompanionPolicy>} patch
+ */
+export function updateOfflinePolicy(file, patch) {
+  return withConfigLock(file, () => {
+    const loaded = loadCompanionPolicy(file);
+    if (!loaded.ok) return null;
+    const policy = normalizeCompanionPolicy({
+      ...loaded.policy,
+      enabled: true,
+      ...patch(loaded.policy),
+    });
+    saveJson(file, policy);
+    return policy;
+  });
+}
+
+/**
  * Atomically transitions `route` and increments `routeGen`.
  * - Switching to `'phone'` while `!phoneConnected` is refused without mutating state.
  * - A write failure while currently on `'pc'` leaves `'pc'` unchanged; while already off `'pc'`,

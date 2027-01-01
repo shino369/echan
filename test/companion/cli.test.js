@@ -141,6 +141,28 @@ describe('echan companion CLI (2e)', () => {
     expect(await runCompanion(['replies', 'allow', device, target], deps)).toBe(1);
   });
 
+  test('a fresh profile never contacts an unauthenticated endpoint', async () => {
+    const env = { ...process.env, ECHAN_HOME: fresh('fresh-comp-') };
+    const io = captureIo();
+    const request = vi.fn().mockResolvedValue({ status: 200, json: { ok: true, running: true } });
+    const deps = { ...io.deps, env, request };
+    expect(await runCompanion(['status'], deps)).toBe(0);
+    expect(request).not.toHaveBeenCalled();
+    expect(JSON.parse(io.out[0]).running).toBe(false);
+    expect(await runCompanion(['stop'], deps)).toBe(0);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  test('stop requires a positive exit acknowledgement', async () => {
+    const env = { ...process.env, ECHAN_HOME: fresh('stop-comp-') };
+    ensureAuthToken(env.ECHAN_HOME);
+    const io = captureIo();
+    const request = vi.fn().mockResolvedValue({ status: 200, json: { ok: false } });
+    expect(await runCompanion(['stop'], { ...io.deps, env, request })).toBe(1);
+    expect(io.out).toEqual([]);
+    expect(io.err.join(' ')).toContain('confirm');
+  });
+
   test('a damaged credential cannot be mistaken for a stopped bridge', async () => {
     const dir = fresh('broken-profile-');
     const env = { ...process.env, ECHAN_HOME: dir };
@@ -149,6 +171,7 @@ describe('echan companion CLI (2e)', () => {
     const io = captureIo();
     for (const args of [
       ['status'],
+      ['stop'],
       ['route', 'hold'],
       ['share'],
       ['select', 'all'],
@@ -168,6 +191,7 @@ describe('echan companion CLI (2e)', () => {
     const deps = { ...io.deps, env, request };
     for (const args of [
       ['share'],
+      ['stop'],
       ['status'],
       ['route', 'hold'],
       ['route', 'pc'],
@@ -279,6 +303,7 @@ describe('echan companion CLI (2e)', () => {
     ]) {
       const tf = captureIo();
       for (const argv of [
+        ['stop'],
         ['pair'],
         ['approve', 'claim-123'],
         ['devices'],
@@ -299,10 +324,24 @@ describe('echan companion CLI (2e)', () => {
     const tf = captureIo();
     // Empty share offline prints "(none)"
     expect(await runCompanion(['share'], { ...tf.deps, env })).toBe(0);
+  });
+
+  test('offline policy commands preserve corrupt files until explicit recovery', async () => {
+    const tf = captureIo();
     const fs = await import('node:fs');
     const badDir = fresh('cli-corrupt-');
     const badEnv = { ...process.env, ECHAN_HOME: badDir };
     fs.writeFileSync(companionPath({ env: badEnv }), '{corrupt');
+    for (const args of [
+      ['share', 'agy:a'],
+      ['select', 'all'],
+      ['captions', 'off'],
+      ['route', 'pc'],
+    ]) {
+      expect(await runCompanion(args, { ...tf.deps, env: badEnv })).toBe(1);
+      expect(fs.readFileSync(companionPath({ env: badEnv }), 'utf8')).toBe('{corrupt');
+    }
+    expect(tf.err.join(' ')).toContain('route pc --force');
     expect(await runCompanion(['route', 'hold'], { ...tf.deps, env: badEnv })).toBe(1);
     expect(await runCompanion(['route', 'pc', '--force'], { ...tf.deps, env: badEnv })).toBe(0);
   });
